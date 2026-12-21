@@ -1,20 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, SectionMessage, Select, Stack, Text, Textfield, User, UserPicker,
+  Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, SectionMessage, Select, Stack, Text, Textfield, User,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { REASONS, REASONS_FOR } from './review.js';
 import { labelOf, words } from '../rules/label.js';
 import { siteTimes } from '../rules/time.js';
+import { Accounts } from './Accounts.jsx';
 
 const options = (values, label = (v) => v) => values.map((v) => ({ label: label(v), value: v }));
 
 const ITEM_STATE = { accepted: 'success', rejected: 'removed', submitted: 'inprogress' };
-
-const accountLabel = (p) => {
-  if (!p.accountId) return `${p.name} (no account, cannot submit)`;
-  return p.leftOut ? `${p.name} (linked, but not on the open field record, so cannot submit to it)` : `${p.name} (linked)`;
-};
 
 const Item = ({ item, record, canReview, run, busy, time }) => {
   const [reason, setReason] = useState(null);
@@ -158,17 +154,7 @@ export const ReviewSection = ({ drawings, timeZone }) => {
             {record ? 'A field record is already open. Linking someone now does not add them to it.'
               : 'Link everyone who will send evidence before you open the field record. Nobody can be added to it afterwards.'}
           </Text>
-          {data.people.map((p) => (p.accountId && !data.isAdmin ? (
-            <Text key={p.id}>{`${accountLabel(p)}. A project administrator can change it.`}</Text>
-          ) : (
-            <UserPicker
-              key={p.id}
-              name={`account-${p.id}`}
-              label={accountLabel(p)}
-              defaultValue={p.accountId ?? undefined}
-              onChange={(user) => user?.id && run('setAccount', { personId: p.id, accountId: user.id })}
-            />
-          )))}
+          <Accounts people={data.people} isAdmin={data.isAdmin} busy={busy} link={(personId, accountId) => run('setAccount', { personId, accountId })} />
         </Stack>
       ) : null}
       <Heading size="small">Review</Heading>

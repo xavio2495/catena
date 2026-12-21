@@ -1,6 +1,7 @@
 // Panel actions for review, gaps and field changes, with the Forge clients passed in so refusals can be tested.
 import { randomUUID } from 'node:crypto';
 import { belongs, findRecord, keysOf, lookUp } from '../workOrder.js';
+import { needsConsent } from '../errors.js';
 import { createIssueAccess } from '../pack/access.js';
 import { CLOSURES, GAP_TYPES, escalate, evaluate, openGap } from '../gaps/gaps.js';
 import { ConflictError } from '../storage/documents.js';
@@ -13,6 +14,9 @@ import { createNotifier } from '../gaps/notify.js';
 const CLOSED = 'This work is closed. Raise a new work order for this asset and record the gap there.';
 // With its evidence in, a work order can no longer do more for a gap that evidence does not cover.
 const FINISHED = ['submitted', 'accepted'];
+
+const NO_LIST = 'Jira could not list the people who can open this request, so nobody can be linked just now. Try again in a minute.';
+const PAGES = 20;
 
 const text = (v, max) => (typeof v === 'string' && v.trim() && v.trim().length <= max ? v.trim() : null);
 
@@ -38,6 +42,40 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       seen.set(key, may);
     }
     return seen.get(key);
+  }
+
+  // Everyone who can open the request in the portal: the reporter and those it is shared with. Portal-only customers
+  // are in no other list. null when any part cannot be read. shortcut: 1000 people; raise PAGES if a request has more.
+  async function portalAccounts(who) {
+    const read = async (path) => {
+      const res = await api.asUser().requestJira(path);
+      if (!res.ok) throw new Error(`Request read failed with status ${res.status}`);
+      return res.json();
+    };
+    try {
+      const found = [(await read(route`/rest/servicedeskapi/request/${who.issueKey}`)).reporter];
+      let last = false;
+      for (let page = 0, start = 0; !last; page++) {
+        const body = await read(route`/rest/servicedeskapi/request/${who.issueKey}/participant?start=${start}&limit=50`);
+        if (!Array.isArray(body.values)) throw new Error('The participants have an unknown form');
+        found.push(...body.values);
+        start += body.values.length;
+        last = body.isLastPage === true;
+        if (!last && (!body.values.length || page + 1 >= PAGES)) throw new Error('The participants could not be read to the end');
+      }
+      const accounts = new Map();
+      for (const u of found) {
+        if (typeof u?.accountId !== 'string' || !u.accountId || u.active === false) continue;
+        // Jira shows the e-mail address of a customer who has set no name, and addresses stay in Jira.
+        const name = text(u.displayName, 200);
+        accounts.set(u.accountId, { id: u.accountId, name: name && !name.includes('@') ? name : `Customer without a name, account ending ${u.accountId.slice(-4)}` });
+      }
+      return [...accounts.values()];
+    } catch (error) {
+      if (needsConsent(error)) throw error;
+      console.error('Portal accounts read failed', { name: error.name });
+      return null;
+    }
   }
 
   const recordOf = (who) => findRecord(store, who.issueId, who.issueKey);
@@ -122,7 +160,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     return {
       people: catalogue.filter((c) => who.canEdit && site?.people?.includes(c.id))
         .map((c) => ({
-          id: c.id, name: c.name, accountId: c.accountId ?? null,
+          id: c.id, name: c.name, accountId: c.accountId ?? null, accountName: c.accountName ?? null,
           // The people on a field record are fixed when it is opened.
           leftOut: Boolean(found) && !found.body.people.some((p) => p.id === c.accountId),
         })),
@@ -201,15 +239,20 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       return view(await authorise(context, 'BROWSE_PROJECTS'));
     },
 
-    // Links a named person to the Jira account they submit from. Jira confirms the account exists.
+    async accounts({ context }) {
+      const accounts = await portalAccounts(await authorise(context, 'EDIT_ISSUES'));
+      return accounts ? { accounts } : { error: NO_LIST };
+    },
+
+    // Links a named person to the account they submit from. Only one that can open this request counts.
     setAccount: change(async (p, who) => {
       const site = await details(who.issueId);
       if (!site?.people?.includes(p.personId)) return 'Name that person on the work order first.';
-      const accountId = text(p.accountId, 128);
-      if (!accountId) return 'Choose an account.';
-      const res = await api.asUser().requestJira(route`/rest/api/3/user?accountId=${accountId}`);
-      const account = res.ok ? await res.json() : null;
-      if (!account || account.accountType === 'app' || account.active === false) return 'That account cannot be used.';
+      const accounts = await portalAccounts(who);
+      if (!accounts) return NO_LIST;
+      const account = accounts.find((a) => a.id === p.accountId);
+      if (!account) return 'That account cannot open this request. Share the request with them first, then reload the list.';
+      const accountId = account.id;
       const found = await store.get('people', 'main');
       if (!found) return 'There are no contractor records.';
       // A link counts on every work order of the site, so changing one takes more than editing this one.
@@ -220,7 +263,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
         return 'That account is already linked to another person.';
       }
       const people = found.body.people.map((c) =>
-        (c.id === p.personId ? { ...c, accountId, accountSetBy: who.accountId, accountSetAt: at() } : c));
+        (c.id === p.personId ? { ...c, accountId, accountName: account.name, accountSetBy: who.accountId, accountSetAt: at() } : c));
       await store.save('people', 'main', { ...found.body, people }, found.version);
       return null;
     }),
