@@ -44,7 +44,7 @@ async function site({ demoMode = false, openRecord } = {}) {
       },
     }),
   };
-  const store = createStore(sqliteSql());
+  const store = createStore(sqliteSql(), () => 1);
   const clock = { at: '2026-12-22T09:00:00Z' };
   await loadRegister(store, DEMO_REGISTER, '2026-12-22');
   await store.save('pack', '10031', { details: { assetKey: 'CV-3', timeZone: 'Europe/London' }, drawings: { 'FP-201': 'C' } }, 0);

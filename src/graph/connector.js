@@ -1,3 +1,4 @@
+import { demoId } from '../demo/register.js';
 import { designId, toDesignObject } from './design.js';
 
 const CONNECTION = 'graph:connection';
@@ -7,14 +8,19 @@ const BATCH = 100;
 const CONNECTION_ID = /^[\x21-\x7e]{1,255}$/;
 
 // register() returns every drawing in the stored register.
-export function createConnector({ kvs, graph, register, now = () => new Date() }) {
+export function createConnector({ kvs, graph, register, clearing = async () => false, now = () => new Date() }) {
   const status = async () => (await kvs.get(CONNECTION)) ?? null;
   const linkedTo = async (issueKey) => (await kvs.get(issueKeyOf(issueKey))) ?? [];
+
+  // While the demo is being cleared, nothing may put its drawings back.
+  const CLEARING = { ok: false, error: 'Demo data is being cleared, so demo drawings are not written to the graph' };
+  const refused = async (drawings) => drawings.some((d) => demoId(d.url)) && await clearing();
 
   // Associations replace the whole set on each write, so every write resends the stored links.
   async function publish(drawings) {
     const connection = await status();
     if (!connection) return { ok: false, error: 'Not connected: click Connect for Catena in Atlassian Administration' };
+    if (await refused(drawings)) return CLEARING;
     const time = now();
     const objects = [];
     for (const drawing of drawings) {
@@ -59,6 +65,7 @@ export function createConnector({ kvs, graph, register, now = () => new Date() }
   // The caller checks that the user may edit the issue before calling this.
   // Links are stored first, so a failed graph write is repaired by the next publish.
   async function link(drawings, issueKey) {
+    if (await refused(drawings)) return CLEARING;
     // shortcut: read-modify-write without a lock, use a transaction if two users can link at once
     const add = async (key, value) => kvs.set(key, [...new Set((await kvs.get(key)) ?? []).add(value)]);
     for (const drawing of drawings) {

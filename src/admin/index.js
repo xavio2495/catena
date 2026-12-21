@@ -24,14 +24,13 @@ const isPdf = (value) => typeof value === 'string' && value.length <= 460_000 &&
 const isText = (value) => typeof value === 'string' && value.length > 0 && value.length <= 2000;
 
 const { match } = fireImpairment.documents.find((d) => d.kind === 'procedure');
-const clearJob = createClearJob({
-  kvs, queue: new Queue({ key: 'demo-clear' }), clear: createClear({ store, connector, fos, kvs, resetClock: () => clock.move(0) }),
-});
+const { clear, preview: clearPreview } = createClear({ store, connector, fos, kvs, resetClock: () => clock.move(0) });
+const clearJob = createClearJob({ kvs, queue: new Queue({ key: 'demo-clear' }), clear });
 // The queue only holds what clearDemo put there, after its administrator check.
 export const clearDemoData = (event) => (demoMode ? clearJob.run(event) : undefined);
 
 const admin = createAdmin({
-  store, connector, requestGraph, readIssue, canEdit, siteUrl, demoMode, clearJob, setUpDatabase: enqueueMigration, now: clock.now,
+  store, connector, requestGraph, readIssue, canEdit, siteUrl, demoMode, clearJob, clearPreview, setUpDatabase: enqueueMigration, now: clock.now,
   readPages: () => readProcedure({ api, route, asApp: false, match }),
 });
 const people = createPeople({ store, pack: fireImpairment, now: clock.now });
@@ -45,7 +44,10 @@ define('setClock', { hours: Number.isInteger }, ({ hours }) => clock.move(hours)
 
 define('overview', {}, () => admin.overview());
 define('loadDemo', {}, () => admin.loadDemo());
-define('clearDemo', {}, () => admin.clearDemo());
+define('previewClear', {}, () => admin.previewClear());
+// The list previewClear gave. It can only narrow what is cleared: the run works out for itself what is demo data.
+const isOrders = (value) => Array.isArray(value) && value.length <= 5000 && value.every((key) => typeof key === 'string' && key.length <= 128);
+define('clearDemo', { workOrders: isOrders }, (payload) => admin.clearDemo(payload));
 define('clearStatus', {}, () => admin.clearStatus());
 define('issueDemo', { revision: (value) => value === 'D' || value === 'E' }, (payload) => admin.issueDemo(payload));
 define('upload', { csv: isCsv }, ({ csv }) => admin.upload(csv));

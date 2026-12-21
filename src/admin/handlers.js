@@ -10,7 +10,7 @@ import { Refused } from './guards.js';
 
 // Every handler here runs only after the caller was confirmed as a Jira administrator.
 export function createAdmin({
-  store, connector, requestGraph, readIssue, canEdit, siteUrl, readPages, setUpDatabase, demoMode, clearJob, now = () => new Date(),
+  store, connector, requestGraph, readIssue, canEdit, siteUrl, readPages, setUpDatabase, demoMode, clearJob, clearPreview, now = () => new Date(),
 }) {
   // shortcut: dates are UTC, so a site ahead of UTC cannot load a drawing issued "today" for a few hours
   const today = () => now().toISOString().slice(0, 10);
@@ -95,19 +95,30 @@ export function createAdmin({
     if ((await clearJob.status()).state === 'running') throw new Refused('Demo data is being cleared. Wait until that has finished');
   }
 
-  async function clearDemo() {
+  // Which work orders lose their Catena records, so the administrator sees them before confirming.
+  async function previewClear() {
     if (!demoMode) throw new Refused('Demo data can only be cleared in demo mode');
-    return clearJob.start();
+    return { workOrders: await clearPreview() };
+  }
+
+  async function clearDemo({ workOrders }) {
+    if (!demoMode) throw new Refused('Demo data can only be cleared in demo mode');
+    return clearJob.start(workOrders);
   }
 
   async function loadDemo() {
     await refuseWhileClearing();
+    const { startedAt } = await clearJob.status();
     await refuseRealRegister();
     const site = await siteUrl();
     await loadDemoPeople(store);
     for (const asset of DEMO_ASSETS) await saveAsset(store, asset);
+    const loaded = await load(atSite(DEMO_REGISTER, site));
+    if ((await clearJob.status()).startedAt !== startedAt) {
+      throw new Refused('Demo data was cleared while it was being loaded, so it is incomplete. Clear it again, then load it');
+    }
     return {
-      ...await load(atSite(DEMO_REGISTER, site)),
+      ...loaded,
       note: 'Next: open a work order in the service project, open "Catena work pack" on it and enter asset CV-3.',
     };
   }
@@ -132,5 +143,5 @@ export function createAdmin({
     });
   }
 
-  return { overview, loadDemo, clearDemo, clearStatus: clearJob.status, issueDemo, upload: load, previewPdf, publish: connector.publishRegister, linkWorkOrder, readWorkOrder };
+  return { overview, loadDemo, previewClear, clearDemo, clearStatus: clearJob.status, issueDemo, upload: load, previewPdf, publish: connector.publishRegister, linkWorkOrder, readWorkOrder };
 }

@@ -6,7 +6,7 @@ import { openAsBuilt } from '../../src/updates/asBuilt.js';
 import { DEMO_REGISTER, DEMO_REV_D, demoRevE } from '../../src/demo/register.js';
 import { sqliteSql } from './sqlite.js';
 
-const fresh = () => createStore(sqliteSql());
+const fresh = () => createStore(sqliteSql(), () => 1);
 
 test('a document is saved, read back and versioned', async () => {
   const store = fresh();
@@ -84,7 +84,7 @@ test('a list of very large rows is cut short before it fills the memory', async 
 // Runs change(store, page) right after each page of a list has been read.
 function changing(change) {
   const sql = sqliteSql();
-  const store = createStore(sql);
+  const store = createStore(sql, () => 1);
   let page = 0;
   const watched = createStore({ prepare: (query) => ({ bindParams: (...params) => ({ execute: async () => {
     const result = await sql.prepare(query).bindParams(...params).execute();
@@ -151,6 +151,15 @@ test('a bad file changes nothing', async () => {
   assert.deepEqual(await store.get('register', 'main'), before);
 });
 
+test('as-built items that cannot be read stop the load before the register changes', async () => {
+  const store = fresh();
+  await loadRegister(store, DEMO_REGISTER, '2026-12-21');
+  const before = await store.get('register', 'main');
+  const cut = { ...store, list: async () => ({ items: [], truncated: true }) };
+  await assert.rejects(loadRegister(cut, DEMO_REV_D, '2026-12-21'), /Too many/);
+  assert.deepEqual(await store.get('register', 'main'), before);
+});
+
 test('a register too large to store is refused with the limit, and the stored one is kept', async () => {
   const store = fresh();
   await loadRegister(store, DEMO_REGISTER, '2026-12-21');
@@ -173,4 +182,23 @@ test('only the version that was read is removed', async () => {
   await store.remove('gap', 'g1', 2);
   assert.equal(await store.get('gap', 'g1'), null);
   await assert.rejects(store.remove('gap', 'g1', 2), ConflictError);
+});
+
+test('a held record cannot be saved over, and can be released or removed', async () => {
+  const store = fresh();
+  await store.save('gap', 'g1', { a: 1 }, 0);
+  const held = await store.hold('gap', 'g1', 1);
+  await assert.rejects(store.save('gap', 'g1', { a: 2 }, 1), ConflictError);
+  await assert.rejects(store.save('gap', 'g1', { a: 2 }, (await store.get('gap', 'g1')).version), /being cleared/);
+  await assert.rejects(store.hold('gap', 'g1', 1), ConflictError);
+  assert.equal(await store.hold('gap', 'g1', held), 1);
+  assert.equal(await store.save('gap', 'g1', { a: 2 }, 1), 2);
+  await store.remove('gap', 'g1', await store.hold('gap', 'g1', 2));
+  assert.equal(await store.get('gap', 'g1'), null);
+});
+
+test('a new record never has the version of a removed one', async () => {
+  const store = createStore(sqliteSql());
+  const version = await store.save('gap', 'g1', {}, 0);
+  assert.ok(version > 1_700_000_000 && version < 2 ** 31);
 });

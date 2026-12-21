@@ -10,7 +10,7 @@ import { fire } from '../rules/fixtures.js';
 const cert = (over) => ({ type: 'sprinkler-fitter', number: 'SF-1', issuer: 'Board', expires: '2027-12-31', ...over });
 const person = (over) => ({ id: null, version: 0, name: 'Ana Ruiz', role: 'technician', certificates: [cert()], ...over });
 const setup = () => {
-  const store = createStore(sqliteSql());
+  const store = createStore(sqliteSql(), () => 1);
   return { store, people: createPeople({ store, pack: fire }) };
 };
 

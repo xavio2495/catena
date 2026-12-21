@@ -19,10 +19,11 @@ export async function loadRegister(store, text, today) {
       + `Catena can store ${MAX_BYTES / 1000} KB, about 3,000 revisions.`;
     return { loaded: 0, superseded: [], closed: [], errors: [tooLarge] };
   }
-  await store.save('register', 'main', register, stored?.version ?? 0);
-
+  // Read before the register is saved, so a list that cannot be read stops the load instead of leaving it half done.
   const updates = await store.list('update');
   if (updates.truncated) throw new Error('Too many as-built items to check');
+  await store.save('register', 'main', register, stored?.version ?? 0);
+
   const after = closeAsBuilt(updates.items.map((u) => u.body), drawings);
   const closed = [];
   for (const [i, update] of updates.items.entries()) {
