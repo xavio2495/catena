@@ -169,3 +169,12 @@ test('a field change stays owed, keeps the tag live, and Rev E closes it', async
   await sweepGaps(s.store, '2026-12-23T09:00:00Z');
   assert.deepEqual((await s.record()).body.retired, ['N1']);
 });
+
+test('a person cannot review an item they sent, even after someone else sent a later one', async () => {
+  const s = await site();
+  const { version, body } = await s.record();
+  const claimsNow = { ...body.claims, 'drain-pressure': { ...body.claims['drain-pressure'], submittedBy: 'priya' } };
+  await s.store.save('evidence', 'WO-31', { ...body, claims: claimsNow }, version);
+  assert.match((await s.decide('drain-pressure', 'accept')).error, /someone else/);
+  assert.equal((await s.decide('valve-photo', 'accept')).error, undefined);
+});

@@ -190,3 +190,38 @@ test('an accepted or retired record takes no more tags, uploads or submissions',
     for (const name of ['printTag', 'grantUpload', 'submit']) await assert.rejects(w.call(name, 'ana', 'ABC-1', {}), /closed/);
   }
 });
+
+test('an accepted photo cannot be destroyed by sending its file as another item', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana', { outcome: 'replaced' });
+  await w.call('printTag', 'ana', 'ABC-1');
+  const { body } = await w.store.get('evidence', 'ABC-1');
+  const photo = w.put('ABC-1', toJpeg(scene(3, 800, 600, body.tag.nonce)));
+  await w.submit('ana', 'ABC-1', [{ itemId: 'valve-photo', objectKey: photo }]);
+  const certificate = { number: 'SF-1', issuer: 'Body', expires: '2027-06-30' };
+  await assert.rejects(w.call('submit', 'ana', 'ABC-1', { items: [{ itemId: 'valve-certificate', objectKey: photo, certificate }] }), refused);
+  assert.ok(w.files.has(photo));
+});
+
+test('one file cannot be named for two items in one submission', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana', { outcome: 'replaced' });
+  await w.call('printTag', 'ana', 'ABC-1');
+  const photo = w.put('ABC-1', toJpeg(scene(4, 800, 600)));
+  const certificate = { number: 'SF-1', issuer: 'Body', expires: '2027-06-30' };
+  const items = [{ itemId: 'valve-photo', objectKey: photo }, { itemId: 'valve-certificate', objectKey: photo, certificate }];
+  await assert.rejects(w.call('submit', 'ana', 'ABC-1', { items }), refused);
+});
+
+test('another contractor cannot make a certificate number unusable by claiming it first', { todo: 'open finding: needs a design decision' }, async () => {
+  const w = await world();
+  await w.open('WO-12', 'ben');
+  await w.open('ABC-1', 'ana', { outcome: 'replaced' });
+  const certificate = { number: 'SF-ANA', issuer: 'Body', expires: '2027-06-30' };
+  await w.call('printTag', 'ben', 'WO-12');
+  await w.store.get('evidence', 'WO-12').then(({ version, body }) => w.store.save('evidence', 'WO-12', { ...body, outcome: 'replaced' }, version));
+  await w.submit('ben', 'WO-12', [{ itemId: 'valve-certificate', objectKey: w.put('WO-12', Buffer.from('%PDF-1.4 ben')), certificate }]);
+  await w.call('printTag', 'ana', 'ABC-1');
+  const view = await w.submit('ana', 'ABC-1', [{ itemId: 'valve-certificate', objectKey: w.put('ABC-1', Buffer.from('%PDF-1.4 ana')), certificate }]);
+  assert.ok(!codes(view, 'valve-certificate').includes('C8'));
+});

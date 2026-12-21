@@ -17,10 +17,10 @@ export const decisionFor = (record, itemId) =>
 
 export function decide(record, recipe, { itemId, decision, reason }, { accountId, at, demoMode }) {
   if (record.status !== 'submitted') return { error: 'There is nothing waiting for review.' };
-  const own = accountId === record.submitterId;
-  if (own && !demoMode) return { error: 'You submitted this evidence, so someone else has to review it.' };
   const def = recipe.find((r) => r.id === itemId);
   const claim = Object.hasOwn(record.claims, itemId) ? record.claims[itemId] : null;
+  const own = accountId === record.submitterId || accountId === claim?.submittedBy;
+  if (own && !demoMode) return { error: 'You submitted this evidence, so someone else has to review it.' };
   if (!def || !claim) return { error: 'That item has not been submitted.' };
   if (decisionFor(record, itemId)?.decision === 'accept') return { error: 'That item is already accepted and locked.' };
   if (decision !== 'accept' && decision !== 'reject') return { error: 'Choose accept or reject.' };
@@ -54,7 +54,8 @@ export function returnForRevision(record, at) {
 export function accept(record, recipe, { accountId, at, demoMode }) {
   if (record.status !== 'submitted' && record.status !== 'accepted') return { error: 'There is nothing waiting for review.' };
   if (record.status === 'accepted') return { record };
-  if (accountId === record.submitterId && !demoMode) return { error: 'You submitted this evidence, so someone else has to close it.' };
+  const sender = accountId === record.submitterId || Object.values(record.claims).some((c) => c.submittedBy === accountId);
+  if (sender && !demoMode) return { error: 'You submitted this evidence, so someone else has to close it.' };
   const needed = [...new Set([...recipe.filter((r) => r.required !== false).map((r) => r.id), ...Object.keys(record.claims)])];
   const open = needed.filter((id) => {
     const d = decisionFor(record, id);

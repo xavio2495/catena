@@ -8,13 +8,23 @@ import { decodeQr, tagNonce } from '../../static/portal/src/decode.js';
 // Bigger photos are refused before any memory is spent; the panel scales them down first.
 export const MAX_PIXELS = 17_000_000;
 
+// The decoder obeys the last header it meets, so a PNG may only have the one that was checked.
+function oneHeader(bytes) {
+  for (let i = 8; i + 8 <= bytes.length; i += 12 + bytes.readUInt32BE(i)) {
+    const type = bytes.toString('latin1', i + 4, i + 8);
+    if (type === 'IHDR' && i !== 8) return false;
+    if (type === 'IEND') break;
+  }
+  return true;
+}
+
 // Width and height from the header alone, so a tiny file cannot expand to fill memory.
 export function dimensions(bytes) {
   const type = imageType(bytes);
   if (type === 'image/png') {
     if (bytes.length < 33 || bytes.toString('latin1', 12, 16) !== 'IHDR') return null;
     // Interlaced PNGs are inflated without a size bound by the decoder, and no camera writes them.
-    if (bytes[28] !== 0) return null;
+    if (bytes[28] !== 0 || !oneHeader(bytes)) return null;
     return { type, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
   }
   if (type !== 'image/jpeg') return null;

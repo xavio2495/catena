@@ -55,3 +55,31 @@ test('orientation and camera time are read from EXIF, and a turned copy hashes t
   assert.ok(hammingDistance(dhash(stored, 6), dhash(upright)) <= 4);
   assert.ok(hammingDistance(dhash(stored), dhash(upright)) > 6, 'without the turn it would not match');
 });
+
+// The size check reads one header, so a PNG must not be able to hand the decoder a second one.
+test('a second PNG header is refused before decoding', async () => {
+  const { crc32, deflateSync } = await import('node:zlib');
+  const { dimensions, pixels } = await import('../../src/portal/image.js');
+  const chunk = (type, data) => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, 'latin1');
+    data.copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)) >>> 0, 8 + data.length);
+    return out;
+  };
+  const header = (side) => {
+    const data = Buffer.alloc(13);
+    data.writeUInt32BE(side, 0);
+    data.writeUInt32BE(side, 4);
+    data.set([8, 6], 8);
+    return chunk('IHDR', data);
+  };
+  // Deliberately tiny: it shows which header the decoder obeys without using any memory.
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), header(1), header(2),
+    chunk('IDAT', deflateSync(Buffer.alloc(2 * 9))), chunk('IEND', Buffer.alloc(0)),
+  ]);
+  assert.equal(dimensions(png), null);
+  assert.throws(() => pixels(png), /unreadable/);
+});
