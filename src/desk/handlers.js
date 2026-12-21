@@ -1,7 +1,7 @@
 // The site register, shift handover and notify checklist, with the Forge clients passed in so refusals can be tested.
 import { findAsset } from '../assets/index.js';
 import { UserError } from '../errors.js';
-import { keysOf } from '../workOrder.js';
+import { currentKeys, keysOf } from '../workOrder.js';
 import { evaluate } from '../gaps/gaps.js';
 import { createIssueAccess } from '../pack/access.js';
 import { ConflictError } from '../storage/documents.js';
@@ -23,28 +23,10 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
     return new Set(granted.map(String));
   }
 
-  // Current key by issue id, of the work orders Jira shows to this client. Jira leaves out the others.
-  async function currentKeys(client, ids) {
-    const keys = new Map();
-    for (let i = 0; i < ids.length; i += 1000) {
-      const res = await client.requestJira(route`/rest/api/3/issue/bulkfetch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ issueIdsOrKeys: ids.slice(i, i + 1000), fields: ['summary'] }),
-      });
-      if (!res.ok) throw new UserError(REFUSED);
-      const { issues, issueErrors } = await res.json();
-      // Listed here are failed reads, not refusals, so their rows must not quietly drop off.
-      if (issueErrors?.length) throw new UserError('Jira could not read every work order just now. Reload the page.');
-      for (const issue of issues ?? []) keys.set(String(issue.id), issue.key);
-    }
-    return keys;
-  }
-
   // Ids of work orders that not even the app can find, or null when that could not be checked.
   async function missing(ids) {
     try {
-      const known = await currentKeys(api.asApp(), ids);
+      const known = await currentKeys(api.asApp(), route, ids);
       return new Set(ids.filter((id) => !known.has(id)));
     } catch (error) {
       console.error('Work order check failed', { name: error.name });
@@ -83,7 +65,7 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
 
   async function view(context) {
     const data = await read(context);
-    const keys = data.ids.length ? await currentKeys(api.asUser(), data.ids) : new Map();
+    const keys = data.ids.length ? await currentKeys(api.asUser(), route, data.ids) : new Map();
     // Rows this person may not see are left out, but one whose work order is gone is counted, without details.
     const unseen = data.ids.filter((id) => !keys.has(id));
     const gone = unseen.length ? await missing(unseen) : new Set();

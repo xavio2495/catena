@@ -1,6 +1,6 @@
 // Panel actions for review, gaps and field changes, with the Forge clients passed in so refusals can be tested.
 import { randomUUID } from 'node:crypto';
-import { belongs, findRecord, keysOf } from '../workOrder.js';
+import { belongs, findRecord, keysOf, lookUp } from '../workOrder.js';
 import { createIssueAccess } from '../pack/access.js';
 import { CLOSURES, GAP_TYPES, escalate, evaluate, openGap } from '../gaps/gaps.js';
 import { ConflictError } from '../storage/documents.js';
@@ -9,6 +9,10 @@ import { localDate } from '../rules/time.js';
 import { accept, decide, decisionFor, returnForRevision } from './review.js';
 import { retireTag } from './retire.js';
 import { createNotifier } from '../gaps/notify.js';
+
+const CLOSED = 'This work is closed. Raise a new work order for this asset and record the gap there.';
+// With its evidence in, a work order can no longer do more for a gap that evidence does not cover.
+const FINISHED = ['submitted', 'accepted'];
 
 const text = (v, max) => (typeof v === 'string' && v.trim() && v.trim().length <= max ? v.trim() : null);
 
@@ -38,6 +42,27 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
 
   const recordOf = (who) => findRecord(store, who.issueId, who.issueKey);
   const keysFor = async (who) => keysOf((await store.get('pack', who.issueId))?.body, who.issueKey);
+
+  // This work order's own open gaps, wherever they are: its details may name another asset by now.
+  async function ownGaps(who) {
+    const [gaps, keys] = [await store.list('gap'), await keysFor(who)];
+    return { truncated: gaps.truncated, items: gaps.items.filter((g) => g.body.status !== 'closed' && belongs(g.body, who.issueId, keys)) };
+  }
+
+  // The work order a gap is recorded on: its id, every key it has had, and its field record.
+  async function orderOf(gap) {
+    const found = gap.issueId
+      ? { id: gap.issueId, body: (await store.get('pack', gap.issueId))?.body }
+      : (await store.list('pack')).items.find((p) => keysOf(p.body).includes(gap.workOrderKey));
+    const record = found ? await findRecord(store, found.id, gap.workOrderKey) : await store.get('evidence', gap.workOrderKey);
+    return { refs: found ? [found.id] : [gap.workOrderKey], keys: keysOf(found?.body, gap.workOrderKey), record: record?.body };
+  }
+
+  // The portal shows the contractor the limit of the gap named here. It decides nothing.
+  async function showOnPortal(who, gapId) {
+    const found = await recordOf(who);
+    if (found && !found.body.gapId) await store.save('evidence', found.id, { ...found.body, gapId }, found.version);
+  }
 
   async function view(who) {
     const keys = await keysFor(who);
@@ -71,14 +96,20 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     const catalogue = (await store.get('people', 'main'))?.body.people ?? [];
     const seen = new Map();
     const onAsset = [];
-    for (const g of gaps.items.filter((x) => x.body.status !== 'closed' && x.body.assetKey === site?.assetKey)) {
+    for (const g of gaps.items.filter((x) => x.body.status !== 'closed' && (x.body.assetKey === site?.assetKey || belongs(x.body, who.issueId, keys)))) {
       if (!(await mayBrowse(who, keys, g.body, seen))) {
-        onAsset.push({ type: g.body.type, hidden: true });
+        // The id is needed to ask for a takeover, which the server decides.
+        onAsset.push({ type: g.body.type, hidden: true, ...(who.isAdmin ? { id: g.id, canTakeOver: true } : {}) });
         continue;
       }
+      const own = belongs(g.body, who.issueId, keys);
       const result = evaluate(g.body, register, time);
       onAsset.push({
-        id: g.id, type: g.body.type, actual: g.body.actual, openedAt: g.body.openedAt,
+        id: g.id, own, assetKey: g.body.assetKey, workOrderKey: g.body.workOrderKey, takeovers: g.body.takeovers ?? [],
+        canTakeOver: who.isAdmin && !own && FINISHED.includes((await orderOf(g.body)).record?.status),
+        // The evidence that closes it is accepted, but saving the closure failed.
+        unfinished: own && found?.body.status === 'accepted' && (found.body.closes ?? []).includes(g.id),
+        type: g.body.type, actual: g.body.actual, openedAt: g.body.openedAt,
         state: result.state, why: result.decidedBy?.text ?? null,
         limits: g.body.limits.map((l) => ({
           id: l.id, type: l.type, label: l.label, closes: l.closes === true,
@@ -133,8 +164,10 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
   async function onGap(who, gapId, limitId, type, fn) {
     const site = await details(who.issueId);
     const found = typeof gapId === 'string' && gapId.startsWith('GAP-') ? await store.get('gap', gapId) : null;
-    if (!found || found.body.status === 'closed' || found.body.assetKey !== site?.assetKey) return 'That gap is not open on this asset.';
-    if (!(await mayBrowse(who, await keysFor(who), found.body, new Map()))) return 'That gap is not open on this asset.';
+    const keys = await keysFor(who);
+    if (!found || found.body.status === 'closed') return 'That gap is not open on this asset.';
+    if (found.body.assetKey !== site?.assetKey && !belongs(found.body, who.issueId, keys)) return 'That gap is not open on this asset.';
+    if (!(await mayBrowse(who, keys, found.body, new Map()))) return 'That gap is not open on this asset.';
     const limit = found.body.limits.find((l) => l.id === limitId && l.type === type);
     if (!limit) return 'That limit does not take this entry.';
     const time = at();
@@ -147,16 +180,19 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     return null;
   }
 
-  // The gap is closed by the accepted recipe for that closure, and only that way.
-  async function closeGap(who, record, time) {
-    if (!record.gapId || !CLOSURES.includes(record.outcome)) return;
-    const found = await store.get('gap', record.gapId);
-    if (!found || found.body.status === 'closed') return;
-    const closure = {
-      outcome: record.outcome, by: who.accountId, at: time, recordId: record.recordId,
-      ...(record.outcome === 'made-permanent' ? { handOff: true } : {}),
-    };
-    await store.save('gap', record.gapId, { ...found.body, status: 'closed', closure }, found.version);
+  // A gap is closed by the accepted recipe for that closure, only that way, and only if the reviewer ticked it.
+  async function closeGaps(who, record) {
+    const keys = await keysFor(who);
+    for (const id of record.closes ?? []) {
+      const found = await store.get('gap', id);
+      // One that was taken over meanwhile is no longer this work order's to close.
+      if (!found || found.body.status === 'closed' || !belongs(found.body, who.issueId, keys)) continue;
+      const closure = {
+        outcome: record.outcome, by: record.acceptedBy, at: record.acceptedAt, recordId: record.recordId,
+        ...(record.outcome === 'made-permanent' ? { handOff: true } : {}),
+      };
+      await store.save('gap', id, { ...found.body, status: 'closed', closure }, found.version);
+    }
   }
 
   return {
@@ -221,18 +257,29 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
 
     returnRevision: change((p, who) => onRecord(who, p.version, (record) => returnForRevision(record, at()))),
 
-    // Safe to repeat: if closing the gap failed the first time, pressing it again finishes the job.
+    // Safe to repeat: if closing a gap failed the first time, pressing it again finishes the job.
     close: change(async (p, who) => {
-      const time = at();
+      const own = await ownGaps(who);
+      if (own.truncated) return 'There are too many gaps to check, so this cannot be closed.';
+      const ticked = Array.isArray(p.gapIds) ? p.gapIds : [];
+      const left = own.items.filter((g) => !ticked.includes(g.id));
       let closed;
       const recordId = (await recordOf(who))?.id;
       const error = await onRecord(who, p.version, (record) => {
-        const out = accept(record, recipeFor(record), { accountId: who.accountId, at: time, demoMode });
+        const out = accept(record, recipeFor(record), { accountId: who.accountId, at: at(), demoMode });
+        if (out.error) return out;
         closed = out.record;
-        return out;
+        // What was accepted stays as it was: a later press closes only the gaps ticked then.
+        if (record.status === 'accepted') return out;
+        if (left.length) {
+          return { error: `Tick every open gap this evidence closes. Not ticked: ${left.map((g) => g.body.actual).join('; ')}. If it does not close one, a project administrator can take that gap over from another work order on the same asset.` };
+        }
+        if (own.items.length && !CLOSURES.includes(record.outcome)) return { error: 'This outcome does not close a gap, and this work order has one open.' };
+        closed = { ...closed, closes: own.items.map((g) => g.id) };
+        return { record: closed };
       });
       if (error) return error;
-      await closeGap(who, closed, time);
+      await closeGaps(who, closed);
       await retireTag(store, recordId);
       return null;
     }),
@@ -248,14 +295,40 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     openGap: change(async (p, who) => {
       const site = await details(who.issueId);
       const actual = text(p.actual, 500);
+      if ((await recordOf(who))?.body.status === 'accepted') return CLOSED;
       if (!site) return 'Set the work order details first.';
       if (!GAP_TYPES.includes(p.type) || !actual) return 'Choose the type and describe the actual state.';
       const gapId = await openGap(store, {
         type: p.type, assetKey: site.assetKey, issueId: who.issueId, workOrderKey: who.issueKey, timeZone: site.timeZone,
         recorded: text(p.recorded, 500), actual, accountId: who.accountId, at: at(), limits: pack.limits,
       });
-      const found = await recordOf(who);
-      if (found && !found.body.gapId) await store.save('evidence', found.id, { ...found.body, gapId }, found.version);
+      await showOnPortal(who, gapId);
+      return null;
+    }),
+
+    // Moves an open gap here from a work order that can no longer close it. Its limits and history stay, and it stays open.
+    takeOver: change(async (p, who) => {
+      if (!who.isAdmin) return 'Only a project administrator can take over a gap.';
+      const reason = text(p.reason, 500);
+      if (!reason) return 'Give a reason of 1 to 500 characters.';
+      const site = await details(who.issueId);
+      const found = typeof p.gapId === 'string' && p.gapId.startsWith('GAP-') ? await store.get('gap', p.gapId) : null;
+      if (!site || !found || found.body.status === 'closed' || found.body.assetKey !== site.assetKey) return 'That gap is not open on this asset.';
+      const keys = await keysFor(who);
+      if (belongs(found.body, who.issueId, keys)) return 'This gap already belongs to this work order.';
+      if ((await recordOf(who))?.body.status === 'accepted') return 'This work is closed, so it could never close the gap. Take it over from a new work order for this asset.';
+      const order = await orderOf(found.body);
+      if (await mayBrowse(who, keys, found.body, new Map())) {
+        if (!FINISHED.includes(order.record?.status)) return 'Its work order still exists and its evidence is not in yet. Close the gap there.';
+      } else {
+        const state = await lookUp(api.asApp(), route, order.refs, order.keys);
+        if (state === 'exists') return 'Its work order still exists, but you cannot see it. Ask someone who can see it to close the gap or take it over.';
+        if (state !== 'gone') return 'Catena could not confirm that its work order no longer exists, so the gap was not taken over.';
+      }
+      const { issueId, workOrderKey, takeovers = [] } = found.body;
+      const entry = { by: who.accountId, at: at(), reason, from: { issueId: issueId ?? null, workOrderKey } };
+      await store.save('gap', p.gapId, { ...found.body, issueId: who.issueId, workOrderKey: who.issueKey, takeovers: [...takeovers, entry] }, found.version);
+      await showOnPortal(who, p.gapId);
       return null;
     }),
 

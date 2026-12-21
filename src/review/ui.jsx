@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Button, Heading, Inline, Label, Link, Lozenge, SectionMessage, Select, Stack, Text, Textfield, User, UserPicker,
+  Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, SectionMessage, Select, Stack, Text, Textfield, User, UserPicker,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { REASONS, REASONS_FOR } from './review.js';
@@ -52,15 +52,32 @@ const Item = ({ item, record, canReview, run, busy, time }) => {
   );
 };
 
+const TakeOver = ({ gapId, run, busy }) => {
+  const [reason, setReason] = useState('');
+  return (
+    <Stack space="space.050">
+      <Label labelFor={`take-${gapId}`}>Reason to take this gap over to this work order</Label>
+      <Textfield id={`take-${gapId}`} onChange={(e) => setReason(e.target.value)} />
+      <Inline><Button isDisabled={busy || !reason.trim()} onClick={() => run('takeOver', { gapId, reason })}>Take over</Button></Inline>
+    </Stack>
+  );
+};
+
 const Gap = ({ gap, canEdit, run, busy, time }) => {
   const [value, setValue] = useState('');
   const send = (name, limitId, extra) => run(name, { gapId: gap.id, limitId, ...extra });
   return (
     <Stack space="space.050">
-      <Text>{`${labelOf(gap.type)}: ${gap.actual} (open since ${time(gap.openedAt)})`}</Text>
+      <Text>{`${labelOf(gap.type)} on ${gap.assetKey}, ${gap.own ? 'this work order' : gap.workOrderKey}: ${gap.actual} (open since ${time(gap.openedAt)})`}</Text>
       <Inline>
         <Lozenge appearance={gap.state === 'reached' ? 'removed' : gap.state === 'warning' ? 'moved' : 'default'}>{gap.state}</Lozenge>
       </Inline>
+      {gap.takeovers.map((t) => (
+        <Stack key={t.at}>
+          <Text>{`Taken over from ${t.from.workOrderKey} on ${time(t.at)}: ${t.reason}`}</Text>
+          <User accountId={t.by} />
+        </Stack>
+      ))}
       {gap.escalations.map((e) => (
         <Stack key={e.cause} space="space.050">
           <Text>{time(`Escalated ${e.at}: ${e.text}`)}</Text>
@@ -87,6 +104,7 @@ const Gap = ({ gap, canEdit, run, busy, time }) => {
           ) : null}
         </Stack>
       ))}
+      {gap.canTakeOver ? <TakeOver gapId={gap.id} run={run} busy={busy} /> : null}
     </Stack>
   );
 };
@@ -99,6 +117,7 @@ export const ReviewSection = ({ drawings, timeZone }) => {
   const [actual, setActual] = useState('');
   const [number, setNumber] = useState(null);
   const [note, setNote] = useState('');
+  const [ticked, setTicked] = useState([]);
 
   const run = async (name, payload = {}) => {
     setBusy(true);
@@ -117,6 +136,8 @@ export const ReviewSection = ({ drawings, timeZone }) => {
   if (!data) return <Text>{error ?? 'Loading the review...'}</Text>;
   const { record, canEdit } = data;
   const canReview = canEdit && record?.status === 'submitted';
+  const own = data.gaps.filter((g) => g.own);
+  const closed = record?.status === 'accepted';
   const time = (text) => siteTimes(text, timeZone);
   return (
     <Stack space="space.200">
@@ -160,9 +181,23 @@ export const ReviewSection = ({ drawings, timeZone }) => {
           {record.items.map((item) => (
             <Item key={`${item.id}-${record.revision}`} item={item} record={record} canReview={canReview} run={run} busy={busy} time={time} />
           ))}
+          {canReview && own.length ? (
+            <Stack space="space.050">
+              <Label labelFor="closes">Gaps this evidence closes. Tick each one you checked.</Label>
+              <CheckboxGroup
+                name="closes"
+                options={own.map((g) => ({ value: g.id, label: `${labelOf(g.type)} on ${g.assetKey}: ${g.actual}` }))}
+                value={ticked}
+                onChange={setTicked}
+              />
+            </Stack>
+          ) : null}
+          {canEdit && own.some((g) => g.unfinished) ? (
+            <Inline><Button isDisabled={busy} onClick={() => run('close', { version: record.version })}>Finish closing the gaps</Button></Inline>
+          ) : null}
           {canReview ? (
             <Inline space="space.100" shouldWrap>
-              <Button isDisabled={busy} appearance="primary" onClick={() => run('close', { version: record.version })}>Close the work</Button>
+              <Button isDisabled={busy} appearance="primary" onClick={() => run('close', { version: record.version, gapIds: ticked })}>Close the work</Button>
               <Button isDisabled={busy} onClick={() => run('returnRevision', { version: record.version })}>
                 {`Return as rev ${record.revision + 1}`}
               </Button>
@@ -179,10 +214,17 @@ export const ReviewSection = ({ drawings, timeZone }) => {
       ) : null}
 
       <Heading size="small">Gaps on the asset</Heading>
+      {closed && own.some((g) => !g.unfinished) ? (
+        <Text>This work is closed, so it cannot close its open gaps. A project administrator can take them over from a new work order for the asset.</Text>
+      ) : null}
       {data.gaps.length ? data.gaps.map((g, i) => (g.hidden
-        ? <Text key={i}>{`An open ${words(g.type)} exists on this asset, on a work order you cannot see or that no longer exists.`}</Text>
-        : <Gap key={g.id} gap={g} canEdit={canEdit} run={run} busy={busy} time={time} />)) : <Text>None open.</Text>}
-      {canEdit ? (
+        ? (
+          <Stack key={i} space="space.050">
+            <Text>{`An open ${words(g.type)} exists on this asset, on a work order you cannot see or that no longer exists.`}</Text>
+            {g.canTakeOver ? <TakeOver gapId={g.id} run={run} busy={busy} /> : null}
+          </Stack>
+        ) : <Gap key={g.id} gap={g} canEdit={canEdit} run={run} busy={busy} time={time} />)) : <Text>None open.</Text>}
+      {canEdit && !closed ? (
         <Stack space="space.100">
           <Select placeholder="Gap type" value={type} onChange={setType} options={options(data.gapTypes, labelOf)} />
           <Label labelFor="actual">Actual state</Label>
