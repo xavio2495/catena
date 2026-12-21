@@ -4,6 +4,7 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { DemoBanner } from '../demo/Banner.jsx';
+import { siteTimes } from '../rules/time.js';
 
 const call = async (name, payload = {}) => {
   try {
@@ -25,7 +26,7 @@ function describe({ ok, error, result }) {
   if (graph && !graph.ok) return { appearance: 'warning', lines: [...lines, `Graph write failed: ${graph.error}. Use "Write register to graph" to retry.`] };
   if (graph) lines.push(`Written to the graph: ${graph.count} drawing(s).`);
   if (result.note) lines.push(result.note);
-  if (result.offsetMs !== undefined) lines.push(result.demoTime ? `Demo time is now ${result.demoTime}.` : 'The clock is back to real time.');
+  if (result.offsetMs !== undefined) lines.push(result.demoTime ? siteTimes(`Demo time is now ${result.demoTime}.`) : 'The clock is back to real time.');
   return { appearance: 'success', lines };
 }
 

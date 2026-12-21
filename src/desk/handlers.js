@@ -24,15 +24,24 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
   async function read(context, permission = 'BROWSE_PROJECTS') {
     const accountId = context?.accountId;
     if (!accountId) throw new Error(REFUSED);
+    // One list that cannot be read is named on the page; the others still show.
+    const unread = [];
+    const list = (kind, name) => store.list(kind).catch((error) => {
+      console.error('Desk list failed', { kind, name: error.name });
+      unread.push(name);
+      return { items: [], truncated: false };
+    });
     const [packs, gaps, updates, records, register] = await Promise.all([
-      store.list('pack'), store.list('gap'), store.list('update'), store.list('evidence'), store.get('register', 'main'),
+      // Without the work orders nothing can be checked for permission, so that failure stops the page.
+      store.list('pack'), list('gap', 'gaps'), list('update', 'as-built updates'), list('evidence', 'field records'),
+      store.get('register', 'main'),
     ]);
     const ids = await allowed(accountId, packs.items.map((p) => p.id), permission);
     // Anything not tied to a work order this person may use is left out.
     const keys = new Set(packs.items.filter((p) => ids.has(p.id)).map((p) => p.body.issueKey));
     const cut = [['work orders', packs], ['gaps', gaps], ['as-built updates', updates], ['field records', records]]
       .filter(([, list]) => list.truncated).map(([name]) => name);
-    return { accountId, keys, cut, gaps, updates, records, register: register?.body };
+    return { accountId, keys, cut, unread, gaps, updates, records, register: register?.body };
   }
 
   async function view(context) {
@@ -40,8 +49,8 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
     const time = now().toISOString();
     const assets = new Map();
     const place = async (key) => {
-      if (!assets.has(key)) assets.set(key, (await findAsset(store, key)).asset);
-      const { name, zone, building, site } = assets.get(key) ?? {};
+      if (!assets.has(key)) assets.set(key, await findAsset(store, key));
+      const { name, zone, building, site } = assets.get(key).asset ?? {};
       return { assetKey: key, name: name ?? null, zone: zone ?? null, building: building ?? null, site: site ?? null };
     };
     const gaps = [];
@@ -67,7 +76,9 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
       if (body.status !== 'open' || !data.keys.has(body.workOrderKey)) continue;
       updates.push({ workOrderKey: body.workOrderKey, ...(await place(body.assetKey)), title: body.title, dueDate: body.dueDate, overdue: body.dueDate < today });
     }
-    return { gaps, inField, updates, cut: data.cut, at: time };
+    // Without its site an item cannot match a site filter, so the page has to say so.
+    const unplaced = [...assets].filter(([, found]) => found.state !== 'found').map(([key]) => key);
+    return { gaps, inField, updates, cut: data.cut, unread: data.unread, unplaced, at: time };
   }
 
   return {

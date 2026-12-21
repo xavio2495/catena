@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { SectionMessage, Text } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { siteTimes } from '../rules/time.js';
 
 // Names what is simulated on this screen. Renders nothing outside demo mode.
-export const DemoBanner = ({ simulated = [] }) => {
+export const DemoBanner = ({ simulated = [], timeZone }) => {
   const [clock, setClock] = useState(null);
   useEffect(() => { invoke('demoStatus').then(setClock).catch(() => setClock({ failed: true })); }, []);
 
@@ -11,7 +12,7 @@ export const DemoBanner = ({ simulated = [] }) => {
   if (!clock?.demoMode) return null;
   return (
     <SectionMessage appearance="discovery" title={clock.demoTime ? 'Demo mode, showing demo time' : 'Demo mode'}>
-      {clock.demoTime ? <Text>{`Demo time is ${clock.demoTime}, ahead of the real clock. Dates and limits on this screen use it.`}</Text> : null}
+      {clock.demoTime ? <Text>{siteTimes(`Demo time is ${clock.demoTime}, ahead of the real clock. Dates and limits on this screen use it.`, timeZone)}</Text> : null}
       {simulated.map((line) => <Text key={line}>{`Simulated: ${line}.`}</Text>)}
     </SectionMessage>
   );

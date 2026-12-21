@@ -163,7 +163,7 @@ const App = () => {
   return (
     <Stack space="space.200">
       {error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : null}
-      <DemoBanner simulated={['the second person who approves', 'a second reviewer, when you review your own evidence']} />
+      <DemoBanner simulated={['the second person who approves', 'a second reviewer, when you review your own evidence']} timeZone={data.details?.timeZone} />
       <SectionMessage appearance={appearance} title={title}>
         {data.result.blocks.map((b) => <Text key={b.id}>{time(b.text)}</Text>)}
         {data.result.warnings.map((w) => <Text key={w.id}>{time(`Check: ${w.text}`)}</Text>)}
@@ -185,7 +185,7 @@ const App = () => {
       <GraphReadBack pack={data} time={time} />
       {data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} /> : null}
       <ReviewSection drawings={data.drawings} timeZone={data.details?.timeZone} />
-      <NotifyList />
+      <NotifyList timeZone={data.details?.timeZone} />
       {data.canEdit ? <Details data={data} run={run} busy={busy} /> : null}
     </Stack>
   );

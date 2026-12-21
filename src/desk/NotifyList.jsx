@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Heading, Inline, Stack, Text, User } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { siteTimes } from '../rules/time.js';
 
-export const NotifyList = () => {
+export const NotifyList = ({ timeZone }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
 
@@ -25,7 +26,7 @@ export const NotifyList = () => {
       {data.items.map((item) => (
         <Inline key={item.name} space="space.100" alignBlock="center">
           <Text>{item.name}</Text>
-          {item.at ? <Text>{`told ${item.at}, recorded by`}</Text> : null}
+          {item.at ? <Text>{siteTimes(`told ${item.at}, recorded by`, timeZone)}</Text> : null}
           {item.by ? <User accountId={item.by} /> : null}
           {!item.at && data.canEdit ? <Button onClick={() => run('tick', { name: item.name })}>Told</Button> : null}
         </Inline>
