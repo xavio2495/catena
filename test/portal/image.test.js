@@ -83,3 +83,24 @@ test('a second PNG header is refused before decoding', async () => {
   assert.equal(dimensions(png), null);
   assert.throws(() => pixels(png), /unreadable/);
 });
+
+test('every EXIF orientation hashes like the upright photo', () => {
+  const W = 72, H = 64;
+  const upright = scene(3, W, H);
+  // Where the upright pixel (x, y) is stored, for each orientation.
+  const stored = {
+    1: (x, y) => [x, y], 2: (x, y) => [W - 1 - x, y], 3: (x, y) => [W - 1 - x, H - 1 - y], 4: (x, y) => [x, H - 1 - y],
+    5: (x, y) => [y, x], 6: (x, y) => [y, W - 1 - x], 7: (x, y) => [H - 1 - y, W - 1 - x], 8: (x, y) => [H - 1 - y, x],
+  };
+  for (const [orientation, place] of Object.entries(stored)) {
+    const [width, height] = orientation >= 5 ? [H, W] : [W, H];
+    const data = Buffer.alloc(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const [i, j] = place(x, y);
+        upright.data.copy(data, (j * width + i) * 4, (y * W + x) * 4, (y * W + x) * 4 + 4);
+      }
+    }
+    assert.equal(dhash({ data, width, height }, Number(orientation)), dhash(upright), `orientation ${orientation}`);
+  }
+});
