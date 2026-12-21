@@ -65,6 +65,19 @@ export function createStore(sql, firstVersion = () => Math.floor(Date.now() / 10
     return row ? { version: row.version, body: JSON.parse(row.body) } : null;
   }
 
+  // Only what exists is in the map that comes back.
+  async function getMany(kind, ids) {
+    const all = [...new Set(ids)];
+    all.forEach((id) => checkKey(kind, id));
+    const found = new Map();
+    for (let i = 0; i < all.length; i += PAGE) {
+      const some = all.slice(i, i + PAGE);
+      const rows = await run(`SELECT id, version, body FROM documents WHERE kind = ? AND id IN (${some.map(() => '?').join(', ')})`, kind, ...some);
+      for (const row of rows) found.set(row.id, { version: row.version, body: JSON.parse(row.body) });
+    }
+    return found;
+  }
+
   // expectedVersion is 0 for a new document, otherwise the version that was read.
   async function save(kind, id, body, expectedVersion) {
     checkKey(kind, id);
@@ -151,5 +164,5 @@ export function createStore(sql, firstVersion = () => Math.floor(Date.now() / 10
     if (result.affectedRows !== 1) throw new ConflictError();
   }
 
-  return { get, save, has, list, hold, remove };
+  return { get, getMany, save, has, list, hold, remove };
 }

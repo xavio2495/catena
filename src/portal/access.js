@@ -38,16 +38,13 @@ export function createAccess({ api, route, store }) {
   }
 
   async function look(accountId, key) {
-    const seen = await ask(accountId, key);
+    const [seen, on] = await Promise.all([ask(accountId, key), enabledIds(store)]);
     if (!seen) return null;
     // A customer may not be able to read the project, so the app does, once they are known to see the request.
-    const [project, on] = await Promise.all([
-      projectOf(api.asApp(), route, String(seen.request.issueId)).catch((error) => {
-        console.error('Request project not read', { name: error.name });
-        return null;
-      }),
-      enabledIds(store),
-    ]);
+    const project = await projectOf(api.asApp(), route, String(seen.request.issueId)).catch((error) => {
+      console.error('Request project not read', { name: error.name });
+      return null;
+    });
     return project && { ...seen, off: !on.has(project.id) };
   }
 

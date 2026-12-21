@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createConnector } from '../../src/graph/connector.js';
 import { designId, toDesignObject } from '../../src/graph/design.js';
 import { readLinkedDesigns } from '../../src/graph/links.js';
+import { memoryKvs } from './kvs.js';
 
 const drawing = {
   number: 'FP-201', title: 'Level 2', revision: 'C', status: 'issued',
@@ -12,13 +13,10 @@ const drawing = {
 function setup(response = { success: true }, register = [drawing]) {
   const store = new Map();
   const writes = [];
-  const kvs = {
-    get: async (k) => store.get(k),
-    set: async (k, v) => void store.set(k, v),
-    delete: async (k) => void store.delete(k),
-  };
+  const kvs = memoryKvs(store);
+  let time = Date.parse('2026-12-22T09:00:00Z');
   const graph = { setObjects: async (r) => (writes.push(r), response) };
-  return { store, writes, connector: createConnector({ kvs, graph, register: async () => register }) };
+  return { store, kvs, writes, connector: createConnector({ kvs, graph, register: async () => register, now: () => new Date(time += 1000) }) };
 }
 
 test('design object carries revision and status and a storage-safe id', () => {
@@ -45,7 +43,7 @@ test('while the demo is being cleared, only the drawings of the site itself are 
   const store = new Map([['graph:connection', { connectionId: 'c1' }]]);
   const writes = [];
   const connector = createConnector({
-    kvs: { get: async (k) => store.get(k), set: async (k, v) => void store.set(k, v) },
+    kvs: memoryKvs(store),
     graph: { setObjects: async (r) => (writes.push(r), { success: true }) }, register: async () => [], clearing: async () => true,
   });
   const demo = { ...drawing, url: 'https://site.test/?catenaDemoDrawing=FP-201-C' };
@@ -105,4 +103,71 @@ test('more than one page is followed; a list that never ends is not a full one',
   const two = await go(2);
   assert.deepEqual([two.state, two.items.length], ['found', 2]);
   assert.equal((await go(1000)).state, 'not-connected');
+});
+
+test('a pack that has not changed is not written again, and anything that could have changed the graph writes it', async () => {
+  const register = [drawing, second];
+  const { connector, kvs, writes } = setup({ success: true }, register);
+  await connect(connector);
+  const wrote = async (act) => { const before = writes.length; await act(); return writes.length - before; };
+  const link = (drawings = register, key = 'WO-1') => () => connector.link(drawings, key);
+  assert.equal(await wrote(link()), 1);
+  kvs.calls.length = 0;
+  assert.equal(await wrote(link()), 0);
+  assert.deepEqual(kvs.calls, ['batchGet'], 'one read, no write');
+  // The title, a second work order on one drawing, a register publish, a new connection.
+  register[0] = { ...drawing, title: 'Level 2, east' };
+  assert.equal(await wrote(link()), 1);
+  assert.equal(await wrote(link([drawing], 'WO-2')), 1);
+  assert.equal(await wrote(link()), 1);
+  await connector.publishRegister();
+  assert.equal(await wrote(link()), 1);
+  await connect(connector, 'c2');
+  assert.equal(await wrote(link()), 1);
+  await connector.writeAgain('WO-1');
+  assert.equal(await wrote(link()), 1);
+  assert.equal(await wrote(link()), 0);
+});
+
+test('after a failed write or a removal, the next open writes', async () => {
+  const response = { success: false };
+  const { connector, writes, kvs } = setup(response);
+  await connect(connector);
+  assert.equal((await connector.link([drawing], 'WO-1')).ok, false);
+  response.success = true;
+  assert.equal((await connector.link([drawing], 'WO-1')).ok, true);
+  const before = writes.length;
+  await connector.link([drawing], 'WO-1');
+  assert.equal(writes.length, before);
+  kvs.data.delete('graph:connection'); // nothing to remove from, only the links are forgotten
+  await connector.remove([drawing]);
+  assert.equal(kvs.data.has('graph:written:WO-1'), false);
+});
+
+test('a link that could not be read in a batch is read again, never written as no links', async () => {
+  const many = Array.from({ length: 60 }, (_, i) => ({ ...drawing, number: `FP-${i}` }));
+  const { connector, writes, kvs } = setup({ success: true }, many);
+  await connect(connector);
+  await connector.link([many[40]], 'WO-1');
+  const key = `graph:links:${designId(many[40])}`;
+  kvs.failing.add(key);
+  kvs.calls.length = 0;
+  await connector.publishRegister();
+  assert.equal(kvs.calls.filter((c) => c === 'batchGet').length, 3, '60 drawings, 25 to a call');
+  assert.equal(writes.at(-1).objects.length, 60);
+  assert.deepEqual(writes.at(-1).objects[40].associations.set[0].values, ['WO-1']);
+  assert.equal(writes.at(-1).objects[41].associations, undefined);
+  kvs.get = async (k) => { if (k === key) throw new Error('429'); return kvs.data.get(k); };
+  const before = writes.length;
+  assert.equal((await connector.publishRegister()).ok, false);
+  assert.equal(writes.length, before, 'still unreadable: nothing is written');
+});
+
+test('a publish that is cut off leaves a note on the card', async () => {
+  const { connector, kvs } = setup();
+  await connect(connector);
+  kvs.batchGet = () => new Promise(() => {});
+  connector.publishRegister();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match((await connector.status()).error, /did not finish/);
 });

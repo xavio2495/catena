@@ -7,6 +7,7 @@ import { createConnector } from '../../src/graph/connector.js';
 import { sampleDrawings } from '../../src/probe/sample.js';
 import { createStore } from '../../src/storage/documents.js';
 import { sqliteSql } from '../storage/sqlite.js';
+import { memoryKvs } from '../graph/kvs.js';
 
 console.error = () => {};
 const OWN = 'number,title,revision,status,issued date,url,asset keys\n';
@@ -15,7 +16,7 @@ let s;
 beforeEach(async () => {
   const store = createStore(sqliteSql());
   const data = new Map();
-  const kvs = { get: async (k) => data.get(k), set: async (k, v) => void data.set(k, v), delete: async (k) => void data.delete(k) };
+  const kvs = memoryKvs(data);
   const objects = new Map();
   const files = new Set();
   const fail = { graph: false, files: false };

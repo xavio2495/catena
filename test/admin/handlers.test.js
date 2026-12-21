@@ -1,3 +1,4 @@
+import { memoryKvs } from '../graph/kvs.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Refused } from '../../src/admin/guards.js';
@@ -20,11 +21,7 @@ function setup({ writeOk = true, noTable = false, clearing = false, clearedMeanw
     has: async (kind) => [...docs.keys()].some((key) => key.startsWith(`${kind}/`)),
   };
   const kvsData = new Map();
-  const kvs = {
-    get: async (k) => kvsData.get(k),
-    set: async (k, v) => void kvsData.set(k, v),
-    delete: async (k) => void kvsData.delete(k),
-  };
+  const kvs = memoryKvs(kvsData);
   const written = new Map();
   const graph = {
     setObjects: async ({ objects }) => {
