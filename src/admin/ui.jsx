@@ -5,6 +5,7 @@ import ForgeReconciler, {
 import { invoke } from '@forge/bridge';
 import { DemoBanner } from '../demo/Banner.jsx';
 import { DrawingLink } from '../demo/DrawingLink.jsx';
+import { Contractors } from './Contractors.jsx';
 import { siteTimes } from '../rules/time.js';
 
 const call = async (name, payload = {}) => {
@@ -194,6 +195,8 @@ const App = () => {
           </Inline>
         </Stack>
       ) : null}
+
+      {overview.ok && !overview.result.settingUp ? <Contractors call={call} overview={overview} refresh={refresh} /> : null}
 
       <Heading size="medium">Work order drawings</Heading>
       <Label labelFor="issue">Work item key</Label>

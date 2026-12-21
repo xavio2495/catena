@@ -13,7 +13,8 @@ export const SAMPLE_CERTIFICATE = { ...DEMO_PEOPLE[0].certificates[0], holder: D
 
 // Returns without writing when people are already stored, so real records are never replaced.
 export async function loadDemoPeople(store) {
-  if (await store.get('people', 'main')) return false;
-  await store.save('people', 'main', { people: DEMO_PEOPLE }, 0);
+  const found = await store.get('people', 'main');
+  if (found?.body.people?.length) return false;
+  await store.save('people', 'main', { ...found?.body, people: DEMO_PEOPLE }, found?.version ?? 0);
   return true;
 }

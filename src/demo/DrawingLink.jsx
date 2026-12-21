@@ -9,16 +9,21 @@ import planE from './drawings/FP-201-E.svg';
 const PICTURES = { 'FP-105-B': riserB, 'FP-201-C': planC, 'FP-201-D': planD, 'FP-201-E': planE };
 
 // A real drawing opens at its own address. A demo drawing has none, so its picture opens here.
-export const DrawingLink = ({ url, label, issuedDate }) => {
+// The buttons go below the name: the Jira side panel is too narrow for one row.
+export const DrawingLink = ({ url, label, issuedDate, children }) => {
   const [open, setOpen] = useState(false);
   const id = demoId(url);
-  if (!id) return url ? <Link href={url} openNewTab>{label}</Link> : <Text>{label}</Text>;
-  if (!Object.hasOwn(PICTURES, id)) return <Text>{`${label} (demo drawing, no picture)`}</Text>;
+  const picture = id && Object.hasOwn(PICTURES, id) ? PICTURES[id] : null;
   const close = () => setOpen(false);
   return (
-    <Inline space="space.100" alignBlock="center">
-      <Text>{label}</Text>
-      <Button onClick={() => setOpen(true)}>View drawing</Button>
+    <Stack space="space.050">
+      {url && !id ? <Link href={url} openNewTab>{label}</Link> : <Text>{id && !picture ? `${label} (demo drawing, no picture)` : label}</Text>}
+      {picture || children ? (
+        <Inline space="space.100" shouldWrap>
+          {picture ? <Button onClick={() => setOpen(true)}>View drawing</Button> : null}
+          {children}
+        </Inline>
+      ) : null}
       <ModalTransition>
         {open ? (
           <Modal onClose={close} width="x-large">
@@ -26,13 +31,13 @@ export const DrawingLink = ({ url, label, issuedDate }) => {
             <ModalBody>
               <Stack space="space.100">
                 <Text>{`Demo drawing, not for use.${issuedDate ? ` Issued ${issuedDate} in the register.` : ''}`}</Text>
-                <Image src={PICTURES[id]} alt={`${label}, demo drawing, not for use`} width="100%" />
+                <Image src={picture} alt={`${label}, demo drawing, not for use`} width="100%" />
               </Stack>
             </ModalBody>
             <ModalFooter><Button appearance="primary" onClick={close}>Close</Button></ModalFooter>
           </Modal>
         ) : null}
       </ModalTransition>
-    </Inline>
+    </Stack>
   );
 };

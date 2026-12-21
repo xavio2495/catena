@@ -57,7 +57,7 @@ export function createAdmin({
         check('Drawing register loaded', Boolean(register?.length), 'Use "Load demo site" or upload a register CSV'),
         check('Register written to the graph', Boolean(connection?.count) && !connection.error, 'Use "Write register to graph"'),
         check('Demo assets indexed', asset?.state === 'found', 'Use "Load demo site" (demo only)'),
-        check('Contractor records loaded', Boolean(people?.length), 'Use "Load demo site" (demo only)'),
+        check('Contractor records loaded', Boolean(people?.length), 'Add them under "Contractors", or use "Load demo site"'),
         check('Procedure page found in Confluence', procedure.state === 'found', procedure.reason
           ?? `Create a current page in the space ${PROCEDURE_SPACE} with "impairment" in its title`),
         check('Workflow validator added', null, 'Add "Catena: release to field" to every transition into the release status, '
