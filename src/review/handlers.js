@@ -183,10 +183,10 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       for (const id of site.people) {
         const person = catalogue.find((c) => c.id === id);
         if (!person) return `${id} is no longer in the contractor records.`;
-        // The portal recognises a submitter by their account, so a person without one could never submit.
-        if (!person.accountId) return `${person.name} has no portal account on record.`;
-        people.push({ id: person.accountId, name: person.name, role: person.role, certificates: person.certificates });
+        // The portal recognises a submitter by their account, so a person without one is left out and cannot submit.
+        if (person.accountId) people.push({ id: person.accountId, name: person.name, role: person.role, certificates: person.certificates });
       }
+      if (!people.length) return 'Link at least one named person to a portal account first.';
       const me = await api.asUser().requestJira(route`/rest/api/3/myself`);
       const gaps = await store.list('gap');
       const gap = gaps.items.find((g) => g.body.status !== 'closed' && g.body.workOrderKey === who.issueKey);

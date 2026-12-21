@@ -131,17 +131,18 @@ test('a "No" escalates at once and once; the hourly run records a missed confirm
   assert.deepEqual(await sweepGaps(late.store, '2026-12-22T19:00:00Z'), { escalated: 0 });
 });
 
-test('a field record carries the named people by account id, and needs one for each', async () => {
+test('a field record carries the named people who have an account, and needs at least one', async () => {
   const opened = [];
   const s = await site({ openRecord: async (_, input) => opened.push(input) });
   const stored = await s.store.get('pack', '10031');
   const window = { start: '2026-12-22T10:00:00Z', end: '2026-12-22T16:00:00Z' };
-  await s.store.save('pack', '10031', { ...stored.body, details: { ...stored.body.details, window, people: ['P-SAM'] } }, stored.version);
+  await s.store.save('pack', '10031', { ...stored.body, details: { ...stored.body.details, window, people: ['P-SAM', 'P-LEE'] } }, stored.version);
   const person = { id: 'P-SAM', name: 'Sam', role: 'technician', certificates: [] };
-  await s.store.save('people', 'main', { people: [person] }, 0);
+  const lee = { id: 'P-LEE', name: 'Lee', role: 'fire-watch', certificates: [] };
+  await s.store.save('people', 'main', { people: [person, lee] }, 0);
   s.store.get = ((get) => async (kind, id) => (kind === 'evidence' ? null : get(kind, id)))(s.store.get);
-  assert.match((await s.call('openFieldRecord', { outcome: 'restored' })).error, /Sam has no portal account/);
-  await s.store.save('people', 'main', { people: [{ ...person, accountId: 'acc-sam' }] }, 1);
+  assert.match((await s.call('openFieldRecord', { outcome: 'restored' })).error, /at least one named person/);
+  await s.store.save('people', 'main', { people: [{ ...person, accountId: 'acc-sam' }, lee] }, 1);
   await s.call('openFieldRecord', { outcome: 'restored' });
   assert.equal(opened[0].requestKey, 'WO-31');
   assert.deepEqual(opened[0].people.map((p) => p.id), ['acc-sam']);
