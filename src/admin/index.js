@@ -39,13 +39,17 @@ const define = adminDefine(clock.resolver(resolver));
 // 0 puts the clock back to real time; adminDefine has already checked that the caller is an administrator.
 define('setClock', { hours: Number.isInteger }, ({ hours }) => clock.move(hours));
 
-const overview = async (options) => ({ ...await admin.overview(options), demo: clock.status() });
+const overview = async (context, options) => ({
+  ...await admin.overview(options),
+  demo: clock.status(),
+  connectUrl: `https://admin.atlassian.com/s/${context.cloudId}/user-connected-apps`,
+});
 // An action answers with the new overview, so the page does not have to ask again.
 const act = (name, fields, run) => define(name, fields, async (payload, context) => ({
-  result: await run(payload, context), overview: await overview({ withProcedure: false }),
+  result: await run(payload, context), overview: await overview(context, { withProcedure: false }),
 }));
 
-define('overview', {}, () => overview());
+define('overview', {}, (payload, context) => overview(context));
 define('drawings', {}, () => admin.listDrawings());
 act('chooseStep', { step: (value) => value === 'graph' || value === 'rule', done: (value) => typeof value === 'boolean' },
   (payload, context) => admin.chooseStep(payload, context.accountId));

@@ -9,7 +9,7 @@ modules:
         - atlassian:design
       capabilities:
         replicatesPermissions: false
-        syncFidelity: upsert
+        syncFidelity: mirror
         supportsIncrementalSync: false
       datasource:
         onConnectionChange:

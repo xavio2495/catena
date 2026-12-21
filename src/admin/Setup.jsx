@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Box, Button, Heading, Inline, LinkButton, Lozenge, Stack, Text, User, xcss } from '@forge/react';
+import { Box, Button, ButtonGroup, Heading, Inline, LinkButton, Lozenge, Stack, Text, User, xcss } from '@forge/react';
 import { siteTimes } from '../rules/time.js';
 import { AddDrawings } from './AddDrawings.jsx';
 import { Message } from './message.jsx';
@@ -50,9 +50,9 @@ const Graph = ({ overview, run, busy, message }) => {
   }
   return (
     <Stack space="space.150">
-      <Text>In Atlassian Administration, go to Apps, Connected apps, Catena, Connections, and choose Connect.</Text>
+      <Text>Open Catena in the list, then Connections, then Connect.</Text>
       <Inline space="space.100">
-        <External href="https://admin.atlassian.com" primary>Open Atlassian Administration</External>
+        <External href={overview.connectUrl} primary>Open Atlassian Administration</External>
         {steps.graph === 'skipped' ? null : (
           <Button appearance="subtle" isDisabled={busy} onClick={() => run('chooseStep', { step: 'graph', done: true })}>Skip for now</Button>
         )}
@@ -145,9 +145,10 @@ export const Setup = ({ overview, current, ...rest }) => {
                     <Lozenge appearance={appearance}>{word}</Lozenge>
                   </Inline>
                   {id === current && isOpen ? null : (
-                    <Button appearance="subtle" onClick={() => setOpened({ id: isOpen ? current : id, at: current })}>
-                      {`${isOpen ? 'Hide' : 'Show'} step ${i + 1}`}
-                    </Button>
+                    // A button takes no accessible name of its own here, so the group around it names the step.
+                    <ButtonGroup label={`Step ${i + 1}, ${title}`}>
+                      <Button appearance="subtle" onClick={() => setOpened({ id: isOpen ? current : id, at: current })}>{isOpen ? 'Hide' : 'Show'}</Button>
+                    </ButtonGroup>
                   )}
                 </Inline>
                 {isOpen ? <Body overview={overview} {...rest} /> : null}
