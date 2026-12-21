@@ -1,0 +1,44 @@
+{
+  "id": "fire-impairment",
+  "name": "Fire sprinkler impairment",
+  "workType": "Sprinkler impairment",
+  "snapshotMaxAgeHours": 24,
+  "documents": [
+    { "kind": "drawing", "min": 1 },
+    { "kind": "procedure", "min": 1, "match": "impairment" }
+  ],
+  "roles": [
+    { "role": "technician", "min": 1, "certificates": ["sprinkler-fitter"] },
+    { "role": "fire-watch", "min": 1, "certificates": ["fire-watch"] }
+  ],
+  "conflictingGapTypes": ["impairment", "bypass"],
+  "gapType": "impairment",
+  "limits": [
+    { "id": "restoration", "type": "event", "label": "Restoration tests passed", "event": "restoration-tests-passed", "closes": true },
+    { "id": "fire-watch", "type": "condition", "label": "Fire watch in place?", "everyHours": 8, "warnBefore": 1 }
+  ],
+  "recipes": {
+    "restored": [
+      { "id": "valve-photo", "kind": "photo-with-tag", "label": "Control valve open and sealed, tag in frame" },
+      { "id": "drain-pressure", "kind": "reading", "label": "Main drain residual pressure", "unit": "psi", "min": 50, "max": 80 },
+      { "id": "attest", "kind": "attestation", "label": "Zone restored and alarm signal witnessed" }
+    ],
+    "replaced": [
+      { "id": "valve-photo", "kind": "photo-with-tag", "label": "Replacement valve open, tag in frame" },
+      { "id": "drain-pressure", "kind": "reading", "label": "Main drain residual pressure", "unit": "psi", "min": 50, "max": 80 },
+      { "id": "valve-certificate", "kind": "certificate", "label": "Installer certificate" },
+      { "id": "attest", "kind": "attestation", "label": "Replacement tested and alarm signal witnessed" }
+    ],
+    "made-permanent": [
+      { "id": "site-photo", "kind": "photo-with-tag", "label": "Final arrangement, tag in frame" },
+      { "id": "markup", "kind": "marked-up-drawing", "label": "Marked-up drawing for management of change" },
+      { "id": "attest", "kind": "attestation", "label": "Handed to management of change" }
+    ],
+    "accepted-as-is": [
+      { "id": "site-photo", "kind": "photo-with-tag", "label": "Current state, tag in frame" },
+      { "id": "attest", "kind": "attestation", "label": "State accepted as it is" }
+    ]
+  },
+  "notify": ["Insurer", "Alarm company", "Fire department"],
+  "asBuiltDueDays": 30
+}
