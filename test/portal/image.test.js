@@ -1,0 +1,57 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { PNG } from 'pngjs';
+import { MAX_PIXELS, dhash, dimensions, exif, pixels, readPhoto } from '../../src/portal/image.js';
+import { hammingDistance } from '../../src/rules/proof.js';
+import { scene, toJpeg } from './images.js';
+
+test('reads the tag and a 64-bit hash from a stored JPEG and PNG', () => {
+  const image = scene(1, 1600, 1200, 'K7M2QX9RTA');
+  const png = new PNG({ width: 1600, height: 1200 });
+  png.data = image.data;
+  for (const bytes of [toJpeg(image), PNG.sync.write(png)]) {
+    const read = readPhoto(bytes);
+    assert.equal(read.tagNonce, 'K7M2QX9RTA');
+    assert.match(read.dhash, /^[0-9a-f]{16}$/);
+    assert.equal(read.exifTime, null);
+  }
+});
+
+test('a small file that claims huge dimensions is refused before decoding', () => {
+  const bomb = Buffer.from(toJpeg(scene(1, 64, 64)));
+  const sof = bomb.indexOf(Buffer.from([0xff, 0xc0]));
+  bomb.writeUInt16BE(60000, sof + 5);
+  bomb.writeUInt16BE(60000, sof + 7);
+  assert.ok(dimensions(bomb).width * dimensions(bomb).height > MAX_PIXELS);
+  assert.throws(() => pixels(bomb), /too many pixels/);
+  const interlaced = PNG.sync.write(new PNG({ width: 8, height: 8 }));
+  interlaced[28] = 1;
+  for (const bad of [interlaced, Buffer.from([0xff, 0xd8, 0xff]), Buffer.from('<svg/>')]) assert.throws(() => pixels(bad), /unreadable/);
+});
+
+test('orientation and camera time are read from EXIF, and a turned copy hashes the same', () => {
+  // A minimal big-endian EXIF block: orientation 6 and DateTimeOriginal.
+  const tiff = Buffer.alloc(76);
+  tiff.write('MM\0*', 0, 'latin1');
+  tiff.writeUInt32BE(8, 4);
+  tiff.writeUInt16BE(2, 8);
+  tiff.writeUInt16BE(0x0112, 10); tiff.writeUInt16BE(3, 12); tiff.writeUInt32BE(1, 14); tiff.writeUInt16BE(6, 18);
+  tiff.writeUInt16BE(0x8769, 22); tiff.writeUInt16BE(4, 24); tiff.writeUInt32BE(1, 26); tiff.writeUInt32BE(38, 30);
+  tiff.writeUInt16BE(1, 38);
+  tiff.writeUInt16BE(0x9003, 40); tiff.writeUInt16BE(2, 42); tiff.writeUInt32BE(20, 44); tiff.writeUInt32BE(56, 48);
+  tiff.write('2026:12:22 11:00:00\0', 56, 'latin1');
+  const head = Buffer.from([0xff, 0xe1, 0, tiff.length + 8, ...Buffer.from('Exif\0\0', 'latin1')]);
+  const jpg = toJpeg(scene(2));
+  const bytes = Buffer.concat([jpg.subarray(0, 2), head, tiff, jpg.subarray(2)]);
+  assert.deepEqual(exif(bytes), { orientation: 6, time: '2026:12:22 11:00:00' });
+  assert.deepEqual(exif(Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 9, 0x45])), { orientation: 1, time: null });
+
+  // The stored pixels turned a quarter counter-clockwise need orientation 6 to stand upright again.
+  const upright = scene(3, 320, 240);
+  const stored = { width: 240, height: 320, data: Buffer.alloc(upright.data.length) };
+  for (let y = 0; y < 240; y++) {
+    for (let x = 0; x < 320; x++) upright.data.copy(stored.data, ((319 - x) * 240 + y) * 4, (y * 320 + x) * 4, (y * 320 + x) * 4 + 4);
+  }
+  assert.ok(hammingDistance(dhash(stored, 6), dhash(upright)) <= 4);
+  assert.ok(hammingDistance(dhash(stored), dhash(upright)) > 6, 'without the turn it would not match');
+});

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Catena phone probe</title>
+  <link rel="stylesheet" href="../src/style.css">
+</head>
+<body>
+  <h1>Catena phone probe</h1>
+
+  <h2>1. Render</h2>
+  <output id="render" aria-live="polite">Loading…</output>
+
+  <h2>2 and 3. Camera and QR decode</h2>
+  <label for="photo">Take a photo of the tag</label>
+  <input id="photo" type="file" accept="image/*" capture="environment">
+  <output id="decode" aria-live="polite">No photo yet.</output>
+
+  <h2>4. Object Store upload</h2>
+  <button id="upload" type="button" disabled>Upload this photo</button>
+  <output id="uploadResult" aria-live="polite">Not tried.</output>
+
+  <h2>5. Attachment path</h2>
+  <button id="attach" type="button" disabled>Attach this photo to the request</button>
+  <button id="check" type="button" disabled>Check what the server saw</button>
+  <output id="attachResult" aria-live="polite">Not tried.</output>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

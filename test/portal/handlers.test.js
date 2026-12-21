@@ -9,7 +9,7 @@ const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 const ctx = (extra) => ({ accountId: 'me', extension: { request: { key: 'ABC-1' } }, ...extra });
 const request = { issueId: '10001', serviceDeskId: '1', reporter: { accountId: 'me' } };
 
-function setup({ user = reply(200, request), app = reply(200, request), stored = jpeg } = {}) {
+function setup({ user = reply(200, request), app = reply(200, request), stored = jpeg, own = true } = {}) {
   const calls = { granted: [], deleted: [], set: [], appCalls: 0 };
   const handlers = createHandlers({
     route,
@@ -23,7 +23,7 @@ function setup({ user = reply(200, request), app = reply(200, request), stored =
       createDownloadUrl: async () => ({ url: 'https://d' }),
       delete: async (k) => calls.deleted.push(k),
     },
-    kvs: { get: async (k) => ({ k }), set: async (k, v) => calls.set.push([k, v]) },
+    kvs: { get: async (k) => (k.startsWith('own:') ? own : { k }), set: async (k, v) => calls.set.push([k, v]) },
     fetch: async () => reply(200, stored),
   });
   return { handlers, calls };
@@ -91,6 +91,9 @@ test('trigger records the hash of what it read, and skips oversized or malformed
   const attachment = { id: '10', issueId: '10001', size: '7', author: { accountId: 'me' } };
   await handlers.onAttachment({ attachment });
   assert.equal(calls.set[0][0], 'att:10001:me');
+  const other = setup({ own: false });
+  await other.handlers.onAttachment({ attachment });
+  assert.equal(other.calls.appCalls, 0, 'an attachment on any other issue is never read');
   assert.equal(calls.set[0][1].sha256, sha256(jpeg));
   await handlers.onAttachment({ attachment: { ...attachment, size: String(MAX_BYTES + 1) } });
   await handlers.onAttachment({ attachment: { ...attachment, id: '../1' } });

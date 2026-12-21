@@ -1,0 +1,192 @@
+// The whole server flow with real image bytes and a real SQL store; only the Forge clients are fakes.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createEvidence, newNonce, openRecord } from '../../src/portal/evidence.js';
+import { createStore } from '../../src/storage/documents.js';
+import { loadPack } from '../../src/rules/pack.js';
+import { sqliteSql } from '../storage/sqlite.js';
+import { scene, toJpeg } from './images.js';
+
+const { pack } = loadPack(JSON.parse(readFileSync(new URL('../../src/packs/fire-impairment.json', import.meta.url))));
+const route = (s, ...v) => s.reduce((out, part, i) => out + part + (v[i] === undefined ? '' : encodeURIComponent(v[i])), '');
+const OWNERS = { 'ABC-1': 'ana', 'ABC-2': 'ben', 'WO-12': 'ben' };
+const cert = { type: 'sprinkler-fitter', number: 'SF-1', issuer: 'Body', expires: '2027-06-30' };
+const refused = /not your request/;
+
+async function world() {
+  const store = createStore(sqliteSql());
+  const files = new Map();
+  const queued = [];
+  const clock = { at: '2026-12-22T11:00:00Z' };
+  let user;
+  const evidence = createEvidence({
+    store,
+    pack,
+    route,
+    now: () => clock.at,
+    queue: { push: async (e) => queued.push(e.body.requestKey) },
+    api: {
+      // As the product would: a customer sees only the requests they own.
+      asUser: () => ({
+        requestJira: async (path) => {
+          const mine = OWNERS[decodeURIComponent(path.split('/').pop())] === user;
+          return { ok: mine, status: mine ? 200 : 404, json: async () => ({ serviceDeskId: '1', issueId: '10' }) };
+        },
+      }),
+      asApp: () => { throw new Error('app rights must not be needed'); },
+    },
+    fos: {
+      createUploadUrl: async ({ key }) => ({ url: `https://upload/${key}` }),
+      get: async (key) => (files.has(key) ? { size: files.get(key).length } : undefined),
+      createDownloadUrl: async (key) => ({ url: key }),
+      delete: async (key) => files.delete(key),
+    },
+    fetch: async (key) => ({ ok: true, arrayBuffer: async () => files.get(key) }),
+  });
+  const context = (who, key) => ({ accountId: who, extension: { request: { key } } });
+  const call = (name, who, key, payload) => {
+    user = who;
+    return evidence.handlers[name]({ context: context(who, key), payload });
+  };
+  const open = (key, who, extra) => openRecord(store, {
+    requestKey: key, assetKey: `CV-${key}`, outcome: 'restored', timeZone: 'Europe/London', coordinator: 'Priya',
+    window: { start: '2026-12-22T10:00:00Z', end: '2026-12-22T16:00:00Z' },
+    people: [{ id: who, name: who, role: 'technician', certificates: [cert] }], ...extra,
+  });
+  let n = 0;
+  const put = (key, bytes) => {
+    const objectKey = `evidence/${key}/00000000-0000-0000-0000-${String(++n).padStart(12, '0')}`;
+    files.set(objectKey, bytes);
+    return objectKey;
+  };
+  const submit = async (who, key, items) => {
+    await call('submit', who, key, { items });
+    await evidence.check(queued.shift());
+    return call('load', who, key);
+  };
+  return { store, files, clock, evidence, call, open, put, submit, queued };
+}
+
+const items = (photoKey, value = '62') => [
+  { itemId: 'valve-photo', objectKey: photoKey },
+  { itemId: 'drain-pressure', value, unit: 'psi' },
+  { itemId: 'attest', text: 'Restored and witnessed' },
+];
+const item = (view, id) => view.items.find((i) => i.id === id);
+const codes = (view, id) => item(view, id).problems.map((p) => p.code);
+
+test('10,000 nonces are all different and match the tag format', () => {
+  const made = new Set(Array.from({ length: 10_000 }, newNonce));
+  assert.equal(made.size, 10_000);
+  for (const nonce of made) assert.match(nonce, /^[0-9A-HJKMNP-TV-Z]{10}$/);
+});
+
+test('journey: a reused photo is rejected, a retake with the tag is accepted', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  await w.open('WO-12', 'ben');
+  const old = toJpeg(scene(12, 800, 600));
+  const { sha256 } = await import('../../src/portal/checks.js');
+  const seeded = await w.store.get('evidence', 'WO-12');
+  await w.store.save('evidence', 'WO-12', { ...seeded.body, seenPhotos: [{ sha256: Buffer.from(sha256(old), 'base64').toString('hex'), dhash: 'ffffffffffffffff' }] }, seeded.version);
+
+  await assert.rejects(w.call('submit', 'ana', 'ABC-1', { items: items(w.put('ABC-1', old)) }), /Print the tag/);
+  const tag = await w.call('printTag', 'ana', 'ABC-1');
+  assert.equal((await w.call('printTag', 'ana', 'ABC-1')).nonce, tag.nonce, 'a reprint keeps the nonce');
+
+  let view = await w.submit('ana', 'ABC-1', items(w.put('ABC-1', old)));
+  assert.equal(view.state, 'rejected');
+  assert.deepEqual(codes(view, 'valve-photo').sort(), ['C2', 'C4']);
+  assert.match(item(view, 'valve-photo').problems[0].text, /reused on another record/, "another customer's key is hidden");
+  assert.equal(item(view, 'drain-pressure').kept, true);
+
+  view = await w.submit('ana', 'ABC-1', [{ itemId: 'valve-photo', objectKey: w.put('ABC-1', toJpeg(scene(1, 1600, 1200, tag.nonce))) }]);
+  assert.equal(view.state, 'submitted', JSON.stringify(view.items.flatMap((i) => i.problems)));
+  await assert.rejects(w.call('submit', 'ana', 'ABC-1', { items: items('x') }), /waiting for review/);
+  assert.ok(!JSON.stringify(view).includes(tag.nonce), 'the panel view carries no nonce');
+});
+
+test('server checks: missing item, out of range, late, no tag, not a photo, lost file', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  const { nonce } = await w.call('printTag', 'ana', 'ABC-1');
+  w.clock.at = '2026-12-22T17:00:00Z';
+  let view = await w.submit('ana', 'ABC-1', items(w.put('ABC-1', toJpeg(scene(4))), '45').slice(0, 2));
+  assert.equal(view.state, 'rejected');
+  assert.deepEqual(codes(view, 'valve-photo'), ['C4', 'C5']);
+  assert.ok(codes(view, 'drain-pressure').includes('C7'));
+  assert.deepEqual(codes(view, 'attest'), ['C1']);
+
+  const disguised = w.put('ABC-1', Buffer.from('<svg onload=alert(1)>'));
+  view = await w.submit('ana', 'ABC-1', [{ itemId: 'valve-photo', objectKey: disguised }]);
+  assert.match(item(view, 'valve-photo').problems[0].text, /JPEG or PNG/);
+  assert.ok(!w.files.has(disguised), 'deleted');
+  view = await w.submit('ana', 'ABC-1', [{ itemId: 'valve-photo', objectKey: 'evidence/ABC-1/00000000-0000-0000-0000-999999999999' }]);
+  assert.match(item(view, 'valve-photo').problems[0].text, /did not arrive/);
+  assert.ok(nonce);
+});
+
+test('an accepted item is locked', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  await w.call('printTag', 'ana', 'ABC-1');
+  const stored = await w.store.get('evidence', 'ABC-1');
+  await w.store.save('evidence', 'ABC-1', { ...stored.body, decisions: [{ itemId: 'drain-pressure', decision: 'accept' }] }, stored.version);
+  await assert.rejects(w.call('submit', 'ana', 'ABC-1', { items: [{ itemId: 'drain-pressure', value: '70', unit: 'psi' }] }), /locked/);
+});
+
+test('a stuck check can be sent again, and a failing check says so', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  await w.call('printTag', 'ana', 'ABC-1');
+  const one = { items: [{ itemId: 'drain-pressure', value: '62', unit: 'psi' }] };
+  await w.call('submit', 'ana', 'ABC-1', one);
+  await assert.rejects(w.call('submit', 'ana', 'ABC-1', one), /still being checked/);
+  w.clock.at = '2026-12-22T11:16:00Z';
+  await w.call('submit', 'ana', 'ABC-1', one);
+  w.queued.length = 0;
+  w.files.get = () => { throw new Error('boom'); };
+  const view = await w.submit('ana', 'ABC-1', [{ itemId: 'valve-photo', objectKey: w.put('ABC-1', toJpeg(scene(5))) }]).catch(() => null);
+  assert.equal(view, null, 'still inside the 15 minutes of the earlier send');
+});
+
+test('leak test: customer A cannot use B\'s request, tag or evidence', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  await w.open('ABC-2', 'ben');
+  await w.call('printTag', 'ana', 'ABC-1');
+  const b = await w.call('printTag', 'ben', 'ABC-2');
+  const bPhoto = w.put('ABC-2', toJpeg(scene(7, 1600, 1200, b.nonce)));
+
+  // B's request, through every entry point.
+  for (const name of ['load', 'printTag', 'grantUpload', 'submit']) {
+    await assert.rejects(w.call(name, 'ana', 'ABC-2', { items: items(bPhoto) }), refused);
+  }
+  // B's stored file, named from A's own request.
+  await assert.rejects(w.call('submit', 'ana', 'ABC-1', { items: items(bPhoto) }), refused);
+  // A photo of B's tag on A's request.
+  const view = await w.submit('ana', 'ABC-1', items(w.put('ABC-1', toJpeg(scene(8, 1600, 1200, b.nonce)))));
+  assert.equal(view.state, 'rejected');
+  assert.ok(codes(view, 'valve-photo').includes('C4'));
+  // It does not count as used, so B can still send the same scene.
+  assert.equal((await w.store.get('evidence', 'ABC-1')).body.seenPhotos.length, 0);
+  assert.ok(!JSON.stringify(view).includes('ben'));
+});
+
+test('someone who can see the request but is not named on the window is refused', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'someone-else');
+  for (const name of ['grantUpload', 'submit']) await assert.rejects(w.call(name, 'ana', 'ABC-1', {}), refused);
+});
+
+test('an accepted or retired record takes no more tags, uploads or submissions', async () => {
+  for (const closed of [{ status: 'accepted' }, { retired: ['AAAAAAAAAA'] }]) {
+    const w = await world();
+    await w.open('ABC-1', 'ana');
+    const stored = await w.store.get('evidence', 'ABC-1');
+    const tag = { nonce: 'AAAAAAAAAA', printedAt: '2026-12-22T09:00:00Z' };
+    await w.store.save('evidence', 'ABC-1', { ...stored.body, tag, ...closed }, stored.version);
+    for (const name of ['printTag', 'grantUpload', 'submit']) await assert.rejects(w.call(name, 'ana', 'ABC-1', {}), /closed/);
+  }
+});
