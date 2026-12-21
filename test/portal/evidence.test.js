@@ -25,8 +25,14 @@ async function world(extra = {}) {
   const queued = [];
   const clock = { at: '2026-12-22T11:00:00Z' };
   let user;
+  const drafts = new Map();
+  const kvs = {
+    get: async (key) => drafts.get(key), set: async (key, value, options) => { assert.ok(options.ttl); drafts.set(key, value); },
+    delete: async (key) => { drafts.delete(key); },
+  };
   const evidence = createEvidence({
     store,
+    kvs,
     pack,
     route,
     now: () => clock.at,
@@ -71,7 +77,7 @@ async function world(extra = {}) {
     await evidence.check(queued.shift());
     return call('load', who, key);
   };
-  return { store, files, clock, evidence, call, open, put, submit, queued };
+  return { store, drafts, files, clock, evidence, call, open, put, submit, queued };
 }
 
 const items = (photoKey, value = '62') => [
@@ -313,6 +319,45 @@ test('closing the page during an upload changes nothing, and the work can be sen
   assert.equal((await w.submit('ana', 'ABC-1', items(w.put('ABC-1', photo)))).state, 'submitted');
 });
 
+test('typed text is kept for the same person on the same request only, and cleared by submitting', async () => {
+  OWNERS['ABC-3'] = 'ana';
+  const w = await world();
+  const people = ['ana', 'ben'].map((id) => ({ id, name: id, role: 'technician', certificates: [cert] }));
+  await w.open('ABC-1', 'ana', { people });
+  await w.open('ABC-3', 'ana', { people });
+  const draft = { 'drain-pressure': { value: '62', evil: 'x' }, attest: { text: 'y'.repeat(501) }, 'valve-photo': { text: 'x' }, nope: { text: 'x' } };
+  await w.call('saveDraft', 'ana', 'ABC-1', { draft });
+  assert.deepEqual((await w.call('load', 'ana', 'ABC-1')).draft, { 'drain-pressure': { value: '62' } }, 'only known, short text is kept');
+  assert.deepEqual((await w.call('load', 'ana', 'ABC-3')).draft, {}, 'not on another request');
+
+  await assert.rejects(w.call('saveDraft', 'ben', 'ABC-1', { draft }), refused);
+  await assert.rejects(w.call('load', 'ben', 'ABC-1'), refused);
+  OWNERS['ABC-1'] = 'ben'; // now ben can open the request too, and is named on it
+  assert.deepEqual((await w.call('load', 'ben', 'ABC-1')).draft, {}, "never another person's text");
+  OWNERS['ABC-1'] = 'ana';
+
+  await w.call('saveDraft', 'ana', 'ABC-1', { draft: {} });
+  assert.equal(w.drafts.size, 0, 'clearing the fields clears the draft');
+  await w.call('saveDraft', 'ana', 'ABC-1', { draft });
+  const { nonce } = await w.call('printTag', 'ana', 'ABC-1');
+  const view = await w.submit('ana', 'ABC-1', items(w.put('ABC-1', toJpeg(scene(1, 1600, 1200, nonce)))));
+  assert.equal(view.state, 'submitted');
+  assert.equal(w.drafts.size, 0);
+  assert.deepEqual(view.draft, {});
+  await assert.rejects(w.call('saveDraft', 'ana', 'ABC-1', { draft }), /Already submitted/);
+});
+
+test('someone not named on the record cannot save a draft, and a failing draft store does not stop the panel', async () => {
+  const broken = async () => { throw new Error('storage down'); };
+  const w = await world({ kvs: { get: broken, set: broken, delete: broken } });
+  await w.open('ABC-1', 'ben');
+  await assert.rejects(w.call('saveDraft', 'ana', 'ABC-1', { draft: {} }), refused);
+  await w.open('ABC-2', 'ben');
+  const { nonce } = await w.call('printTag', 'ben', 'ABC-2');
+  const view = await w.submit('ben', 'ABC-2', items(w.put('ABC-2', toJpeg(scene(1, 1600, 1200, nonce)))));
+  assert.equal(view.state, 'submitted');
+});
+
 test('a phone that lost the answer may send the same upload for the same item again', async () => {
   const w = await world();
   await w.open('ABC-1', 'ana');
@@ -330,7 +375,9 @@ test('a moved work order still finds its record, and evidence can be sent under 
   await w.open('ABC-1', 'ana');
   const { nonce } = await w.call('printTag', 'ana', 'ABC-1');
   assert.equal((await w.call('load', 'ana', 'NEW-1')).state, 'none');
+  await w.call('saveDraft', 'ana', 'ABC-1', { draft: { attest: { text: 'typed before the move' } } });
   await w.store.save('pack', '10', { issueKey: 'NEW-1', formerKeys: ['ABC-1'] }, 0);
+  assert.equal((await w.call('load', 'ana', 'NEW-1')).draft.attest.text, 'typed before the move');
   const tag = await w.call('printTag', 'ana', 'NEW-1');
   assert.deepEqual([tag.nonce, tag.requestKey], [nonce, 'NEW-1']);
   const view = await w.submit('ana', 'NEW-1', items(w.put('ABC-1', toJpeg(scene(1, 1600, 1200, nonce)))));

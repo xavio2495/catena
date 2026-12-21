@@ -17,7 +17,7 @@ const { pack, errors } = loadPack(fire);
 if (!pack) throw new Error(`invalid pack: ${errors.join('; ')}`);
 
 const evidence = createEvidence({
-  api, route, fos, pack, fetch: download, store, queue: new Queue({ key: 'evidence-checks' }),
+  api, route, fos, kvs, pack, fetch: download, store, queue: new Queue({ key: 'evidence-checks' }),
   now: () => clock.now().toISOString(), clockMoved: () => clock.offset() > 0,
   history: historyFor(demoMode),
 });

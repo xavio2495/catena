@@ -19,6 +19,9 @@ let data = null;
 let fields = []; // one per item still to be sent: { def, ready(), payload(files), file() }
 let timer = null;
 let sending = false;
+let draftTimer = null;
+let draftSaved = '{}';
+let savingDraft = Promise.resolve();
 let demo = { demoMode: false, offsetMs: 0 };
 
 const when = (iso) => siteTimes(iso, data.timeZone);
@@ -142,12 +145,12 @@ function fieldFor(def, box) {
       note.textContent = value(input) === '' ? '' : n >= def.min && n <= def.max ? 'In range' : 'Outside the range';
     });
     box.append(labelled(`Value in ${def.unit} (allowed ${def.min} to ${def.max})`, input), note);
-    return { ready: () => value(input) !== '', payload: () => ({ value: value(input), unit: def.unit }) };
+    return { typed: { value: input }, ready: () => value(input) !== '', payload: () => ({ value: value(input), unit: def.unit }) };
   }
   if (def.kind === 'attestation') {
     const input = el('textarea', { maxLength: 500 });
     box.append(labelled('Type your statement. It is stored with your account and the time.', input));
-    return { ready: () => value(input) !== '', payload: () => ({ text: value(input) }) };
+    return { typed: { text: input }, ready: () => value(input) !== '', payload: () => ({ text: value(input) }) };
   }
   const isCert = def.kind === 'certificate';
   const file = fileInput(isCert ? 'application/pdf' : 'application/pdf,image/jpeg,image/png');
@@ -184,6 +187,7 @@ function fieldFor(def, box) {
     return prepared.file;
   };
   return {
+    typed: parts,
     ready: () => Boolean(chosen()) && Object.values(parts).every((i) => value(i) !== ''),
     file: fitted,
     payload: () => {
@@ -198,6 +202,36 @@ function update() {
   const filled = fields.filter((f) => f.ready());
   const complete = fields.every((f) => f.ready() || f.def.kept || !f.def.required);
   $('submit').disabled = !(!sending && complete && filled.length && data.tagPrinted);
+}
+
+const typedNow = () => Object.fromEntries(fields.filter((f) => f.typed)
+  .map((f) => [f.def.id, Object.fromEntries(Object.entries(f.typed).map(([name, input]) => [name, input.value]).filter(([, v]) => v))])
+  .filter(([, typed]) => Object.keys(typed).length));
+
+// Phones may drop the page while the camera is open, so typed text is kept on the server for this person.
+// Not in the browser: a phone passed around a crew would show it to the next person.
+function saveDraft() {
+  clearTimeout(draftTimer);
+  const draft = typedNow();
+  const now = JSON.stringify(draft);
+  if (sending || now === draftSaved) return;
+  draftSaved = now;
+  savingDraft = savingDraft.then(() => invoke('saveDraft', { draft })).catch(() => { draftSaved = null; });
+}
+
+function restoreDraft() {
+  let restored = false;
+  for (const { def, typed } of fields) {
+    for (const [name, input] of Object.entries(typed ?? {})) {
+      const kept = data.draft?.[def.id]?.[name];
+      if (typeof kept !== 'string') continue;
+      input.value = kept;
+      input.dispatchEvent(new Event('input'));
+      restored = true;
+    }
+  }
+  draftSaved = JSON.stringify(typedNow());
+  return restored;
 }
 
 const assetLabel = ({ assetName, assetKey }) => (assetName && assetName !== assetKey ? `${assetName} (${assetKey})` : assetKey);
@@ -247,7 +281,9 @@ function render() {
   // Read-only states still show the checklist.
   if ($('form').hidden) $('header').append($('items'));
   else $('submit').before($('items'));
-  $('sendMessage').textContent = data.tagPrinted ? '' : 'Print the tag first.';
+  $('sendMessage').textContent = [
+    restoreDraft() ? 'What you typed earlier is back. Choose photos and files again.' : '', data.tagPrinted ? '' : 'Print the tag first.',
+  ].filter(Boolean).join(' ');
   update();
 }
 
@@ -307,11 +343,19 @@ async function sendFile(file) {
 // While sending, nothing can be edited or sent a second time.
 function setSending(on) {
   sending = on;
+  clearTimeout(draftTimer);
   for (const box of $('items').children) box.disabled = on;
   update();
 }
 
-$('form').addEventListener('input', update);
+$('form').addEventListener('input', () => {
+  update();
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(saveDraft, 1500);
+});
+// Save at once before the camera or another app takes over.
+$('form').addEventListener('click', (event) => { if (event.target.type === 'file') saveDraft(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveDraft(); });
 $('form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (sending) return;
@@ -329,6 +373,7 @@ $('form').addEventListener('submit', async (event) => {
       items.push(item);
     }
     note.textContent = 'Sending…';
+    await savingDraft; // a late draft must not outlive the submission
     await invoke('submit', { items });
     note.textContent = '';
     await load();
