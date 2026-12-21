@@ -10,6 +10,7 @@ import { enqueueMigration } from '../storage/migration.js';
 import { adminDefine, canEdit, readIssue, requestGraph, siteUrl } from './define.js';
 import { isIssueKey } from './guards.js';
 import { createAdmin } from './handlers.js';
+import { createPeople } from './people.js';
 
 // The bridge limits a request to 500 KB.
 const isCsv = (value) => typeof value === 'string' && value.length > 0 && value.length <= 400_000;
@@ -23,6 +24,7 @@ const admin = createAdmin({
   store, connector, requestGraph, readIssue, canEdit, siteUrl, demoMode, setUpDatabase: enqueueMigration, now: clock.now,
   readPages: () => readProcedure({ api, route, asApp: false, match }),
 });
+const people = createPeople({ store, pack: fireImpairment, now: clock.now });
 const resolver = new Resolver();
 const define = adminDefine(clock.resolver(resolver));
 
@@ -37,6 +39,14 @@ define('issueDemo', { revision: (value) => value === 'D' || value === 'E' }, (pa
 define('upload', { csv: isCsv }, ({ csv }) => admin.upload(csv));
 define('previewPdf', { pdf: isPdf, url: isText, assetKeys: isText }, (payload) => admin.previewPdf(payload));
 define('publish', {}, () => admin.publish());
+// people.js checks each value and says which one is wrong; here only the shape matters.
+const isId = (value) => typeof value === 'string' && value.length > 0 && value.length <= 100;
+const present = (value) => value !== undefined;
+define('people', {}, () => people.list());
+define('savePerson', {
+  id: (value) => value === null || isId(value), version: Number.isInteger, name: present, role: () => true, certificates: Array.isArray,
+}, (payload, context) => people.save(payload, context.accountId));
+define('removePerson', { id: isId, version: Number.isInteger }, (payload) => people.remove(payload));
 define('linkWorkOrder', { issueKey: isIssueKey, assetKey: isAssetKey }, (payload) => admin.linkWorkOrder(payload));
 define('readWorkOrder', { issueKey: isIssueKey }, async (payload, context) => {
   const { raw, ...result } = await admin.readWorkOrder(payload, context.cloudId);

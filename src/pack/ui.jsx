@@ -49,7 +49,7 @@ const Details = ({ data, run, busy }) => {
           value={form.people}
           onChange={set('people')}
         />
-      ) : <Text>There are no contractor records yet. A Jira administrator can load the demo ones on the Catena setup page.</Text>}
+      ) : <Text>There are no contractor records yet. A Jira administrator can add them on the Catena setup page.</Text>}
       <Inline>
         <Button isDisabled={busy} onClick={() => run('saveDetails', form)}>Save and assemble</Button>
       </Inline>
@@ -80,7 +80,7 @@ const Sources = ({ data, run, busy, time }) => {
   const state = Object.fromEntries(data.result.sources.map((s) => [s.link, s]));
   const head = (link, title) => (
     <Stack>
-      <Inline space="space.100" alignBlock="center">
+      <Inline space="space.100" alignBlock="center" shouldWrap>
         <Heading size="small">{title}</Heading>
         <Lozenge appearance={STATE[state[link]?.state]}>{STATE_LABEL[state[link]?.state] ?? 'not checked'}</Lozenge>
       </Inline>
@@ -91,23 +91,21 @@ const Sources = ({ data, run, busy, time }) => {
     <Stack space="space.100">
       {head('drawings', 'Drawings')}
       {data.drawings.map((d) => (
-        <Inline key={d.number} space="space.100" alignBlock="center">
-          <DrawingLink url={d.url} label={`${d.number} Rev ${d.revision}`} issuedDate={d.issuedDate} />
-          <Text>{d.title ?? ''}</Text>
+        <DrawingLink key={d.number} url={d.url} label={[`${d.number} Rev ${d.revision}`, d.title].filter(Boolean).join(', ')} issuedDate={d.issuedDate}>
           {data.canEdit && d.currentRevision && d.currentRevision !== d.revision ? (
             <Button isDisabled={busy} onClick={() => run('swapDrawing', { number: d.number })}>{`Swap to Rev ${d.currentRevision}`}</Button>
           ) : null}
-        </Inline>
+        </DrawingLink>
       ))}
       {head('procedure', 'Procedure')}
       {data.procedure.map((p) => (
-        <Inline key={p.id} space="space.100" alignBlock="center">
+        <Stack key={p.id} space="space.050">
           {p.url ? <Link href={p.url} openNewTab>{p.name}</Link> : <Text>{p.name}</Text>}
           <Text>{`linked version ${p.linkedVersion ?? '?'}`}</Text>
           {data.canEdit && p.currentVersion && p.currentVersion !== p.linkedVersion ? (
-            <Button isDisabled={busy} onClick={() => run('relinkProcedure', { id: p.id })}>{`Link version ${p.currentVersion}`}</Button>
+            <Inline><Button isDisabled={busy} onClick={() => run('relinkProcedure', { id: p.id })}>{`Link version ${p.currentVersion}`}</Button></Inline>
           ) : null}
-        </Inline>
+        </Stack>
       ))}
       {head('people', 'People')}
       {data.people.map((p) => <Text key={p.id}>{`${p.name}, ${p.role}`}</Text>)}
@@ -131,7 +129,7 @@ const GraphReadBack = ({ pack, time }) => {
   if (!graph) return <Text>Reading the drawing links from the Teamwork Graph...</Text>;
   return (
     <Stack space="space.100">
-      <Inline space="space.100" alignBlock="center">
+      <Inline space="space.100" alignBlock="center" shouldWrap>
         <Heading size="small">Teamwork Graph links</Heading>
         <Lozenge appearance={STATE[graph.state]}>{STATE_LABEL[graph.state] ?? graph.state}</Lozenge>
       </Inline>
@@ -172,17 +170,16 @@ const App = () => {
         {data.result.warnings.map((w) => <Text key={w.id}>{time(`Check: ${w.text}`)}</Text>)}
       </SectionMessage>
       {data.override ? (
-        <Inline space="space.100">
-          <Text>Last override:</Text>
+        <Stack>
+          <Text>{`Last override, ${time(data.override.at)}: ${data.override.reason}`}</Text>
           <User accountId={data.override.by} />
-          <Text>{`${time(data.override.at)}: ${data.override.reason}`}</Text>
-        </Inline>
+        </Stack>
       ) : null}
       {data.assembledAt ? (
-        <Inline space="space.100">
+        <Stack>
           <Text>{time(`Assembled ${data.assembledAt} by`)}</Text>
           <User accountId={data.assembledBy} />
-        </Inline>
+        </Stack>
       ) : null}
       <Sources data={data} run={run} busy={busy} time={time} />
       <GraphReadBack pack={data} time={time} />

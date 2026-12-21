@@ -201,7 +201,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
         const person = catalogue.find((c) => c.id === id);
         if (!person) return `${id} is no longer in the contractor records.`;
         // The portal recognises a submitter by their account, so a person without one is left out and cannot submit.
-        if (person.accountId) people.push({ id: person.accountId, name: person.name, role: person.role, certificates: person.certificates });
+        if (person.accountId) people.push({ id: person.accountId, personId: person.id, name: person.name, role: person.role, certificates: person.certificates });
       }
       if (!people.length) return 'Link at least one named person to a portal account first.';
       const me = await api.asUser().requestJira(route`/rest/api/3/myself`);
