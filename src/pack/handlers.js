@@ -4,6 +4,8 @@ import { fromWallClock, instant, isTimeZone, siteTimes } from '../rules/time.js'
 import {
   certificateRegister, drawingsSource, gapsSource, linkDrawings, peopleSource, procedureSource, readProcedure, readStored,
 } from './sources.js';
+import { needsConsent } from '../errors.js';
+import { keysOf } from '../workOrder.js';
 import { createIssueAccess } from './access.js';
 
 const UNCHECKED = 'Catena could not check this pack, so release is refused. Open the pack panel and try again.';
@@ -12,6 +14,8 @@ const LOCAL = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)$/;
 const SECOND_PERSON = 'demo-second-person';
 
 const emptyPack = (issueKey) => ({ issueKey, details: null, drawings: {}, procedure: {}, overrides: [], snapshot: null });
+// The validator reads Confluence as the app, so its message must not name a page the person may not see.
+const PROCEDURE_CHANGED = 'The procedure has changed since the pack was checked. Open the pack panel to see it.';
 const upper = (s) => String(s ?? '').trim().toUpperCase();
 // The resolver stops at 25 seconds, so a slow graph is reported before that.
 const within = (ms, work) => {
@@ -29,7 +33,7 @@ export function createPackHandlers({
 
   // The one place a release is judged: the panel and the validator both come through here.
   // Drawings, people, certificates and gaps are read live; a stored snapshot never decides them.
-  function judge(doc, stored, procedureRead, at) {
+  function judge(issueId, doc, stored, procedureRead, at) {
     if (!doc.snapshot || !doc.details) return releaseCheck(null, pack, at);
     const { assetKey, people, updatedAt } = doc.details;
     const override = doc.overrides.at(-1);
@@ -40,7 +44,7 @@ export function createPackHandlers({
       procedure: procedureSource(procedureRead, doc.procedure),
       people: peopleSource(stored.people, people),
       certificateRegister: certificateRegister(stored.people),
-      gaps: gapsSource(stored.gaps, assetKey),
+      gaps: gapsSource(stored.gaps, assetKey, issueId, doc),
       // An override given before the details changed no longer applies.
       override: override && instant(override.at) >= instant(updatedAt) ? override : null,
     }, pack, at);
@@ -83,6 +87,7 @@ export function createPackHandlers({
       next = {
         ...doc,
         issueKey: who.issueKey,
+        formerKeys: keysOf(doc, who.issueKey).filter((key) => key !== who.issueKey),
         drawings: linkDrawings(stored.register, assetKey, doc.drawings),
         procedure,
         snapshot: {
@@ -99,7 +104,7 @@ export function createPackHandlers({
   }
 
   function view(who, doc, stored, procedureRead, at) {
-    const result = judge(doc, stored, procedureRead, at);
+    const result = judge(who.issueId, doc, stored, procedureRead, at);
     const shown = doc.details && doc.snapshot ? {
       drawings: drawingsSource(stored.register, doc.details.assetKey, doc.drawings).items,
       procedure: procedureSource(procedureRead, doc.procedure).items,
@@ -198,7 +203,7 @@ export function createPackHandlers({
       if (!reason || reason.length > 500) return { error: 'Give a reason of 1 to 500 characters.' };
       const { doc, version } = await read(who.issueId, who.issueKey);
       const at = now().toISOString();
-      const blocking = judge(doc, await readStored(store), await readPages(false), at).blocks.map((b) => b.id);
+      const blocking = judge(who.issueId, doc, await readStored(store), await readPages(false), at).blocks.map((b) => b.id);
       // Only problems the admin was shown and that still exist are covered.
       const covers = blocking.filter((id) => Array.isArray(payload.covers) && payload.covers.includes(id));
       if (!covers.length) return { error: 'There is nothing to override. Reload the pack.' };
@@ -231,6 +236,7 @@ export function createPackHandlers({
         }));
         return { ...result, writeError };
       } catch (error) {
+        if (needsConsent(error)) throw error;
         console.error('Graph read-back failed', { name: error.name });
         return { ...failed('The graph read failed or timed out'), writeError };
       }
@@ -240,8 +246,9 @@ export function createPackHandlers({
       try {
         const found = await store.get('pack', String(event.issue.id));
         const doc = found?.body ?? emptyPack(event.issue.key);
-        const result = judge(doc, await readStored(store), await readPages(true), now().toISOString());
-        return result.ok ? { result: true } : { result: false, errorMessage: siteTimes(result.message, doc.details?.timeZone) };
+        const result = judge(String(event.issue.id), doc, await readStored(store), await readPages(true), now().toISOString());
+        const lines = result.blocks.map((b) => (b.rule === 'procedure' && b.id !== 'procedure:missing' ? PROCEDURE_CHANGED : b.text));
+        return result.ok ? { result: true } : { result: false, errorMessage: siteTimes([...new Set(lines)].join(' '), doc.details?.timeZone) };
       } catch (error) {
         console.error('Release validator failed', { name: error.name });
         return { result: false, errorMessage: UNCHECKED };

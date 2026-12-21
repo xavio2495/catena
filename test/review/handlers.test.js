@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createReviewHandlers } from '../../src/review/handlers.js';
-import { REASONS, REASONS_FOR } from '../../src/review/review.js';
+import { REASONS, REASONS_FOR, accept, decide } from '../../src/review/review.js';
 import { sweepGaps } from '../../src/gaps/sweep.js';
 import { createStore } from '../../src/storage/documents.js';
 import { loadRegister } from '../../src/register/loadRegister.js';
@@ -24,7 +24,8 @@ async function site({ demoMode = false, openRecord } = {}) {
     asUser: () => ({
       requestJira: async (path) => {
         // HR-9 is a work order this person cannot browse.
-        const granted = path.includes('issueKey=HR-9') ? [] : who.permissions;
+        const granted = /issueKey=HR-9|issueId=999/.test(path) ? [] : who.permissions;
+        if (path.includes('/user?')) return { ok: true, json: async () => ({ accountType: 'atlassian', active: true }) };
         return { ok: true, json: async () => ({ permissions: Object.fromEntries(granted.map((p) => [p, { havePermission: true }])) }) };
       },
     }),
@@ -43,7 +44,7 @@ async function site({ demoMode = false, openRecord } = {}) {
     api, route, store, pack: fire, demoMode, openRecord, now: () => new Date(clock.at),
     fos: { createDownloadUrl: async (key) => ({ url: `https://files.example/${key}` }) },
   });
-  const call = (name, payload = {}) => h[name]({ payload, context: { accountId: who.accountId, extension: { issue: { id: '10031', key: 'WO-31' } } } });
+  const call = (name, payload = {}) => h[name]({ payload, context: { accountId: who.accountId, extension: { issue: { id: '10031', key: who.issueKey ?? 'WO-31' } } } });
   const record = async () => (await store.get('evidence', 'WO-31'));
   const decide = async (itemId, decision, reason) => call('decide', { itemId, decision, reason, version: (await record()).version });
   const close = async () => call('close', { version: (await record()).version });
@@ -190,7 +191,9 @@ test('a gap from a work order the viewer cannot browse shows only its type, and 
   const s = await site();
   await s.openGap();
   const { id, version, body } = await s.gap();
-  await s.store.save('gap', id, { ...body, workOrderKey: 'HR-9' }, version);
+  await s.store.save('gap', id, { ...body, issueId: undefined, workOrderKey: 'HR-9' }, version);
+  assert.deepEqual((await s.call('reviewLoad')).gaps, [{ type: 'impairment', hidden: true }]);
+  await s.store.save('gap', id, { ...body, issueId: '999' }, version + 1);
   const view = await s.call('reviewLoad');
   assert.deepEqual(view.gaps, [{ type: 'impairment', hidden: true }]);
   assert.match((await s.call('attest', { gapId: id, limitId: 'fire-watch', answer: 'yes' })).error, /not open/);
@@ -213,4 +216,57 @@ test('someone linked after the record was opened is shown as left out of it', as
   await s.store.save('pack', '10031', { ...body, details: { ...body.details, people: ['P-SAM', 'P-LEE'] } }, version);
   await s.store.save('people', 'main', { people: [{ id: 'P-SAM', name: 'Sam', accountId: 'sam' }, { id: 'P-LEE', name: 'Lee', accountId: 'lee' }] }, 0);
   assert.deepEqual((await s.call('reviewLoad')).people.map((p) => p.leftOut), [false, true]);
+});
+
+test('with demo mode off, a self-review or evidence on the demo clock from before no longer counts', () => {
+  const recipe = [{ id: 'attest', kind: 'attestation', label: 'Attest' }];
+  const record = { status: 'submitted', submitterId: 'sam', claims: { attest: { itemId: 'attest', text: 'Sam', by: 'sam' } }, decisions: [] };
+  const as = (accountId, demoMode) => ({ accountId, at: '2026-12-22T12:00:00Z', demoMode });
+  const accept1 = { itemId: 'attest', decision: 'accept' };
+  const own = decide(record, recipe, accept1, as('sam', true)).record;
+  assert.ok(accept(own, recipe, as('priya', true)).record);
+  assert.match(accept(own, recipe, as('priya', false)).error, /Every item/);
+  const again = decide(own, recipe, accept1, as('priya', false)).record;
+  assert.equal(accept(again, recipe, as('priya', false)).record.status, 'accepted');
+
+  const moved = { ...record, claims: { attest: { ...record.claims.attest, demoTime: true } } };
+  assert.match(decide(moved, recipe, accept1, as('priya', false)).error, /demo clock/);
+  const before = decide(moved, recipe, accept1, as('priya', true)).record;
+  assert.match(accept(before, recipe, as('priya', false)).error, /Every item/);
+  assert.ok(decide(before, recipe, { itemId: 'attest', decision: 'reject', reason: 'incomplete' }, as('priya', false)).record);
+});
+
+test('an editor makes the first account link; only a project administrator changes one', async () => {
+  const s = await site();
+  const { body, version } = await s.store.get('pack', '10031');
+  await s.store.save('pack', '10031', { ...body, details: { ...body.details, people: ['P-SAM'] } }, version);
+  await s.store.save('people', 'main', { people: [{ id: 'P-SAM', name: 'Sam' }] }, 0);
+  const link = (accountId) => s.call('setAccount', { personId: 'P-SAM', accountId });
+  const linked = async () => (await s.store.get('people', 'main')).body.people[0].accountId;
+  assert.equal((await link('sam-1')).isAdmin, false);
+  assert.match((await link('sam-2')).error, /Only a project administrator/);
+  assert.equal(await linked(), 'sam-1');
+  assert.equal((await link('sam-1')).error, undefined);
+  s.who.permissions.push('ADMINISTER_PROJECTS');
+  assert.equal((await link('sam-2')).isAdmin, true);
+  assert.equal(await linked(), 'sam-2');
+});
+
+test('review goes on after the work order moves, and an owed update still keeps the tag live', async () => {
+  const s = await site();
+  await s.openGap();
+  await s.call('fieldChange', { number: 'FP-201', note: 'Two heads moved' });
+  const { body, version } = await s.store.get('pack', '10031');
+  await s.store.save('pack', '10031', { ...body, issueKey: 'NEW-5', formerKeys: ['WO-31'] }, version);
+  s.who.issueKey = 'NEW-5';
+  assert.match((await s.call('fieldChange', { number: 'FP-201', note: 'again' })).error, /already owed/);
+  await s.acceptAll();
+  const view = await s.close();
+  assert.equal(view.record.status, 'accepted');
+  assert.equal(view.updates.length, 1);
+  assert.equal((await s.gap()).body.status, 'closed');
+  assert.deepEqual((await s.record()).body.retired, []);
+  await loadRegister(s.store, demoRevE('2026-12-23'), '2026-12-23');
+  await sweepGaps(s.store, '2026-12-23T09:00:00Z');
+  assert.deepEqual((await s.record()).body.retired, ['N1']);
 });

@@ -1,5 +1,6 @@
 import api, { route } from '@forge/api';
 import { ConflictError, StorageError } from '../storage/documents.js';
+import { needsConsent } from '../errors.js';
 import { checkPayload, hasPermission, Refused } from './guards.js';
 
 // Messages from these are written for users; anything else is only named in the log.
@@ -15,6 +16,7 @@ export function adminDefine(resolver) {
         const result = await run(checkPayload(payload, fields), context);
         return { ok: true, ms: Date.now() - started, result };
       } catch (error) {
+        if (needsConsent(error)) throw error;
         if (SHOWN.some((type) => error instanceof type)) return { ok: false, error: error.message };
         console.error('Admin call failed', { call: name, error: error.name });
         return { ok: false, error: `${error.name}: the call failed` };
@@ -27,6 +29,13 @@ export async function readIssue(issueKey) {
   const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary`);
   if (!response.ok) throw new Refused(`Work item not readable (status ${response.status})`);
   return response.json();
+}
+
+export async function siteUrl() {
+  const response = await api.asUser().requestJira(route`/rest/api/3/serverInfo`);
+  const { baseUrl } = response.ok ? await response.json() : {};
+  if (!URL.canParse(baseUrl ?? '')) throw new Refused(`The address of this Jira site could not be read (status ${response.status}), so nothing was loaded`);
+  return new URL(baseUrl).origin;
 }
 
 export async function canEdit(issueKey) {

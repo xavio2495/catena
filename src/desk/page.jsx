@@ -5,7 +5,7 @@ import ForgeReconciler, {
 import { invoke } from '@forge/bridge';
 import { DemoBanner } from '../demo/Banner.jsx';
 import { siteTimes } from '../rules/time.js';
-import { listNote, matching, unread, where } from './list.js';
+import { listNote, lostNote, matching, unread, where } from './list.js';
 
 const order = (key) => <Link href={`/browse/${key}`} openNewTab>{key}</Link>;
 
@@ -38,6 +38,7 @@ const App = () => {
   useEffect(() => { run('deskLoad'); }, []);
 
   if (!data) return <Text>{error ?? 'Loading...'}</Text>;
+  const lost = lostNote(data.lost);
   const gaps = matching(data.gaps, filter);
   const inField = matching(data.inField, filter);
   const updates = matching(data.updates, filter);
@@ -49,6 +50,7 @@ const App = () => {
       {data.cut.length ? (
         <SectionMessage appearance="warning"><Text>{`This register is incomplete: the list of ${data.cut.join(' and ')} was cut short.`}</Text></SectionMessage>
       ) : null}
+      {lost ? <SectionMessage appearance="warning"><Text>{lost}</Text></SectionMessage> : null}
       {data.unplaced.length ? (
         <SectionMessage appearance="warning">
           <Text>{`No site details could be found for ${data.unplaced.join(', ')}, so a site, building or zone filter hides them.`}</Text>

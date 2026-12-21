@@ -1,6 +1,19 @@
+// The register and the graph both need an https address, so a demo drawing gets one on the Jira site it was loaded into.
+// atSite puts the site's address in place of this reserved name, which can never exist.
+const NOWHERE = 'https://demo.invalid';
+export const atSite = (csv, siteUrl) => csv.replaceAll(NOWHERE, siteUrl);
+
+// Which demo drawing an address stands for, or null for a real drawing. The second form is from earlier versions.
+export function demoId(url) {
+  if (!URL.canParse(url ?? '')) return null;
+  const { origin, pathname, searchParams } = new URL(url);
+  if (origin === 'https://example.com' && pathname.startsWith('/drawings/')) return pathname.slice('/drawings/'.length);
+  return searchParams.get('catenaDemoDrawing');
+}
+
 const HEADER = 'number,title,revision,status,issued date,url,asset keys';
 const row = (number, title, revision, issued, assets) =>
-  `${number},"${title}",${revision},issued,${issued},https://example.com/drawings/${number}-${revision},${assets}`;
+  `${number},"${title}",${revision},issued,${issued},${NOWHERE}/?catenaDemoDrawing=${number}-${revision},${assets}`;
 
 export const DEMO_REGISTER = [
   HEADER,

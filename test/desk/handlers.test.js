@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createChecklistHandlers, createDeskHandlers } from '../../src/desk/handlers.js';
-import { listNote, matching } from '../../src/desk/list.js';
+import { listNote, lostNote, matching } from '../../src/desk/list.js';
 import { saveAsset } from '../../src/assets/index.js';
 import { openGap } from '../../src/gaps/gaps.js';
 import { createStore } from '../../src/storage/documents.js';
@@ -13,9 +13,18 @@ const reply = (body) => ({ ok: true, json: async () => body });
 
 async function site() {
   const may = { BROWSE_PROJECTS: [1], EDIT_ISSUES: [1] };
+  // What Jira calls each work order now. One that was deleted is not in here.
+  const jira = { 1: 'WO-31', 2: 'HR-9', 3: 'WO-40', 4: 'WO-41' };
+  const failing = [];
+  const found = (options, seen) => reply({
+    issueErrors: failing,
+    issues: JSON.parse(options.body).issueIdsOrKeys.filter((id) => jira[id] && seen(Number(id))).map((id) => ({ id, key: jira[id] })),
+  });
   const api = {
+    asApp: () => ({ requestJira: async (path, options) => found(options, () => true) }),
     asUser: () => ({
       requestJira: async (path, options) => {
+        if (path.endsWith('/bulkfetch')) return found(options, (id) => may.BROWSE_PROJECTS.includes(id));
         if (path.endsWith('/check')) {
           const [{ permissions: [permission], issues }] = JSON.parse(options.body).projectPermissions;
           return reply({ projectPermissions: [{ permission, issues: issues.filter((i) => may[permission].includes(i)) }] });
@@ -36,7 +45,7 @@ async function site() {
   }
   const desk = createDeskHandlers({ api, route, store, now });
   const checklist = createChecklistHandlers({ api, route, store, pack: fire, now });
-  return { may, store, gaps, desk, checklist };
+  return { api, failing, jira, may, store, gaps, desk, checklist };
 }
 
 const context = { accountId: 'priya', extension: { issue: { id: '1', key: 'WO-31' } } };
@@ -145,4 +154,51 @@ test('every list says when it is empty, unreadable or cut short', async () => {
   assert.match(listNote(await s.desk.deskLoad({ context }), 'as-built updates', 0, 0), /None found. This list was cut short/);
   s.store.list = async (kind) => { if (kind === 'pack') throw new Error('down'); return list(kind); };
   await assert.rejects(s.desk.deskLoad({ context }));
+});
+
+test('a handover is refused, not half recorded, when the gaps cannot be read', async () => {
+  const s = await site();
+  const list = s.store.list;
+  s.store.list = async (kind) => { if (kind === 'gap') throw new Error('down'); return list(kind); };
+  await assert.rejects(s.desk.acknowledge({ payload: { gapIds: s.gaps }, context }), /nothing was acknowledged/);
+  assert.equal((await s.store.get('gap', s.gaps[0])).body.handovers, undefined);
+});
+
+test('a moved work order keeps its rows on the desk, under its new key', async () => {
+  const s = await twoSites();
+  s.jira[1] = 'NEW-5';
+  const shows = async () => {
+    const view = await s.desk.deskLoad({ context });
+    for (const list of ['gaps', 'inField', 'updates']) assert.ok(keys(view[list]).includes('NEW-5'), list);
+    assert.ok(!JSON.stringify(view).includes('WO-31'));
+    assert.equal(lostNote(view.lost), null);
+  };
+  await shows();
+  // Opening the pack again stores the new key and keeps the old one.
+  await s.store.save('pack', '1', { issueKey: 'NEW-5', formerKeys: ['WO-31'] }, 1);
+  await shows();
+  // A row that stores the id needs no pack at all.
+  await s.store.save('gap', 'GAP-new', { ...(await s.store.get('gap', s.ids['CV-3'])).body, issueId: '1', workOrderKey: 'GONE-1' }, 0);
+  await shows();
+  const out = await s.desk.acknowledge({ payload: { gapIds: ['GAP-new', s.ids['CV-3']] }, context });
+  assert.deepEqual([out.acknowledged, out.failed], [2, 0]);
+});
+
+test('open items of a deleted work order are counted without details; hidden ones are not reported as lost', async () => {
+  const s = await twoSites();
+  assert.deepEqual((await s.desk.deskLoad({ context })).lost, { gaps: 0, records: 0, updates: 0, checked: true });
+  delete s.jira[3];
+  await s.store.save('gap', 'GAP-orphan', { ...(await s.store.get('gap', s.ids['CV-3'])).body, workOrderKey: 'OLD-1', actual: 'secret' }, 0);
+  const view = await s.desk.deskLoad({ context });
+  assert.deepEqual(view.lost, { gaps: 2, records: 1, updates: 1, checked: true });
+  assert.ok(!/secret|OLD-1|WO-40|HV-7/.test(JSON.stringify(view)));
+  assert.match(lostNote(view.lost), /2 open gap\(s\), 1 pack\(s\) in the field, 1 as-built update\(s\) belong/);
+  s.api.asApp = () => { throw new Error('down'); };
+  assert.match(lostNote((await s.desk.deskLoad({ context })).lost), /could not check/);
+});
+
+test('a work order Jira failed to read stops the page instead of dropping its rows', async () => {
+  const s = await site();
+  s.failing.push({ id: '1', errorMessage: 'timeout' });
+  await assert.rejects(s.desk.deskLoad({ context }), /could not read every work order/);
 });

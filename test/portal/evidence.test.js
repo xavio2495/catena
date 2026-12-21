@@ -15,7 +15,7 @@ import { historyFor } from '../../src/demo/historicPhoto.js';
 
 const { pack } = loadPack(JSON.parse(readFileSync(new URL('../../src/packs/fire-impairment.json', import.meta.url))));
 const route = (s, ...v) => s.reduce((out, part, i) => out + part + (v[i] === undefined ? '' : encodeURIComponent(v[i])), '');
-const OWNERS = { 'ABC-1': 'ana', 'ABC-2': 'ben', 'WO-12': 'ben' };
+const OWNERS = { 'ABC-1': 'ana', 'ABC-2': 'ben', 'WO-12': 'ben', 'NEW-1': 'ana' };
 const cert = { type: 'sprinkler-fitter', number: 'SF-1', issuer: 'Body', expires: '2027-06-30' };
 const refused = /not your request/;
 
@@ -356,4 +356,34 @@ test('someone not named on the record cannot save a draft, and a failing draft s
   const { nonce } = await w.call('printTag', 'ben', 'ABC-2');
   const view = await w.submit('ben', 'ABC-2', items(w.put('ABC-2', toJpeg(scene(1, 1600, 1200, nonce)))));
   assert.equal(view.state, 'submitted');
+});
+
+test('a phone that lost the answer may send the same upload for the same item again', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  await w.call('printTag', 'ana', 'ABC-1');
+  const photo = w.put('ABC-1', toJpeg(scene(5, 800, 600)));
+  const sent = [{ itemId: 'valve-photo', objectKey: photo }];
+  // No tag in the photo, so the check rejects it and the record can be sent again.
+  assert.equal((await w.submit('ana', 'ABC-1', sent)).state, 'rejected');
+  await w.call('submit', 'ana', 'ABC-1', { items: sent });
+  assert.ok(w.files.has(photo));
+});
+
+test('a moved work order still finds its record, and evidence can be sent under the new key', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  const { nonce } = await w.call('printTag', 'ana', 'ABC-1');
+  assert.equal((await w.call('load', 'ana', 'NEW-1')).state, 'none');
+  await w.call('saveDraft', 'ana', 'ABC-1', { draft: { attest: { text: 'typed before the move' } } });
+  await w.store.save('pack', '10', { issueKey: 'NEW-1', formerKeys: ['ABC-1'] }, 0);
+  assert.equal((await w.call('load', 'ana', 'NEW-1')).draft.attest.text, 'typed before the move');
+  const tag = await w.call('printTag', 'ana', 'NEW-1');
+  assert.deepEqual([tag.nonce, tag.requestKey], [nonce, 'NEW-1']);
+  const view = await w.submit('ana', 'NEW-1', items(w.put('ABC-1', toJpeg(scene(1, 1600, 1200, nonce)))));
+  assert.equal(view.state, 'submitted');
+  // A record that belongs to another work order is never handed over, whatever the keys say.
+  const { body, version } = await w.store.get('evidence', 'ABC-1');
+  await w.store.save('evidence', 'ABC-1', { ...body, issueId: '77' }, version);
+  assert.equal((await w.call('load', 'ana', 'NEW-1')).state, 'none');
 });

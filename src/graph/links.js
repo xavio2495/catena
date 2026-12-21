@@ -1,3 +1,5 @@
+import { needsConsent } from '../errors.js';
+
 export const LINKED_DESIGNS_QUERY = `
 query CatenaLinkedDesigns($id: ID!, $after: String) {
   jiraWorkItemLinkedExternalDesigns(id: $id, first: 25, after: $after) {
@@ -33,6 +35,7 @@ export async function readLinkedDesigns({ requestGraph, cloudId, issueId, expect
       if (!response.ok) return blocked(`Graph request failed with status ${response.status}`, items);
       body = await response.json();
     } catch (error) {
+      if (needsConsent(error)) throw error;
       console.error('Graph read failed', { name: error.name });
       return blocked('Graph request failed', items);
     }

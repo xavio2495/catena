@@ -7,7 +7,7 @@ import { readProcedure } from '../pack/sources.js';
 import fireImpairment from '../packs/fire-impairment.json';
 import { store } from '../storage/app.js';
 import { enqueueMigration } from '../storage/migration.js';
-import { adminDefine, canEdit, readIssue, requestGraph } from './define.js';
+import { adminDefine, canEdit, readIssue, requestGraph, siteUrl } from './define.js';
 import { isIssueKey } from './guards.js';
 import { createAdmin } from './handlers.js';
 
@@ -20,7 +20,7 @@ const isText = (value) => typeof value === 'string' && value.length > 0 && value
 
 const { match } = fireImpairment.documents.find((d) => d.kind === 'procedure');
 const admin = createAdmin({
-  store, connector, requestGraph, readIssue, canEdit, demoMode, setUpDatabase: enqueueMigration, now: clock.now,
+  store, connector, requestGraph, readIssue, canEdit, siteUrl, demoMode, setUpDatabase: enqueueMigration, now: clock.now,
   readPages: () => readProcedure({ api, route, asApp: false, match }),
 });
 const resolver = new Resolver();

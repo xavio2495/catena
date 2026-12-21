@@ -1,5 +1,6 @@
 // Panel actions for review, gaps and field changes, with the Forge clients passed in so refusals can be tested.
 import { randomUUID } from 'node:crypto';
+import { belongs, findRecord, keysOf } from '../workOrder.js';
 import { createIssueAccess } from '../pack/access.js';
 import { CLOSURES, GAP_TYPES, escalate, evaluate, openGap } from '../gaps/gaps.js';
 import { ConflictError } from '../storage/documents.js';
@@ -19,12 +20,15 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
   const details = async (issueId) => (await store.get('pack', issueId))?.body.details ?? null;
 
   // Gaps are shared by every work order on an asset, so each is checked against its own work order.
-  async function mayBrowse(who, key, seen) {
-    if (key === who.issueKey) return true;
+  async function mayBrowse(who, keys, gap, seen) {
+    if (belongs(gap, who.issueId, keys)) return true;
+    const key = gap.issueId ?? gap.workOrderKey;
     if (!seen.has(key)) {
       let may = false;
-      if (/^[A-Z][A-Z0-9_]*-\d+$/.test(key ?? '')) {
-        const res = await api.asUser().requestJira(route`/rest/api/3/mypermissions?issueKey=${key}&permissions=BROWSE_PROJECTS`);
+      if (/^(\d+|[A-Z][A-Z0-9_]*-\d+)$/.test(key ?? '')) {
+        const res = await api.asUser().requestJira(gap.issueId
+          ? route`/rest/api/3/mypermissions?issueId=${key}&permissions=BROWSE_PROJECTS`
+          : route`/rest/api/3/mypermissions?issueKey=${key}&permissions=BROWSE_PROJECTS`);
         may = res.ok && (await res.json()).permissions?.BROWSE_PROJECTS?.havePermission === true;
       }
       seen.set(key, may);
@@ -32,8 +36,12 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     return seen.get(key);
   }
 
+  const recordOf = (who) => findRecord(store, who.issueId, who.issueKey);
+  const keysFor = async (who) => keysOf((await store.get('pack', who.issueId))?.body, who.issueKey);
+
   async function view(who) {
-    const found = await store.get('evidence', who.issueKey);
+    const keys = await keysFor(who);
+    const found = await recordOf(who);
     const site = await details(who.issueId);
     const register = (await store.get('register', 'main'))?.body;
     const [gaps, updates] = await Promise.all([store.list('gap'), store.list('update')]);
@@ -64,7 +72,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     const seen = new Map();
     const onAsset = [];
     for (const g of gaps.items.filter((x) => x.body.status !== 'closed' && x.body.assetKey === site?.assetKey)) {
-      if (!(await mayBrowse(who, g.body.workOrderKey, seen))) {
+      if (!(await mayBrowse(who, keys, g.body, seen))) {
         onAsset.push({ type: g.body.type, hidden: true });
         continue;
       }
@@ -88,11 +96,12 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
         })),
       record,
       gaps: onAsset,
-      updates: updates.items.filter((u) => u.body.workOrderKey === who.issueKey).map((u) => u.body),
+      updates: updates.items.filter((u) => belongs(u.body, who.issueId, keys)).map((u) => u.body),
       truncated: gaps.truncated || updates.truncated,
       gapTypes: GAP_TYPES,
       outcomes: Object.keys(pack.recipes),
       canEdit: who.canEdit,
+      isAdmin: who.isAdmin,
       demoMode,
       canOpenRecord: Boolean(openRecord) && who.canEdit && !found,
     };
@@ -112,12 +121,12 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
 
   // The client says which version it was looking at, so a decision never lands on evidence it did not see.
   async function onRecord(who, version, fn) {
-    const found = await store.get('evidence', who.issueKey);
+    const found = await recordOf(who);
     if (!found) return 'No field record is open for this work order.';
     if (found.version !== version) throw new ConflictError();
     const { record, error } = fn(found.body);
     if (error) return error;
-    await store.save('evidence', who.issueKey, record, found.version);
+    await store.save('evidence', found.id, record, found.version);
     return null;
   }
 
@@ -125,7 +134,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     const site = await details(who.issueId);
     const found = typeof gapId === 'string' && gapId.startsWith('GAP-') ? await store.get('gap', gapId) : null;
     if (!found || found.body.status === 'closed' || found.body.assetKey !== site?.assetKey) return 'That gap is not open on this asset.';
-    if (!(await mayBrowse(who, found.body.workOrderKey, new Map()))) return 'That gap is not open on this asset.';
+    if (!(await mayBrowse(who, await keysFor(who), found.body, new Map()))) return 'That gap is not open on this asset.';
     const limit = found.body.limits.find((l) => l.id === limitId && l.type === type);
     if (!limit) return 'That limit does not take this entry.';
     const time = at();
@@ -166,6 +175,10 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       if (!account || account.accountType === 'app' || account.active === false) return 'That account cannot be used.';
       const found = await store.get('people', 'main');
       if (!found) return 'There are no contractor records.';
+      // A link counts on every work order of the site, so changing one takes more than editing this one.
+      const linked = found.body.people.find((c) => c.id === p.personId)?.accountId;
+      if (linked === accountId) return null;
+      if (linked && !who.isAdmin) return 'Only a project administrator can change an account that is already linked.';
       if (found.body.people.some((c) => c.id !== p.personId && c.accountId === accountId)) {
         return 'That account is already linked to another person.';
       }
@@ -181,7 +194,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       const site = await details(who.issueId);
       if (!site?.people.length) return 'Set the work order details and name the people first.';
       if (!Object.hasOwn(pack.recipes, p.outcome ?? '')) return 'Choose an outcome from the list.';
-      if (await store.get('evidence', who.issueKey)) return 'A field record is already open for this work order.';
+      if (await recordOf(who)) return 'A field record is already open for this work order.';
       const catalogue = (await store.get('people', 'main'))?.body.people ?? [];
       const people = [];
       for (const id of site.people) {
@@ -193,9 +206,10 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       if (!people.length) return 'Link at least one named person to a portal account first.';
       const me = await api.asUser().requestJira(route`/rest/api/3/myself`);
       const gaps = await store.list('gap');
-      const gap = gaps.items.find((g) => g.body.status !== 'closed' && g.body.workOrderKey === who.issueKey);
+      const keys = await keysFor(who);
+      const gap = gaps.items.find((g) => g.body.status !== 'closed' && belongs(g.body, who.issueId, keys));
       await openRecord(store, {
-        requestKey: who.issueKey, assetKey: site.assetKey, outcome: p.outcome, window: site.window, timeZone: site.timeZone,
+        requestKey: who.issueKey, issueId: who.issueId, assetKey: site.assetKey, outcome: p.outcome, window: site.window, timeZone: site.timeZone,
         coordinator: (me.ok && (await me.json()).displayName) || 'Site coordinator',
         gapId: gap?.id ?? null, people,
       });
@@ -211,6 +225,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     close: change(async (p, who) => {
       const time = at();
       let closed;
+      const recordId = (await recordOf(who))?.id;
       const error = await onRecord(who, p.version, (record) => {
         const out = accept(record, recipeFor(record), { accountId: who.accountId, at: time, demoMode });
         closed = out.record;
@@ -218,7 +233,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       });
       if (error) return error;
       await closeGap(who, closed, time);
-      await retireTag(store, who.issueKey);
+      await retireTag(store, recordId);
       return null;
     }),
 
@@ -236,11 +251,11 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       if (!site) return 'Set the work order details first.';
       if (!GAP_TYPES.includes(p.type) || !actual) return 'Choose the type and describe the actual state.';
       const gapId = await openGap(store, {
-        type: p.type, assetKey: site.assetKey, workOrderKey: who.issueKey, timeZone: site.timeZone,
+        type: p.type, assetKey: site.assetKey, issueId: who.issueId, workOrderKey: who.issueKey, timeZone: site.timeZone,
         recorded: text(p.recorded, 500), actual, accountId: who.accountId, at: at(), limits: pack.limits,
       });
-      const found = await store.get('evidence', who.issueKey);
-      if (found && !found.body.gapId) await store.save('evidence', who.issueKey, { ...found.body, gapId }, found.version);
+      const found = await recordOf(who);
+      if (found && !found.body.gapId) await store.save('evidence', found.id, { ...found.body, gapId }, found.version);
       return null;
     }),
 
@@ -268,7 +283,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       if (!doc?.details || !Object.hasOwn(doc.drawings, number)) return 'Choose a drawing from this pack.';
       const updates = await store.list('update');
       if (updates.truncated) return 'There are too many open items to check for a duplicate.';
-      const same = (u) => u.body.status === 'open' && u.body.workOrderKey === who.issueKey && u.body.number.toUpperCase() === number;
+      const same = (u) => u.body.status === 'open' && belongs(u.body, who.issueId, keysOf(doc, who.issueKey)) && u.body.number.toUpperCase() === number;
       if (updates.items.some(same)) return `An as-built update for ${number} is already owed on this work order.`;
       const { item, error } = openAsBuilt({
         drawing: { number, revision: doc.drawings[number] },
@@ -277,7 +292,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
         accountId: who.accountId,
       }, pack.asBuiltDueDays);
       if (error) return error;
-      await store.save('update', `AB-${randomUUID()}`, { ...item, workOrderKey: who.issueKey, assetKey: doc.details.assetKey }, 0);
+      await store.save('update', `AB-${randomUUID()}`, { ...item, issueId: who.issueId, workOrderKey: who.issueKey, assetKey: doc.details.assetKey }, 0);
       return null;
     }),
   };

@@ -1,5 +1,7 @@
 // The site register, shift handover and notify checklist, with the Forge clients passed in so refusals can be tested.
 import { findAsset } from '../assets/index.js';
+import { UserError } from '../errors.js';
+import { keysOf } from '../workOrder.js';
 import { evaluate } from '../gaps/gaps.js';
 import { createIssueAccess } from '../pack/access.js';
 import { ConflictError } from '../storage/documents.js';
@@ -16,14 +18,43 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ accountId, projectPermissions: [{ permissions: [permission], issues: ids.map(Number) }] }),
     });
-    if (!res.ok) throw new Error(REFUSED);
+    if (!res.ok) throw new UserError(REFUSED);
     const granted = (await res.json()).projectPermissions?.find((p) => p.permission === permission)?.issues ?? [];
     return new Set(granted.map(String));
   }
 
-  async function read(context, permission = 'BROWSE_PROJECTS') {
+  // Current key by issue id, of the work orders Jira shows to this client. Jira leaves out the others.
+  async function currentKeys(client, ids) {
+    const keys = new Map();
+    for (let i = 0; i < ids.length; i += 1000) {
+      const res = await client.requestJira(route`/rest/api/3/issue/bulkfetch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ issueIdsOrKeys: ids.slice(i, i + 1000), fields: ['summary'] }),
+      });
+      if (!res.ok) throw new UserError(REFUSED);
+      const { issues, issueErrors } = await res.json();
+      // Listed here are failed reads, not refusals, so their rows must not quietly drop off.
+      if (issueErrors?.length) throw new UserError('Jira could not read every work order just now. Reload the page.');
+      for (const issue of issues ?? []) keys.set(String(issue.id), issue.key);
+    }
+    return keys;
+  }
+
+  // Ids of work orders that not even the app can find, or null when that could not be checked.
+  async function missing(ids) {
+    try {
+      const known = await currentKeys(api.asApp(), ids);
+      return new Set(ids.filter((id) => !known.has(id)));
+    } catch (error) {
+      console.error('Work order check failed', { name: error.name });
+      return null;
+    }
+  }
+
+  async function read(context) {
     const accountId = context?.accountId;
-    if (!accountId) throw new Error(REFUSED);
+    if (!accountId) throw new UserError(REFUSED);
     // One list that cannot be read is named on the page; the others still show.
     const unread = [];
     const list = (kind, name) => store.list(kind).catch((error) => {
@@ -36,16 +67,28 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
       store.list('pack'), list('gap', 'gaps'), list('update', 'as-built updates'), list('evidence', 'field records'),
       store.get('register', 'main'),
     ]);
-    const ids = await allowed(accountId, packs.items.map((p) => p.id), permission);
-    // Anything not tied to a work order this person may use is left out.
-    const keys = new Set(packs.items.filter((p) => ids.has(p.id)).map((p) => p.body.issueKey));
+    // Rows saved before ids were stored are matched through the keys their work order has had.
+    const idOf = new Map(packs.items.flatMap((p) => keysOf(p.body).map((key) => [key, p.id])));
+    const withId = (rows, keyOf) => rows.map((r) => ({ ...r, issueId: r.body.issueId ?? idOf.get(keyOf(r)) ?? null }));
+    const open = {
+      gaps: withId(gaps.items.filter((g) => g.body.status !== 'closed'), (g) => g.body.workOrderKey),
+      records: withId(records.items.filter((r) => r.body.status !== 'accepted'), (r) => r.id),
+      updates: withId(updates.items.filter((u) => u.body.status === 'open'), (u) => u.body.workOrderKey),
+    };
+    const ids = [...new Set(Object.values(open).flat().map((r) => r.issueId).filter(Boolean))];
     const cut = [['work orders', packs], ['gaps', gaps], ['as-built updates', updates], ['field records', records]]
       .filter(([, list]) => list.truncated).map(([name]) => name);
-    return { accountId, keys, cut, unread, gaps, updates, records, register: register?.body };
+    return { accountId, open, ids, cut, unread, register: register?.body };
   }
 
   async function view(context) {
     const data = await read(context);
+    const keys = data.ids.length ? await currentKeys(api.asUser(), data.ids) : new Map();
+    // Rows this person may not see are left out, but one whose work order is gone is counted, without details.
+    const unseen = data.ids.filter((id) => !keys.has(id));
+    const gone = unseen.length ? await missing(unseen) : new Set();
+    const lostIn = (rows) => rows.filter((r) => (r.issueId ? gone?.has(r.issueId) : !data.cut.includes('work orders'))).length;
+    const lost = { gaps: lostIn(data.open.gaps), records: lostIn(data.open.records), updates: lostIn(data.open.updates), checked: gone !== null };
     const time = now().toISOString();
     const assets = new Map();
     const place = async (key) => {
@@ -54,11 +97,11 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
       return { assetKey: key, name: name ?? null, zone: zone ?? null, building: building ?? null, site: site ?? null };
     };
     const gaps = [];
-    for (const { id, body } of data.gaps.items) {
-      if (body.status === 'closed' || !data.keys.has(body.workOrderKey)) continue;
+    for (const { id, body, issueId } of data.open.gaps) {
+      if (!keys.has(issueId)) continue;
       const result = evaluate(body, data.register, time);
       gaps.push({
-        id, ...(await place(body.assetKey)), type: body.type, actual: body.actual, workOrderKey: body.workOrderKey,
+        id, ...(await place(body.assetKey)), type: body.type, actual: body.actual, workOrderKey: keys.get(issueId),
         openedAt: body.openedAt, state: result.state, why: result.decidedBy?.text ?? null, next: result.next,
         reconfirm: body.limits.filter((l) => l.type === 'condition').map((l) => l.label),
         lastHandover: body.handovers?.at(-1) ?? null,
@@ -66,19 +109,19 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
       });
     }
     const inField = [];
-    for (const { id, body } of data.records.items) {
-      if (body.status === 'accepted' || !data.keys.has(id)) continue;
-      inField.push({ workOrderKey: id, ...(await place(body.assetKey)), status: body.status, outcome: body.outcome });
+    for (const { body, issueId } of data.open.records) {
+      if (!keys.has(issueId)) continue;
+      inField.push({ workOrderKey: keys.get(issueId), ...(await place(body.assetKey)), status: body.status, outcome: body.outcome });
     }
     const updates = [];
     const today = localDate(now().getTime(), 'UTC');
-    for (const { body } of data.updates.items) {
-      if (body.status !== 'open' || !data.keys.has(body.workOrderKey)) continue;
-      updates.push({ workOrderKey: body.workOrderKey, ...(await place(body.assetKey)), title: body.title, dueDate: body.dueDate, overdue: body.dueDate < today });
+    for (const { body, issueId } of data.open.updates) {
+      if (!keys.has(issueId)) continue;
+      updates.push({ workOrderKey: keys.get(issueId), ...(await place(body.assetKey)), title: body.title, dueDate: body.dueDate, overdue: body.dueDate < today });
     }
     // Without its site an item cannot match a site filter, so the page has to say so.
     const unplaced = [...assets].filter(([, found]) => found.state !== 'found').map(([key]) => key);
-    return { gaps, inField, updates, cut: data.cut, unread: data.unread, unplaced, at: time };
+    return { gaps, inField, updates, cut: data.cut, unread: data.unread, unplaced, lost, at: time };
   }
 
   return {
@@ -88,9 +131,12 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
 
     // One press acknowledges the gaps the person was shown, and only those they may edit.
     async acknowledge({ payload, context }) {
-      const data = await read(context, 'EDIT_ISSUES');
+      const data = await read(context);
+      if (data.unread.includes('gaps')) throw new UserError('The gaps could not be read, so nothing was acknowledged. Reload the page.');
       const shown = new Set(Array.isArray(payload?.gapIds) ? payload.gapIds : []);
-      const mine = data.gaps.items.filter((g) => shown.has(g.id) && g.body.status !== 'closed' && data.keys.has(g.body.workOrderKey));
+      const wanted = data.open.gaps.filter((g) => shown.has(g.id) && g.issueId);
+      const may = await allowed(data.accountId, [...new Set(wanted.map((g) => g.issueId))], 'EDIT_ISSUES');
+      const mine = wanted.filter((g) => may.has(g.issueId));
       const entry = { by: data.accountId, at: now().toISOString() };
       let failed = shown.size - mine.length;
       for (const { id, version, body } of mine) {

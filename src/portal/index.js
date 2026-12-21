@@ -6,6 +6,7 @@ import { Queue } from '@forge/events';
 import fire from '../packs/fire-impairment.json';
 import { loadPack } from '../rules/pack.js';
 import { store } from '../storage/app.js';
+import { safely } from '../errors.js';
 import { createHandlers } from './handlers.js';
 import { createEvidence } from './evidence.js';
 import { clock, demoMode } from '../demo/app.js';
@@ -29,7 +30,7 @@ function resolverFor(handlers) {
 }
 
 const timed = Object.fromEntries(Object.entries({ ...evidence.handlers, demoStatus: () => clock.status() })
-  .map(([name, handler]) => [name, clock.wrap(handler)]));
+  .map(([name, handler]) => [name, safely(name, clock.wrap(handler))]));
 export const portalResolver = resolverFor(timed);
 export const evidenceConsumer = clock.wrap((event) => evidence.check(event?.body?.requestKey));
 

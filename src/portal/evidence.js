@@ -1,9 +1,11 @@
 // Tag and phone evidence. The browser supplies files and typed values; every fact a verdict
 // depends on (bytes, hashes, tag, times, who) is taken or recomputed here.
 import { randomBytes, randomUUID } from 'node:crypto';
+import { UserError } from '../errors.js';
 import { FILE_KINDS, MAX_BYTES, isRequestKey, sha256, uploadRequest } from './checks.js';
 import { REFUSED, createAccess } from './access.js';
 import { readPhoto } from './image.js';
+import { findRecord } from '../workOrder.js';
 import { findAsset } from '../assets/index.js';
 import { checkProof } from '../rules/proof.js';
 import { evaluateGap } from '../rules/limits.js';
@@ -25,23 +27,24 @@ const TYPED = {
   'marked-up-drawing': { drawingNumber: 50, revision: 20 },
 };
 // Both parts come from the signed-in context, so a draft can only reach the person who typed it.
-const draftKey = (requestKey, accountId) => `draft:${requestKey}:${accountId}`;
+const draftKey = (recordId, accountId) => `draft:${recordId}:${accountId}`;
 
 const text = (v, max, what) => {
-  if (typeof v !== 'string' || !v.trim() || v.length > max) throw new Error(`${what} is missing or too long`);
+  if (typeof v !== 'string' || !v.trim() || v.length > max) throw new UserError(`${what} is missing or too long`);
   return v.trim();
 };
 
 // Called by whatever creates the work order, after it has checked that the user may do so.
 export async function openRecord(store, input) {
-  const { requestKey, assetKey, assetName, outcome, window, timeZone, coordinator, limitText, gapId, people } = input;
-  if (!isRequestKey(requestKey)) throw new Error('invalid request key');
-  if (!(instant(window?.start) < instant(window?.end)) || !isTimeZone(timeZone)) throw new Error('invalid window or time zone');
+  const { requestKey, issueId, assetKey, assetName, outcome, window, timeZone, coordinator, limitText, gapId, people } = input;
+  if (!isRequestKey(requestKey)) throw new UserError('invalid request key');
+  if (!(instant(window?.start) < instant(window?.end)) || !isTimeZone(timeZone)) throw new UserError('invalid window or time zone');
   if (!Array.isArray(people) || !people.length || people.some((p) => !p?.id || !p.name || !p.role)) {
-    throw new Error('name at least one person, each with id, name and role');
+    throw new UserError('name at least one person, each with id, name and role');
   }
   const body = {
     recordId: requestKey,
+    issueId,
     assetKey: text(assetKey, 64, 'asset'),
     assetName: text(assetName ?? assetKey, 200, 'asset name'),
     outcome: text(outcome, 40, 'outcome'),
@@ -71,8 +74,9 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
 
   async function mine(context) {
     const who = await authorise(context);
-    const stored = await store.get('evidence', who.key);
-    return { ...who, stored };
+    const stored = await findRecord(store, String(who.request.issueId), who.key);
+    // id is where the record and its files are stored; key is what the work order is called now.
+    return { ...who, stored, id: stored?.id ?? who.key };
   }
 
   function limitFor(record, gap) {
@@ -98,7 +102,7 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
   // Review closes a record for good: an accepted one, or one whose tag has been retired.
   const assertOpen = (record) => {
     if (record.status === 'accepted' || (record.tag && record.retired.includes(record.tag.nonce))) {
-      throw new Error('This record is closed.');
+      throw new UserError('This record is closed.');
     }
   };
 
@@ -108,7 +112,7 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
 
   const handlers = {
     async load({ context }) {
-      const { key, accountId, request, stored } = await mine(context);
+      const { id, key, accountId, request, stored } = await mine(context);
       if (!stored) return { requestKey: key, state: 'none' };
       const record = stored.body;
       const gap = record.gapId ? await store.get('gap', record.gapId) : null;
@@ -117,7 +121,7 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
       const named = record.people.some((p) => p.id === accountId);
       const editable = named && record.status !== 'submitted' && record.status !== 'accepted' && !checkRunning(record);
       // A draft is a convenience: losing it must not stop the panel.
-      const draft = editable ? await kvs.get(draftKey(key, accountId)).catch(() => null) : null;
+      const draft = editable ? await kvs.get(draftKey(id, accountId)).catch(() => null) : null;
       return {
         requestKey: key,
         serviceDeskId: request.serviceDeskId,
@@ -147,13 +151,13 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
 
     // The nonce is made once; reprinting a tag keeps it, so photos already taken stay valid.
     async printTag({ context }) {
-      const { key, request, stored } = await mine(context);
-      if (!stored) throw new Error('No work pack is open for this request.');
+      const { key, id, request, stored } = await mine(context);
+      if (!stored) throw new UserError('No work pack is open for this request.');
       let record = stored.body;
       assertOpen(record);
       if (!record.tag) {
         record = { ...record, tag: { nonce: newNonce(), printedAt: now() } };
-        await store.save('evidence', key, record, stored.version);
+        await store.save('evidence', id, record, stored.version);
       }
       const gap = record.gapId ? await store.get('gap', record.gapId) : null;
       return {
@@ -170,11 +174,11 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
     // Keeps typed text for this person on this request, in case the phone drops the page. Never evidence:
     // nothing reads it but load, and the person still has to submit.
     async saveDraft({ payload, context }) {
-      const { key, accountId, stored } = await mine(context);
-      if (!stored?.body.people.some((p) => p.id === accountId)) throw new Error(REFUSED);
+      const { id, accountId, stored } = await mine(context);
+      if (!stored?.body.people.some((p) => p.id === accountId)) throw new UserError(REFUSED);
       const record = stored.body;
       assertOpen(record);
-      if (record.status === 'submitted' || checkRunning(record)) throw new Error('Already submitted.');
+      if (record.status === 'submitted' || checkRunning(record)) throw new UserError('Already submitted.');
       const locked = accepted(record);
       const draft = {};
       for (const def of recipeFor(record)) {
@@ -184,27 +188,27 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
           .filter(([, v, max]) => typeof v === 'string' && v && v.length <= max);
         if (typed.length) draft[def.id] = Object.fromEntries(typed);
       }
-      if (Object.keys(draft).length) await kvs.set(draftKey(key, accountId), draft, { ttl: { unit: 'DAYS', value: 1 } });
-      else await kvs.delete(draftKey(key, accountId));
+      if (Object.keys(draft).length) await kvs.set(draftKey(id, accountId), draft, { ttl: { unit: 'DAYS', value: 1 } });
+      else await kvs.delete(draftKey(id, accountId));
       return { saved: true };
     },
 
     async grantUpload({ payload, context }) {
-      const { key, accountId, stored } = await mine(context);
-      if (!stored?.body.people.some((p) => p.id === accountId)) throw new Error(REFUSED);
+      const { id, accountId, stored } = await mine(context);
+      if (!stored?.body.people.some((p) => p.id === accountId)) throw new UserError(REFUSED);
       assertOpen(stored.body);
       const record = stored.body;
       // Saving the count while a check runs would make that check's own save fail.
       if (record.status === 'submitted' || checkRunning(record)) {
-        throw new Error('The last submission is still being checked or reviewed.');
+        throw new UserError('The last submission is still being checked or reviewed.');
       }
       const grants = record.grants ?? 0;
       if (grants >= MAX_UPLOADS) {
-        throw new Error(`This work order has reached its limit of ${MAX_UPLOADS} uploads. Ask the coordinator.`);
+        throw new UserError(`This work order has reached its limit of ${MAX_UPLOADS} uploads. Ask the coordinator.`);
       }
       const file = uploadRequest(payload);
-      await store.save('evidence', key, { ...record, grants: grants + 1 }, stored.version);
-      const objectKey = `evidence/${key}/${randomUUID()}`;
+      await store.save('evidence', id, { ...record, grants: grants + 1 }, stored.version);
+      const objectKey = `evidence/${id}/${randomUUID()}`;
       // shortcut: files uploaded but never submitted stay stored; sweep them when storage use matters.
       const options = { ...file, overwrite: false };
       const { url } = await fos.createUploadUrl({ key: objectKey, ...options });
@@ -212,34 +216,35 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
     },
 
     async submit({ payload, context }) {
-      const { key, accountId, stored } = await mine(context);
-      if (!stored?.body.people.some((p) => p.id === accountId)) throw new Error(REFUSED);
+      const { id, accountId, stored } = await mine(context);
+      if (!stored?.body.people.some((p) => p.id === accountId)) throw new UserError(REFUSED);
       const record = stored.body;
       assertOpen(record);
-      if (!record.tag) throw new Error('Print the tag first.');
-      if (record.status === 'submitted') throw new Error('Already submitted and waiting for review.');
-      if (checkRunning(record)) throw new Error('The last submission is still being checked.');
+      if (!record.tag) throw new UserError('Print the tag first.');
+      if (record.status === 'submitted') throw new UserError('Already submitted and waiting for review.');
+      if (checkRunning(record)) throw new UserError('The last submission is still being checked.');
 
       const recipe = recipeFor(record);
       const items = payload?.items;
-      if (!Array.isArray(items) || !items.length || items.length > recipe.length) throw new Error('invalid submission');
+      if (!Array.isArray(items) || !items.length || items.length > recipe.length) throw new UserError('invalid submission');
       const at = now();
       const locked = accepted(record);
       const claims = { ...record.claims };
       const sent = new Set();
       // A file belongs to one item. Naming it for another would let a failed type check delete it.
-      const used = new Set(Object.values(record.claims).map((c) => c.objectKey).filter(Boolean));
+      // The same item may name it again: a phone that lost the answer sends the file it already uploaded.
+      const used = new Map(Object.values(record.claims).filter((c) => c.objectKey).map((c) => [c.objectKey, c.itemId]));
       for (const item of items) {
         const def = recipe.find((r) => r.id === item?.itemId);
-        if (!def || sent.has(def.id)) throw new Error('invalid submission');
+        if (!def || sent.has(def.id)) throw new UserError('invalid submission');
         sent.add(def.id);
-        if (locked.has(def.id)) throw new Error(`${def.label} was accepted and is locked.`);
+        if (locked.has(def.id)) throw new UserError(`${def.label} was accepted and is locked.`);
         const claim = { itemId: def.id, receivedAt: at, submittedBy: accountId, ...(clockMoved() ? { demoTime: true } : {}) };
         if (Object.hasOwn(FILE_KINDS, def.kind)) {
-          if (typeof item.objectKey !== 'string' || !keyPattern(key).test(item.objectKey) || used.has(item.objectKey)) {
-            throw new Error(REFUSED);
+          if (typeof item.objectKey !== 'string' || !keyPattern(id).test(item.objectKey) || (used.get(item.objectKey) ?? def.id) !== def.id) {
+            throw new UserError(REFUSED);
           }
-          used.add(item.objectKey);
+          used.set(item.objectKey, def.id);
           claim.objectKey = item.objectKey;
         }
         if (def.kind === 'reading') {
@@ -248,7 +253,7 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
         } else if (def.kind === 'attestation') {
           Object.assign(claim, { text: text(item.text, 500, def.label), by: accountId, at });
         } else if (def.kind === 'certificate') {
-          if (!isDate(item.certificate?.expires)) throw new Error('certificate expiry date is missing');
+          if (!isDate(item.certificate?.expires)) throw new UserError('certificate expiry date is missing');
           claim.certificate = {
             number: text(item.certificate.number, 64, 'certificate number'),
             issuer: text(item.certificate.issuer, 100, 'certificate issuer'),
@@ -261,9 +266,9 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
         }
         claims[def.id] = claim;
       }
-      await store.save('evidence', key, { ...record, claims, submitterId: accountId, status: 'checking', checkingAt: at }, stored.version);
-      await queue.push({ body: { requestKey: key } });
-      await kvs.delete(draftKey(key, accountId)).catch(() => {}); // it expires in a day anyway
+      await store.save('evidence', id, { ...record, claims, submitterId: accountId, status: 'checking', checkingAt: at }, stored.version);
+      await queue.push({ body: { requestKey: id } });
+      await kvs.delete(draftKey(id, accountId)).catch(() => {}); // it expires in a day anyway
       return { state: 'checking' };
     },
   };

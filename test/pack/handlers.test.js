@@ -50,7 +50,7 @@ async function site({ demoMode = false, fresh = false, migrated = true, ...extra
   const open = () => handlers.load({ context });
   const assembled = () => handlers.saveDetails({ payload: details, context });
   const release = () => handlers.validate({ issue: { id: '10031', key: 'WO-31' }, user: { accountId: 'priya' } });
-  return { jira, store, clock, handlers, open, assembled, release, asked };
+  return { api, jira, store, clock, handlers, open, assembled, release, asked };
 }
 
 const texts = (view) => view.result.blocks.map((b) => b.text).join(' | ');
@@ -99,7 +99,7 @@ test('a gap, a lapsed certificate or a new procedure version after assembly is r
   const page = await site();
   await page.assembled();
   page.jira.pageVersion = 5;
-  assert.match((await page.release()).errorMessage, /not the current version 5/);
+  assert.match((await page.release()).errorMessage, /^The procedure has changed since the pack was checked/);
   const relinked = await page.handlers.relinkProcedure({ payload: { id: '77' }, context });
   assert.equal(relinked.result.verdict, 'pass', texts(relinked));
 });
@@ -269,5 +269,37 @@ test('a fresh site with no register, people or Confluence opens the pack and say
 test('before the database exists the panel says so, without database text, and release is refused', async () => {
   const s = await site({ fresh: true, migrated: false });
   await assert.rejects(s.open(), (e) => e.name === 'StorageError' && /setup page/.test(e.message) && !/documents|SELECT|no such/.test(e.message));
+  assert.equal((await s.release()).result, false);
+});
+
+test('an approval simulated in demo mode does not release once demo mode is off', async () => {
+  const s = await site({ demoMode: true });
+  s.jira.approval = { ...s.jira.approval, finalDecision: 'pending' };
+  await s.assembled();
+  assert.deepEqual(await s.release(), { result: true });
+  const real = createPackHandlers({ api: s.api, route, store: s.store, pack: fire, demoMode: false, now: () => new Date(s.clock.at) });
+  const out = await real.validate({ issue: { id: '10031', key: 'WO-31' } });
+  assert.equal(out.result, false);
+  assert.equal(out.errorMessage, 'The window must be approved by someone other than the requester.');
+});
+
+test('the validator does not name a procedure page, and the panel does', async () => {
+  const s = await site();
+  await s.assembled();
+  s.jira.pageVersion = 5;
+  assert.doesNotMatch((await s.release()).errorMessage, /Sprinkler/);
+  assert.match(texts(await s.open()), /Sprinkler impairment procedure: linked version 4/);
+});
+
+test('after a move the pack remembers its old key and its own gap does not block it', async () => {
+  const s = await site();
+  await s.assembled();
+  await s.store.save('gap', 'GAP-1', { type: 'impairment', assetKey: 'CV-3', workOrderKey: 'WO-31', status: 'open' }, 0);
+  const moved = { accountId: 'priya', extension: { issue: { id: '10031', key: 'NEW-5' } } };
+  const view = await s.handlers.load({ context: moved });
+  assert.equal(view.result.verdict, 'pass', texts(view));
+  assert.deepEqual((await s.store.get('pack', '10031')).body.formerKeys, ['WO-31']);
+  assert.deepEqual(await s.release(), { result: true });
+  await s.store.save('gap', 'GAP-2', { type: 'impairment', assetKey: 'CV-3', issueId: '9', workOrderKey: 'WO-31', status: 'open' }, 0);
   assert.equal((await s.release()).result, false);
 });
