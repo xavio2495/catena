@@ -3,12 +3,15 @@ import { DEMO_ASSETS } from '../demo/assets.js';
 import { loadDemoPeople } from '../demo/people.js';
 import { DEMO_REGISTER, DEMO_REV_D, demoRevE } from '../demo/register.js';
 import { readLinkedDesigns } from '../graph/links.js';
+import { PROCEDURE_SPACE } from '../pack/sources.js';
 import { loadRegister } from '../register/loadRegister.js';
 import { readTitleBlock } from '../register/titleBlock.js';
 import { Refused } from './guards.js';
 
 // Every handler here runs only after the caller was confirmed as a Jira administrator.
-export function createAdmin({ store, connector, requestGraph, readIssue, canEdit, setUpDatabase, demoMode, now = () => new Date() }) {
+export function createAdmin({
+  store, connector, requestGraph, readIssue, canEdit, readPages, setUpDatabase, demoMode, now = () => new Date(),
+}) {
   // shortcut: dates are UTC, so a site ahead of UTC cannot load a drawing issued "today" for a few hours
   const today = () => now().toISOString().slice(0, 10);
   const drawings = async () => (await store.get('register', 'main'))?.body.drawings ?? [];
@@ -24,10 +27,12 @@ export function createAdmin({ store, connector, requestGraph, readIssue, canEdit
     const connection = await connector.status();
     let register = null;
     let asset = null;
+    let people = null;
     let settingUp = false;
     try {
       register = await drawings();
       asset = await findAsset(store, DEMO_ASSETS[0].key);
+      people = (await store.get('people', 'main'))?.body.people ?? [];
     } catch (error) {
       console.error('Overview read failed', { name: error.name, code: error.code });
       try {
@@ -37,6 +42,7 @@ export function createAdmin({ store, connector, requestGraph, readIssue, canEdit
         console.error('Database setup could not be queued', { name: queueError.name });
       }
     }
+    const procedure = await readPages();
     // ok is null where the app cannot tell, so the line is never shown as done.
     const check = (label, ok, fix) => ({ label, ok, fix: ok ? null : fix });
     return {
@@ -51,7 +57,12 @@ export function createAdmin({ store, connector, requestGraph, readIssue, canEdit
         check('Drawing register loaded', Boolean(register?.length), 'Use "Load demo site" or upload a register CSV'),
         check('Register written to the graph', Boolean(connection?.count) && !connection.error, 'Use "Write register to graph"'),
         check('Demo assets indexed', asset?.state === 'found', 'Use "Load demo site" (demo only)'),
-        check('Workflow validator added', null, 'In the workflow, add "Catena: release to field" to the release transition'),
+        check('Contractor records loaded', Boolean(people?.length), 'Use "Load demo site" (demo only)'),
+        check('Procedure page found in Confluence', procedure.state === 'found', procedure.reason
+          ?? `Create a current page in the space ${PROCEDURE_SPACE} with "impairment" in its title`),
+        check('Workflow validator added', null, 'Add "Catena: release to field" to every transition into the release status, '
+          + 'from every status that can reach it: one path without it skips the check. On each of them leave '
+          + '"Customers can make this transition" off, because Jira skips the rules when it is on'),
         check('Request type present', null, 'The service project needs a request type for work orders'),
       ],
     };

@@ -1,9 +1,9 @@
 import api, { route } from '@forge/api';
-import { ConflictError } from '../storage/documents.js';
+import { ConflictError, StorageError } from '../storage/documents.js';
 import { checkPayload, hasPermission, Refused } from './guards.js';
 
 // Messages from these are written for users; anything else is only named in the log.
-const SHOWN = [Refused, ConflictError, RangeError];
+const SHOWN = [Refused, ConflictError, StorageError, RangeError];
 
 export function adminDefine(resolver) {
   return (name, fields, run) => {

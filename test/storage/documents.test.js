@@ -31,7 +31,7 @@ test('a database error is not reported as a conflict', async () => {
     if (q.startsWith('SELECT')) return { rows: [] };
     throw new Error('offline');
   } }) }) };
-  await assert.rejects(createStore(broken).save('gap', 'g1', {}, 0), /offline/);
+  await assert.rejects(createStore(broken).save('gap', 'g1', {}, 0), { name: 'StorageError' });
 });
 
 test('hostile text is stored as data', async () => {

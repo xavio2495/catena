@@ -30,6 +30,8 @@ const App = () => {
   const wanted = filter.trim().toLowerCase();
   const match = (rows) => rows.filter((r) => where(r).toLowerCase().includes(wanted));
   const gaps = match(data.gaps);
+  const inField = match(data.inField);
+  const updates = match(data.updates);
 
   return (
     <Stack space="space.200">
@@ -42,6 +44,7 @@ const App = () => {
       <Textfield id="filter" onChange={(e) => setFilter(e.target.value)} />
 
       <Heading size="medium">{`Open gaps (${gaps.length})`}</Heading>
+      {gaps.length ? null : <Text>None found.</Text>}
       {gaps.map((g) => (
         <Stack key={g.id} space="space.050">
           <Inline space="space.100" alignBlock="center">
@@ -69,7 +72,8 @@ const App = () => {
       </Inline>
 
       <Heading size="medium">Packs in the field</Heading>
-      {match(data.inField).map((r) => (
+      {inField.length ? null : <Text>None found.</Text>}
+      {inField.map((r) => (
         <Inline key={r.workOrderKey} space="space.100">
           {order(r.workOrderKey)}
           <Text>{`${where(r)}: ${r.outcome}, ${r.status}`}</Text>
@@ -77,7 +81,8 @@ const App = () => {
       ))}
 
       <Heading size="medium">As-built updates owed</Heading>
-      {match(data.updates).map((u) => (
+      {updates.length ? null : <Text>None found.</Text>}
+      {updates.map((u) => (
         <Inline key={`${u.workOrderKey}-${u.title}`} space="space.100">
           {order(u.workOrderKey)}
           <Text>{`${u.title}, due ${u.dueDate}`}</Text>

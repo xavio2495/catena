@@ -7,7 +7,7 @@ import { DEMO_REV_D } from '../../src/demo/register.js';
 import { createConnector } from '../../src/graph/connector.js';
 import { pdf } from '../register/pdf.js';
 
-function setup({ writeOk = true, editable = true, noTable = false, demoMode = false, now } = {}) {
+function setup({ writeOk = true, editable = true, noTable = false, demoMode = false, now, procedure = { state: 'found' } } = {}) {
   const docs = new Map();
   const store = {
     get: async (kind, id) => {
@@ -34,7 +34,7 @@ function setup({ writeOk = true, editable = true, noTable = false, demoMode = fa
     kvs, graph, register: async () => (await store.get('register', 'main'))?.body.drawings ?? [],
   });
   const queued = [];
-  const admin = createAdmin({ demoMode, ...(now && { now }), store, connector, canEdit: async () => editable, setUpDatabase: async () => queued.push(1) });
+  const admin = createAdmin({ demoMode, readPages: async () => procedure, ...(now && { now }), store, connector, canEdit: async () => editable, setUpDatabase: async () => queued.push(1) });
   return { store, connector, admin, written, queued };
 }
 
@@ -123,4 +123,16 @@ test('demo revisions are refused outside demo mode and on a real register', asyn
   const real = setup({ demoMode: true });
   await real.admin.upload('number,title,revision,status,issued date,url,asset keys\nA-1,Plan,A,issued,2025-01-01,https://drawings.acme.test/a1,CV-9');
   await assert.rejects(real.admin.issueDemo({ revision: 'D' }), Refused);
+});
+
+test('a fresh site shows what is missing, with the reason for each', async () => {
+  const lines = async (options) => Object.fromEntries((await setup(options).admin.overview()).checklist.map((c) => [c.label, c]));
+  const refused = await lines({ procedure: { state: 'not-connected', reason: 'Access was refused' } });
+  assert.equal(refused['Procedure page found in Confluence'].ok, false);
+  assert.equal(refused['Procedure page found in Confluence'].fix, 'Access was refused');
+  assert.match((await lines({ procedure: { state: 'none' } }))['Procedure page found in Confluence'].fix, /space CATENA/);
+  assert.equal(refused['Contractor records loaded'].ok, false);
+  assert.equal((await lines({ noTable: true }))['Contractor records loaded'].ok, false);
+  assert.equal(refused['Workflow validator added'].ok, null);
+  assert.match(refused['Workflow validator added'].fix, /every transition.*Customers can make this transition/);
 });

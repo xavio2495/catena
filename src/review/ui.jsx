@@ -183,6 +183,7 @@ export const ReviewSection = ({ drawings, timeZone }) => {
       ) : null}
 
       <Heading size="small">As-built updates owed</Heading>
+      {data.updates.length ? null : <Text>None owed.</Text>}
       {data.updates.map((u) => (
         <Inline key={`${u.number}-${u.changedDate}`} space="space.100">
           <Text>{`${u.title}: ${u.note} (${u.status === 'open' ? `due ${u.dueDate}` : `closed by Rev ${u.closedBy.revision}`})`}</Text>
