@@ -1,6 +1,8 @@
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
+import { kvs } from '@forge/kvs';
 import { Queue } from '@forge/events';
+import { alongside, createSetupState } from '../admin/setupState.js';
 import { connector } from '../graph/app.js';
 import { readLinkedDesigns } from '../graph/links.js';
 import { openRecord } from '../portal/evidence.js';
@@ -38,4 +40,5 @@ const checklist = createChecklistHandlers({ api, route, pack, store, now: clock.
 for (const [name, handler] of Object.entries({ ...review, ...checklist })) resolver.define(name, safely(name, handler));
 
 export const packResolver = base.getDefinitions();
-export const validateRelease = clock.wrap(handlers.validate);
+const setupState = createSetupState({ kvs });
+export const validateRelease = clock.wrap((event) => alongside(() => handlers.validate(event), setupState.ruleRan));

@@ -91,6 +91,11 @@ export function createStore(sql, firstVersion = () => Math.floor(Date.now() / 10
     return expectedVersion + 1;
   }
 
+  async function has(kind) {
+    checkKey(kind, 'any');
+    return (await run('SELECT id FROM documents WHERE kind = ? LIMIT 1', kind)).length > 0;
+  }
+
   async function readPages(kind) {
     const items = [];
     let chars = 0;
@@ -146,5 +151,5 @@ export function createStore(sql, firstVersion = () => Math.floor(Date.now() / 10
     if (result.affectedRows !== 1) throw new ConflictError();
   }
 
-  return { get, save, list, hold, remove };
+  return { get, save, has, list, hold, remove };
 }

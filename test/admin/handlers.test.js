@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Refused } from '../../src/admin/guards.js';
+import { createSetupState } from '../../src/admin/setupState.js';
 import { createAdmin } from '../../src/admin/handlers.js';
 import { findAsset } from '../../src/assets/index.js';
 import { DEMO_REV_D } from '../../src/demo/register.js';
 import { createConnector } from '../../src/graph/connector.js';
 import { pdf } from '../register/pdf.js';
 
-function setup({ writeOk = true, editable = true, noTable = false, clearing = false, clearedMeanwhile = false, demoMode = false, now, procedure = { state: 'found' }, siteUrl = async () => 'https://site.test' } = {}) {
+function setup({ writeOk = true, noTable = false, clearing = false, clearedMeanwhile = false, demoMode = false, now, procedure = { state: 'found' }, siteUrl = async () => 'https://site.test' } = {}) {
   const docs = new Map();
   const store = {
     get: async (kind, id) => {
@@ -16,6 +17,7 @@ function setup({ writeOk = true, editable = true, noTable = false, clearing = fa
     },
     save: async (kind, id, body, version) => void docs.set(`${kind}/${id}`, { body, version: version + 1 }),
     list: async () => ({ items: [], truncated: false }),
+    has: async (kind) => [...docs.keys()].some((key) => key.startsWith(`${kind}/`)),
   };
   const kvsData = new Map();
   const kvs = {
@@ -33,27 +35,27 @@ function setup({ writeOk = true, editable = true, noTable = false, clearing = fa
   const connector = createConnector({
     kvs, graph, register: async () => (await store.get('register', 'main'))?.body.drawings ?? [],
   });
+  const setupState = createSetupState({ kvs });
   const queued = [];
   let looks = 0;
   const clearJob = { status: async () => ({ state: clearing ? 'running' : 'none', startedAt: clearedMeanwhile ? looks += 1 : 1 }), start: async () => ({ state: 'running' }) };
-  const admin = createAdmin({ demoMode, clearJob, readPages: async () => procedure, siteUrl, ...(now && { now }), store, connector, canEdit: async () => editable, setUpDatabase: async () => queued.push(1) });
-  return { store, connector, admin, written, queued };
+  const admin = createAdmin({ demoMode, clearJob, readPages: async () => procedure, siteUrl, ...(now && { now }), store, connector, setupState, setUpDatabase: async () => queued.push(1) });
+  return { store, connector, setupState, admin, written, queued };
 }
 
-test('demo load, link to CV-3, then Rev D republishes Rev C as superseded', async () => {
+test('demo load, then Rev D republishes Rev C as superseded', async () => {
   const { admin, connector, written, store } = setup();
   await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' });
   const loaded = await admin.loadDemo();
   assert.equal(loaded.published.count, 12);
-  assert.match(loaded.note, /CV-3/);
   assert.equal((await findAsset(store, 'cv-3')).state, 'found');
-  assert.equal((await admin.linkWorkOrder({ issueKey: 'WO-31', assetKey: 'cv-3' })).count, 2);
   await admin.upload(DEMO_REV_D);
   assert.match(written.get('FP-201 Rev C').displayName, /\[superseded\]/);
   assert.equal((await connector.status()).count, 13);
-  const { checklist } = await admin.overview();
-  assert.ok(checklist.every((line) => line.ok !== false));
-  assert.equal(checklist.filter((line) => line.ok === null).length, 2);
+  const { drawings, superseded, people, steps } = await admin.overview();
+  assert.deepEqual([drawings, superseded, people], [13, 1, 2]);
+  assert.deepEqual(steps, { drawings: 'done', graph: 'done', procedure: 'done', rule: 'todo', order: 'todo' });
+  assert.deepEqual(Object.keys((await admin.listDrawings())[0]), ['number', 'title', 'revision', 'status', 'issuedDate', 'url']);
 });
 
 test('a failed graph write keeps the register and says so', async () => {
@@ -65,11 +67,8 @@ test('a failed graph write keeps the register and says so', async () => {
   assert.equal((await admin.overview()).drawings, 12);
 });
 
-test('refused: bad CSV, unknown asset, no edit permission', async () => {
-  const { admin } = setup();
-  assert.ok((await admin.upload('nonsense')).errors.length);
-  await assert.rejects(admin.linkWorkOrder({ issueKey: 'WO-1', assetKey: 'NOPE' }), Refused);
-  await assert.rejects(setup({ editable: false }).admin.linkWorkOrder({ issueKey: 'WO-1', assetKey: 'CV-3' }), Refused);
+test('refused: a bad CSV', async () => {
+  assert.ok((await setup().admin.upload('nonsense')).errors.length);
 });
 
 test('demo load adds people and refuses a register that holds real drawings', async () => {
@@ -87,7 +86,8 @@ test('a missing table queues the setup and is never shown as ready', async () =>
   const overview = await admin.overview();
   assert.equal(overview.settingUp, true);
   assert.equal(queued.length, 1);
-  assert.equal(overview.checklist[0].ok, false);
+  assert.equal(overview.ready, false);
+  assert.equal(overview.steps.drawings, 'todo');
   const ready = setup();
   assert.equal((await ready.admin.overview()).settingUp, false);
   assert.equal(ready.queued.length, 0);
@@ -128,16 +128,38 @@ test('demo revisions are refused outside demo mode and on a real register', asyn
   await assert.rejects(real.admin.issueDemo({ revision: 'D' }), Refused);
 });
 
-test('a fresh site shows what is missing, with the reason for each', async () => {
-  const lines = async (options) => Object.fromEntries((await setup(options).admin.overview()).checklist.map((c) => [c.label, c]));
-  const refused = await lines({ procedure: { state: 'not-connected', reason: 'Access was refused' } });
-  assert.equal(refused['Procedure page found in Confluence'].ok, false);
-  assert.match(refused['Procedure page found in Confluence'].fix, /^Access was refused .*key CATENA/);
-  assert.match((await lines({ procedure: { state: 'none' } }))['Procedure page found in Confluence'].fix, /space with the key CATENA/);
-  assert.equal(refused['Contractor records loaded'].ok, false);
-  assert.equal((await lines({ noTable: true }))['Contractor records loaded'].ok, false);
-  assert.equal(refused['Workflow validator added'].ok, null);
-  assert.match(refused['Workflow validator added'].fix, /every transition.*Customers can make this transition/);
+test('a fresh site has every step to do, with the reason the procedure is missing', async () => {
+  const { admin, connector, setupState, store } = setup({ procedure: { state: 'not-connected', reason: 'Access was refused' } });
+  const first = await admin.overview();
+  assert.deepEqual(first.steps, { drawings: 'todo', graph: 'todo', procedure: 'todo', rule: 'todo', order: 'todo' });
+  assert.equal(first.procedure.reason, 'Access was refused');
+
+  // What the administrator says is kept apart from what the app saw.
+  await admin.chooseStep({ step: 'graph', done: true }, 'u1');
+  await admin.chooseStep({ step: 'rule', done: true }, 'u1');
+  const said = await admin.overview({ withProcedure: false });
+  assert.deepEqual(said.steps, { drawings: 'todo', graph: 'skipped', rule: 'marked', order: 'todo' });
+  assert.equal(said.ruleMarked.by, 'u1');
+  assert.equal(said.procedure, undefined);
+  await admin.chooseStep({ step: 'rule', done: false }, 'u1');
+  assert.equal((await admin.overview()).steps.rule, 'todo');
+  await setupState.ruleRan();
+  assert.equal((await admin.overview()).steps.rule, 'done');
+
+  await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' });
+  await store.save('pack', '10', {}, 0);
+  const { steps } = await admin.overview();
+  assert.deepEqual([steps.graph, steps.order], ['done', 'done']);
+});
+
+test('a graph write that failed opens the graph step again, skipped or not', async () => {
+  const { admin, connector } = setup({ writeOk: false });
+  await admin.chooseStep({ step: 'graph', done: true }, 'u1');
+  await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' });
+  await admin.loadDemo();
+  const { steps, graph } = await admin.overview();
+  assert.equal(steps.graph, 'todo');
+  assert.ok(graph.error);
 });
 
 test('demo drawings get an address on this site, and nothing is loaded when it cannot be read', async () => {

@@ -1,16 +1,14 @@
-import { findAsset, ASSET_SOURCE, saveAsset } from '../assets/index.js';
+import { saveAsset } from '../assets/index.js';
 import { DEMO_ASSETS } from '../demo/assets.js';
 import { loadDemoPeople } from '../demo/people.js';
 import { atSite, DEMO_REGISTER, DEMO_REV_D, demoId, demoRevE } from '../demo/register.js';
-import { readLinkedDesigns } from '../graph/links.js';
-import { PROCEDURE_SPACE } from '../pack/sources.js';
 import { loadRegister } from '../register/loadRegister.js';
 import { readTitleBlock } from '../register/titleBlock.js';
 import { Refused } from './guards.js';
 
 // Every handler here runs only after the caller was confirmed as a Jira administrator.
 export function createAdmin({
-  store, connector, requestGraph, readIssue, canEdit, siteUrl, readPages, setUpDatabase, demoMode, clearJob, clearPreview, now = () => new Date(),
+  store, connector, setupState, siteUrl, readPages, setUpDatabase, demoMode, clearJob, clearPreview, now = () => new Date(),
 }) {
   // shortcut: dates are UTC, so a site ahead of UTC cannot load a drawing issued "today" for a few hours
   const today = () => now().toISOString().slice(0, 10);
@@ -23,16 +21,14 @@ export function createAdmin({
     return { ...result, published: await connector.publishRegister() };
   }
 
-  async function overview() {
-    const connection = await connector.status();
-    let register = null;
-    let asset = null;
-    let people = null;
+  // procedure is left out after an action: nothing on this page can change it, and it costs two Confluence calls.
+  async function overview({ withProcedure = true } = {}) {
+    const [connection, choices] = await Promise.all([connector.status(), setupState.read()]);
+    let stored = null;
     let settingUp = false;
     try {
-      register = await drawings();
-      asset = await findAsset(store, DEMO_ASSETS[0].key);
-      people = (await store.get('people', 'main'))?.body.people ?? [];
+      const [register, people, hasPack] = await Promise.all([store.get('register', 'main'), store.get('people', 'main'), store.has('pack')]);
+      stored = { register, people, hasPack };
     } catch (error) {
       console.error('Overview read failed', { name: error.name, code: error.code });
       try {
@@ -42,31 +38,39 @@ export function createAdmin({
         console.error('Database setup could not be queued', { name: queueError.name });
       }
     }
-    const procedure = await readPages();
-    // ok is null where the app cannot tell, so the line is never shown as done.
-    const check = (label, ok, fix) => ({ label, ok, fix: ok ? null : fix });
+    const drawingList = stored?.register?.body.drawings ?? [];
+    const procedure = withProcedure ? await readPages() : null;
+    const done = (ok) => (ok ? 'done' : 'todo');
     return {
-      connection,
+      ready: stored !== null,
       settingUp,
-      drawings: register?.length ?? null,
-      superseded: register?.filter((d) => d.status === 'superseded').length ?? null,
-      assetSource: ASSET_SOURCE,
-      checklist: [
-        check('Database ready', register !== null, 'This takes a few minutes after installing. The page checks again by itself, or use "Check again"'),
-        check('Graph connector connected', Boolean(connection), 'Atlassian Administration > Apps > Connected apps > Catena > Connections > Connect'),
-        check('Drawing register loaded', Boolean(register?.length), 'Use "Load demo site" or upload a register CSV'),
-        check('Register written to the graph', Boolean(connection?.count) && !connection.error, 'Use "Write register to graph"'),
-        check('Demo assets indexed', asset?.state === 'found', 'Use "Load demo site" (demo only)'),
-        check('Contractor records loaded', Boolean(people?.length), 'Add them under "Contractors", or use "Load demo site"'),
-        check('Procedure page found in Confluence', procedure.state === 'found', [procedure.reason,
-          `Confluence needs a space with the key ${PROCEDURE_SPACE} and in it a published page with "impairment" in its title`,
-        ].filter(Boolean).join(' ')),
-        check('Workflow validator added', null, 'Add "Catena: release to field" to every transition into the release status, '
-          + 'from every status that can reach it: one path without it skips the check. On each of them leave '
-          + '"Customers can make this transition" off, because Jira skips the rules when it is on'),
-        check('Request type present', null, 'The service project needs a request type for work orders'),
-      ],
+      graph: connection && { connectedAt: connection.connectedAt, count: connection.count ?? 0, error: connection.error ?? null },
+      drawings: drawingList.length,
+      superseded: drawingList.filter((d) => d.status === 'superseded').length,
+      registerVersion: stored?.register?.version ?? 0,
+      people: stored?.people?.body.people?.length ?? 0,
+      peopleVersion: stored?.people?.version ?? 0,
+      ruleRanAt: choices.ruleRanAt,
+      ruleMarked: choices.ruleMarked,
+      ...(procedure && { procedure: { state: procedure.state, reason: procedure.reason ?? null, name: procedure.items?.[0]?.name ?? null } }),
+      // A step the app cannot check is "marked", never "done".
+      steps: {
+        drawings: done(drawingList.length),
+        graph: connection || !choices.graphSkipped ? done(connection && !connection.error) : 'skipped',
+        ...(procedure && { procedure: done(procedure.state === 'found') }),
+        rule: choices.ruleRanAt ? 'done' : choices.ruleMarked ? 'marked' : 'todo',
+        order: done(stored?.hasPack),
+      },
     };
+  }
+
+  const listDrawings = async () => (await drawings()).map(({ number, title, revision, status, issuedDate, url }) => ({ number, title, revision, status, issuedDate, url }));
+
+  // done is what the administrator says, so it is kept with who said it and when.
+  async function chooseStep({ step, done }, accountId) {
+    if (step === 'graph') await setupState.choose({ graphSkipped: done });
+    else await setupState.choose({ ruleMarked: done ? { by: accountId, at: new Date().toISOString() } : null });
+    return { ok: true };
   }
 
   // Reads and saves nothing. The admin confirms by sending the returned CSV through upload, which checks it again.
@@ -119,29 +123,8 @@ export function createAdmin({
     }
     return {
       ...loaded,
-      note: 'Next: open a work order in the service project, open "Catena work pack" on it and enter asset CV-3.',
     };
   }
 
-  async function linkWorkOrder({ issueKey, assetKey }) {
-    if (!(await canEdit(issueKey))) throw new Refused('You cannot edit this work item');
-    const asset = await findAsset(store, assetKey);
-    if (asset.state !== 'found') throw new Refused(`Asset ${asset.state === 'none' ? 'not found' : 'index not connected'}`);
-    const linked = (await drawings()).filter((d) => d.status === 'issued' && d.assetKeys.includes(assetKey.toUpperCase()));
-    if (!linked.length) return { ok: true, count: 0, note: 'No issued drawing lists this asset' };
-    return connector.link(linked, issueKey);
-  }
-
-  async function readWorkOrder({ issueKey }, cloudId) {
-    const issue = await readIssue(issueKey);
-    return readLinkedDesigns({
-      requestGraph,
-      cloudId,
-      issueId: issue.id,
-      expected: (await connector.linkedTo(issueKey)).length,
-      now: now(),
-    });
-  }
-
-  return { overview, loadDemo, previewClear, clearDemo, clearStatus: clearJob.status, issueDemo, upload: load, previewPdf, publish: connector.publishRegister, linkWorkOrder, readWorkOrder };
+  return { overview, loadDemo, previewClear, clearDemo, clearStatus: clearJob.status, issueDemo, upload: load, previewPdf, publish: connector.publishRegister, listDrawings, chooseStep };
 }
