@@ -16,7 +16,7 @@ const Certificate = ({ certificate: c, n, types, change, remove }) => (
     <Label labelFor={`cert-issuer-${c.key}`}>Issuer</Label>
     <Textfield id={`cert-issuer-${c.key}`} defaultValue={c.issuer} onChange={(e) => change({ issuer: e.target.value })} />
     <Label labelFor={`cert-expires-${c.key}`}>Expiry date</Label>
-    <DatePicker id={`cert-expires-${c.key}`} defaultValue={c.expires} dateFormat="YYYY-MM-DD" onChange={(expires) => change({ expires })} />
+    <DatePicker placeholder="YYYY-MM-DD" id={`cert-expires-${c.key}`} defaultValue={c.expires} dateFormat="YYYY-MM-DD" onChange={(expires) => change({ expires })} />
     <Inline><Button onClick={remove}>{`Remove certificate ${n}`}</Button></Inline>
   </Stack>
 );
@@ -88,11 +88,13 @@ export const Contractors = ({ call, overview, refresh }) => {
     setBusy(false);
   };
 
+  const problem = error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : null;
+
   return (
     <Stack space="space.100">
       <Heading size="medium">Contractors</Heading>
       <Text>Kept in this app only, never in the Teamwork Graph. A field record that is already open keeps the details it was opened with.</Text>
-      {error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : null}
+      {form ? null : problem}
       {data && !data.people.length ? <Text>None recorded.</Text> : null}
       {data?.people.map((p) => (
         <Stack key={p.id} space="space.050">
@@ -124,6 +126,7 @@ export const Contractors = ({ call, overview, refresh }) => {
           cancel={() => { setForm(null); setError(null); }}
         />
       ) : null}
+      {form ? problem : null}
       {data && !form ? <Inline><Button isDisabled={busy} onClick={() => setForm({ person: null, version: data.version })}>Add a person</Button></Inline> : null}
     </Stack>
   );
