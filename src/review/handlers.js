@@ -369,7 +369,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
         accountId: who.accountId,
       }, pack.asBuiltDueDays);
       if (error) return error;
-      await store.save('update', `AB-${randomUUID()}`, { ...item, issueId: who.issueId, workOrderKey: who.issueKey, assetKey: doc.details.assetKey }, 0);
+      await store.save('update', `AB-${randomUUID()}`, { ...item, issueId: who.issueId, workOrderKey: who.issueKey, assetKey: doc.details.assetKey, timeZone: doc.details.timeZone }, 0);
       return null;
     }),
   };

@@ -202,3 +202,13 @@ test('a work order Jira failed to read stops the page instead of dropping its ro
   s.failing.push({ id: '1', errorMessage: 'timeout' });
   await assert.rejects(s.desk.deskLoad({ context }), /could not read every work order/);
 });
+
+test('an as-built update is overdue by the date at its own site', async () => {
+  const s = await site();
+  // 09:00 UTC on the 22nd is still the 21st in Pago Pago.
+  for (const [id, timeZone] of [['AB-1', 'Pacific/Pago_Pago'], ['AB-2', 'Europe/London'], ['AB-3', undefined], ['AB-4', 'Not/AZone']]) {
+    await s.store.save('update', id, { workOrderKey: 'WO-31', assetKey: 'CV-3', title: id, dueDate: '2026-12-21', status: 'open', timeZone }, 0);
+  }
+  const { updates } = await s.desk.deskLoad({ context });
+  assert.deepEqual(updates.map((u) => u.overdue), [false, true, true, true]);
+});

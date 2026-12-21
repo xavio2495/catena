@@ -1,3 +1,4 @@
+import { MAX_BYTES } from '../storage/documents.js';
 import { applyRegister, parseRegister } from './register.js';
 import { closeAsBuilt } from '../updates/asBuilt.js';
 
@@ -10,7 +11,15 @@ export async function loadRegister(store, text, today) {
   const stored = await store.get('register', 'main');
   const { drawings, superseded, errors } = applyRegister(stored?.body.drawings ?? [], parsed.drawings);
   if (errors.length) return { loaded: 0, superseded: [], closed: [], errors };
-  await store.save('register', 'main', { drawings, loadedOn: today }, stored?.version ?? 0);
+  const register = { drawings, loadedOn: today };
+  // shortcut: the register is one stored record; give each revision its own row when a site needs more.
+  const size = Buffer.byteLength(JSON.stringify(register));
+  if (size > MAX_BYTES) {
+    const tooLarge = `The register would hold ${drawings.length} revisions, counting superseded ones, and take ${Math.ceil(size / 1000)} KB. `
+      + `Catena can store ${MAX_BYTES / 1000} KB, about 3,000 revisions.`;
+    return { loaded: 0, superseded: [], closed: [], errors: [tooLarge] };
+  }
+  await store.save('register', 'main', register, stored?.version ?? 0);
 
   const updates = await store.list('update');
   if (updates.truncated) throw new Error('Too many as-built items to check');

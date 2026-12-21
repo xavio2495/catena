@@ -98,3 +98,18 @@ test('an escalation goes to the issue id when the gap has one, so a move does no
   await sweepGaps(s.store, '2026-12-22T20:00:00Z', s.notify);
   assert.equal(s.jira.posted[0].path, '/rest/servicedeskapi/request/10031/comment');
 });
+
+test('the hourly run spends no query on finished records whose tag is retired', async () => {
+  const sql = sqliteSql();
+  let queries = 0;
+  const store = createStore({ prepare: (q) => { queries += 1; return sql.prepare(q); } });
+  const record = { status: 'accepted', assetKey: 'CV-3', tag: { nonce: 'N1' }, retired: ['N1'] };
+  for (let i = 0; i < 50; i++) await store.save('evidence', `WO-${i}`, record, 0);
+  await store.save('evidence', 'WO-NOTAG', { ...record, tag: null }, 0);
+  queries = 0;
+  await sweepGaps(store, '2026-12-22T20:00:00Z');
+  assert.ok(queries <= 3, `${queries} queries`);
+  await store.save('evidence', 'WO-LIVE', { ...record, retired: [] }, 0);
+  await sweepGaps(store, '2026-12-22T21:00:00Z');
+  assert.deepEqual((await store.get('evidence', 'WO-LIVE')).body.retired, ['N1']);
+});
