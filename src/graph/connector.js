@@ -19,7 +19,7 @@ export function createConnector({ kvs, graph, register, clearing = async () => f
   // Associations replace the whole set on each write, so every write resends the stored links.
   async function publish(drawings) {
     const connection = await status();
-    if (!connection) return { ok: false, error: 'Not connected: click Connect for Catena in Atlassian Administration' };
+    if (!connection) return { ok: false, notConnected: true, error: 'Not connected: click Connect for Catena in Atlassian Administration' };
     if (await refused(drawings)) return CLEARING;
     const time = now();
     const objects = [];
