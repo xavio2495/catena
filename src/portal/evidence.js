@@ -17,6 +17,16 @@ const STUCK_AFTER_MS = 15 * 60_000;
 // Far above what retakes need, and still a ceiling on what one record can store.
 export const MAX_UPLOADS = 50;
 
+// What a person may type for each kind of item, and the longest value kept while they are still typing.
+const TYPED = {
+  reading: { value: 20 },
+  attestation: { text: 500 },
+  certificate: { number: 64, issuer: 100, expires: 10 },
+  'marked-up-drawing': { drawingNumber: 50, revision: 20 },
+};
+// Both parts come from the signed-in context, so a draft can only reach the person who typed it.
+const draftKey = (requestKey, accountId) => `draft:${requestKey}:${accountId}`;
+
 const text = (v, max, what) => {
   if (typeof v !== 'string' || !v.trim() || v.length > max) throw new Error(`${what} is missing or too long`);
   return v.trim();
@@ -52,7 +62,7 @@ export async function openRecord(store, input) {
   await store.save('evidence', requestKey, body, 0);
 }
 
-export function createEvidence({ api, route, fos, store, queue, pack, fetch, now = () => new Date().toISOString(),
+export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch, now = () => new Date().toISOString(),
   history = [], clockMoved = () => false }) {
   const { authorise, canSee } = createAccess({ api, route });
   const recipeFor = (record) => (Object.hasOwn(pack.recipes, record.outcome) ? pack.recipes[record.outcome] : []);
@@ -94,6 +104,8 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
 
   const stuck = (record) => record.status === 'checking' && instant(now()) - instant(record.checkingAt) > STUCK_AFTER_MS;
 
+  const checkRunning = (record) => record.status === 'checking' && !stuck(record);
+
   const handlers = {
     async load({ context }) {
       const { key, accountId, request, stored } = await mine(context);
@@ -102,11 +114,16 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
       const gap = record.gapId ? await store.get('gap', record.gapId) : null;
       const checks = record.status === 'checking' ? [] : await redact(record.result?.checks ?? [], accountId, key);
       const locked = accepted(record);
+      const named = record.people.some((p) => p.id === accountId);
+      const editable = named && record.status !== 'submitted' && record.status !== 'accepted' && !checkRunning(record);
+      // A draft is a convenience: losing it must not stop the panel.
+      const draft = editable ? await kvs.get(draftKey(key, accountId)).catch(() => null) : null;
       return {
         requestKey: key,
         serviceDeskId: request.serviceDeskId,
         state: stuck(record) ? 'open' : record.status,
-        named: record.people.some((p) => p.id === accountId),
+        named,
+        draft: draft ?? {},
         tagPrinted: Boolean(record.tag),
         assetKey: record.assetKey,
         assetName: await nameOf(record),
@@ -150,13 +167,35 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
       };
     },
 
+    // Keeps typed text for this person on this request, in case the phone drops the page. Never evidence:
+    // nothing reads it but load, and the person still has to submit.
+    async saveDraft({ payload, context }) {
+      const { key, accountId, stored } = await mine(context);
+      if (!stored?.body.people.some((p) => p.id === accountId)) throw new Error(REFUSED);
+      const record = stored.body;
+      assertOpen(record);
+      if (record.status === 'submitted' || checkRunning(record)) throw new Error('Already submitted.');
+      const locked = accepted(record);
+      const draft = {};
+      for (const def of recipeFor(record)) {
+        if (locked.has(def.id) || !Object.hasOwn(TYPED, def.kind)) continue;
+        const typed = Object.entries(TYPED[def.kind])
+          .map(([name, max]) => [name, payload?.draft?.[def.id]?.[name], max])
+          .filter(([, v, max]) => typeof v === 'string' && v && v.length <= max);
+        if (typed.length) draft[def.id] = Object.fromEntries(typed);
+      }
+      if (Object.keys(draft).length) await kvs.set(draftKey(key, accountId), draft, { ttl: { unit: 'DAYS', value: 1 } });
+      else await kvs.delete(draftKey(key, accountId));
+      return { saved: true };
+    },
+
     async grantUpload({ payload, context }) {
       const { key, accountId, stored } = await mine(context);
       if (!stored?.body.people.some((p) => p.id === accountId)) throw new Error(REFUSED);
       assertOpen(stored.body);
       const record = stored.body;
       // Saving the count while a check runs would make that check's own save fail.
-      if (record.status === 'submitted' || (record.status === 'checking' && !stuck(record))) {
+      if (record.status === 'submitted' || checkRunning(record)) {
         throw new Error('The last submission is still being checked or reviewed.');
       }
       const grants = record.grants ?? 0;
@@ -179,7 +218,7 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
       assertOpen(record);
       if (!record.tag) throw new Error('Print the tag first.');
       if (record.status === 'submitted') throw new Error('Already submitted and waiting for review.');
-      if (record.status === 'checking' && !stuck(record)) throw new Error('The last submission is still being checked.');
+      if (checkRunning(record)) throw new Error('The last submission is still being checked.');
 
       const recipe = recipeFor(record);
       const items = payload?.items;
@@ -224,6 +263,7 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
       }
       await store.save('evidence', key, { ...record, claims, submitterId: accountId, status: 'checking', checkingAt: at }, stored.version);
       await queue.push({ body: { requestKey: key } });
+      await kvs.delete(draftKey(key, accountId)).catch(() => {}); // it expires in a day anyway
       return { state: 'checking' };
     },
   };

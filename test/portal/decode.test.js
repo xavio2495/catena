@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { decodeQr, tagNonce } from '../../static/portal/src/decode.js';
+import { readPhoto } from '../../src/portal/image.js';
+import { NONCE, tagPhoto } from './tagPhoto.js';
 
 const QRCode = createRequire(new URL('../../static/portal/package.json', import.meta.url))('qrcode');
 const URL_TEXT = 'https://catena.example/tag?tag=K7M2QX9RTA';
@@ -47,4 +49,13 @@ test('only the tag format yields a nonce', () => {
   for (const bad of ['javascript:alert(1)//?tag=K7M2QX9RTA', 'https://x.example/?tag=short', 'K7M2QX9RTA']) {
     assert.equal(tagNonce(bad), null);
   }
+});
+
+// Inside the limits measured by tag.corpus.js, so a failure here means the reading got worse.
+test('simulated photos: the server still reads a tilted, blurred, dim, shiny or partly covered tag', () => {
+  for (const photo of [
+    { tilt: 45 }, { roll: 90, quality: 15 }, { blur: 0.25 }, { shake: 1 }, { light: 0.5 }, { glare: 0.1 }, { cover: 0.1 },
+    { tilt: 30, blur: 0.2, light: 0.6, glare: 0.05 },
+  ]) assert.equal(readPhoto(tagPhoto(1, photo)).tagNonce, NONCE, JSON.stringify(photo));
+  assert.equal(readPhoto(tagPhoto(1, { corner: 0.6 })).tagNonce, null, 'a hidden corner square cannot be read');
 });
