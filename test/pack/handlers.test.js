@@ -528,3 +528,19 @@ test('someone who may only look does not get the contractor list', async () => {
   s.jira.permissions = ['BROWSE_PROJECTS'];
   assert.deepEqual((await s.open()).choices, []);
 });
+
+test('someone who may only look sees that a certificate blocks, not whose or which, and the same verdict', async () => {
+  const s = await site();
+  await s.assembled();
+  const { body, version } = await s.store.get('people', 'main');
+  const people = body.people.map((p) => (p.id === 'P-SAM' ? { ...p, certificates: p.certificates.map((c) => ({ ...c, number: 'SECRET-9', expires: '2026-12-01' })) } : p));
+  await s.store.save('people', 'main', { ...body, people }, version);
+  const editor = (await s.open()).result;
+  assert.match(texts({ result: editor }), /SECRET-9/);
+  s.jira.permissions = ['BROWSE_PROJECTS'];
+  const viewer = (await s.open()).result;
+  assert.doesNotMatch(JSON.stringify(viewer), /SECRET|P-SAM/i);
+  assert.match(viewer.message, /A certificate problem/);
+  assert.deepEqual([viewer.verdict, viewer.ok, viewer.blocks.length], [editor.verdict, editor.ok, editor.blocks.length]);
+  assert.match((await s.release()).errorMessage, /SECRET-9/, 'the validator says it in full');
+});

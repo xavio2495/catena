@@ -1,4 +1,5 @@
 // Pack assembly, panel actions and the release validator, with the Forge clients passed in so refusals can be tested.
+import { HIDDEN_PROBLEM } from '../rules/certificates.js';
 import { releaseCheck } from '../rules/release.js';
 import { fromWallClock, instant, isTimeZone, siteTimes } from '../rules/time.js';
 import {
@@ -19,6 +20,13 @@ const emptyPack = (issueKey) => ({ issueKey, details: null, drawings: {}, proced
 const PROCEDURE_CHANGED = 'The procedure has changed since the pack was checked. Open the pack panel to see it.';
 const CHANGED_SINCE = 'Someone else saved these details after you opened them, so yours were not saved. '
   + 'What you typed is still here. Copy what you need, reload the page to see their version, then make your change again.';
+// A person's problem names their certificate in its text, id and key alike. Roles and the register name nobody.
+const NAMES_NOBODY = /^people:(role-.*|register|unnamed)$/;
+function withoutCertificates(result) {
+  const blocks = result.blocks.map((b, i) => (b.rule === 'people' && !NAMES_NOBODY.test(b.id)
+    ? { rule: b.rule, id: `people:hidden-${i}`, text: HIDDEN_PROBLEM, key: null } : b));
+  return { ...result, blocks, message: blocks.map((b) => b.text).join(' ') };
+}
 const upper = (s) => String(s ?? '').trim().toUpperCase();
 // The resolver stops at 25 seconds, so a slow graph is reported before that.
 const within = (ms, work) => {
@@ -133,7 +141,8 @@ export function createPackHandlers({
       people: peopleSource(stored.people, doc.details.people).items.map(({ id, name, role }) => ({ id, name, role })),
     } : { drawings: [], procedure: [], people: [] };
     return {
-      result,
+      // An administrator needs the exact problems to override them.
+      result: who.canEdit || who.isAdmin ? result : withoutCertificates(result),
       ...shown,
       details: doc.details,
       // The whole contractor list is only for those who can choose from it.

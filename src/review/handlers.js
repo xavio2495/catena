@@ -7,6 +7,7 @@ import { createIssueAccess } from '../pack/access.js';
 import { CLOSURES, GAP_TYPES, escalate, evaluate, openGap } from '../gaps/gaps.js';
 import { ConflictError } from '../storage/documents.js';
 import { openAsBuilt } from '../updates/asBuilt.js';
+import { HIDDEN_PROBLEM } from '../rules/certificates.js';
 import { localDate } from '../rules/time.js';
 import { accept, allowUploads, decide, decisionFor, returnForRevision, uploadsUsedUp } from './review.js';
 import { retireTag } from './retire.js';
@@ -98,6 +99,9 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     const [gaps, updates] = await Promise.all([store.list('gap'), store.list('update')]);
     const time = at();
     let record = null;
+    // C8 and C9 are the checks on certificates and on the person, and their texts say whose.
+    const checks = (found?.body.result?.checks ?? [])
+      .map((c) => (!who.canEdit && ['C8', 'C9'].includes(c.code) ? { ...c, text: HIDDEN_PROBLEM } : c));
     if (found) {
       const body = found.body;
       const items = [];
@@ -110,14 +114,14 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
           id: def.id, label: def.label, kind: def.kind, required: def.required !== false, url,
           submitted: claim && { value: claim.value, unit: claim.unit, text: claim.text, certificate: who.canEdit ? claim.certificate : null },
           range: def.kind === 'reading' ? `${def.min} to ${def.max} ${def.unit}` : null,
-          checks: (body.result?.checks ?? []).filter((c) => c.itemId === def.id),
+          checks: checks.filter((c) => c.itemId === def.id),
           decision: decisionFor(body, def.id),
         });
       }
       record = {
         version: found.version, status: body.status, outcome: body.outcome, revision: body.revision ?? 1,
         uploadsUsedUp: uploadsUsedUp(body),
-        items, checks: (body.result?.checks ?? []).filter((c) => c.itemId === null),
+        items, checks: checks.filter((c) => c.itemId === null),
       };
     }
     const catalogue = (await store.get('people', 'main'))?.body.people ?? [];
@@ -241,6 +245,10 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       const account = accounts.find((a) => a.id === p.accountId);
       if (!account) return 'That account cannot open this request. Share the request with them first, then reload the list.';
       const accountId = account.id;
+      // Automation can be the reporter, and an app cannot send evidence. Only a clear "app" refuses:
+      // Jira may not answer this for a portal-only customer, who is on the request's own list already.
+      const user = await api.asUser().requestJira(route`/rest/api/3/user?accountId=${accountId}`);
+      if (user.ok && (await user.json()).accountType === 'app') return 'That account belongs to an app, not a person. Choose another.';
       const found = await store.get('people', 'main');
       if (!found) return 'There are no contractor records.';
       // A link counts on every work order of the site, so changing one takes more than editing this one.

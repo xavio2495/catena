@@ -1,6 +1,9 @@
 import { words } from './label.js';
 import { isDate, localDate } from './time.js';
 
+// Shown to someone who may look at a work order but not edit it, instead of a person's certificate details.
+export const HIDDEN_PROBLEM = 'A certificate problem. Someone who can edit this work order can see the details.';
+
 export const certKey = (n) => String(n ?? '').replace(/[^\p{L}\p{N}]/gu, '').toUpperCase();
 
 // Why a certificate does not cover the whole window, or null if it does.
