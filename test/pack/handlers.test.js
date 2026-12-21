@@ -1,0 +1,188 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createPackHandlers } from '../../src/pack/handlers.js';
+import { createStore } from '../../src/storage/documents.js';
+import { loadRegister } from '../../src/register/loadRegister.js';
+import { DEMO_REGISTER, DEMO_REV_D } from '../../src/demo/register.js';
+import { loadDemoPeople } from '../../src/demo/people.js';
+import { sqliteSql } from '../storage/sqlite.js';
+import { fire } from '../rules/fixtures.js';
+
+const route = (parts, ...values) => parts.reduce((s, p, i) => s + values[i - 1] + p);
+const reply = (body, status = 200) => ({ ok: status < 300, status, json: async () => body });
+const context = { accountId: 'priya', extension: { issue: { id: '10031', key: 'WO-31' } } };
+const details = { assetKey: 'cv-3', start: '2026-12-22 10:00', end: '2026-12-22 16:00', timeZone: 'Europe/London', people: ['P-SAM', 'P-LEE'] };
+
+// One site: the real storage and register code, with Jira and Confluence faked.
+async function site({ demoMode = false } = {}) {
+  const jira = {
+    permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'],
+    approval: { finalDecision: 'approved', completedDate: { iso8601: '2026-12-22T08:30:00+0000' }, approvers: [{ approverDecision: 'approved', approver: { accountId: 'priya' } }] },
+    pageVersion: 4,
+    confluenceStatus: 200,
+  };
+  const asked = [];
+  const client = (who) => ({
+    requestJira: async (path) => {
+      asked.push(`${who} ${path}`);
+      if (path.includes('mypermissions')) {
+        return reply({ permissions: Object.fromEntries(jira.permissions.map((p) => [p, { havePermission: true }])) });
+      }
+      if (path.includes('/approval')) return reply({ values: jira.approval ? [jira.approval] : [] });
+      return reply({ fields: { reporter: { accountId: 'sam' } } });
+    },
+    requestConfluence: async (path) => {
+      if (jira.confluenceStatus !== 200) return reply({}, jira.confluenceStatus);
+      if (path.includes('/pages')) {
+        return reply({ results: [{ id: '77', title: 'Sprinkler impairment procedure', version: { number: jira.pageVersion } }, { id: '78', title: 'Canteen menu' }] });
+      }
+      return reply({ results: [{ id: '5' }] });
+    },
+  });
+  const api = { asUser: () => client('user'), asApp: () => client('app') };
+  const store = createStore(sqliteSql());
+  const clock = { at: '2026-12-22T08:30:00Z' };
+  await loadRegister(store, DEMO_REGISTER, '2026-12-22');
+  await loadDemoPeople(store);
+  const handlers = createPackHandlers({ api, route, store, pack: fire, demoMode, now: () => new Date(clock.at) });
+  const open = () => handlers.load({ context });
+  const assembled = () => handlers.saveDetails({ payload: details, context });
+  const release = () => handlers.validate({ issue: { id: '10031', key: 'WO-31' }, user: { accountId: 'priya' } });
+  return { jira, store, clock, handlers, open, assembled, release, asked };
+}
+
+const texts = (view) => view.result.blocks.map((b) => b.text).join(' | ');
+
+test('WO-31 assembles 2 drawings, 1 procedure and 2 people, and releases', async () => {
+  const s = await site();
+  const view = await s.assembled();
+  assert.equal(view.result.verdict, 'pass', texts(view));
+  assert.deepEqual(view.drawings.map((d) => d.number).sort(), ['FP-105', 'FP-201']);
+  assert.equal(view.procedure.length, 1);
+  assert.equal(view.people.length, 2);
+  assert.equal(view.result.sources[1].source, 'Confluence (fallback)');
+  assert.equal(view.assembledBy, 'priya');
+  assert.equal(view.details.window.start, '2026-12-22T10:00:00.000Z');
+  assert.deepEqual(await s.release(), { result: true });
+});
+
+test('a Rev D loaded after assembly is refused by the validator without reopening the pack', async () => {
+  const s = await site();
+  await s.assembled();
+  await loadRegister(s.store, DEMO_REV_D, '2026-12-22');
+  const refused = await s.release();
+  assert.equal(refused.result, false);
+  assert.match(refused.errorMessage, /FP-201 Rev C superseded by Rev D/);
+  assert.equal((await s.open()).result.message, refused.errorMessage);
+
+  const swapped = await s.handlers.swapDrawing({ payload: { number: 'fp-201', revision: 'Z' }, context });
+  assert.equal(swapped.result.verdict, 'pass', texts(swapped));
+  assert.equal(swapped.drawings.find((d) => d.number === 'FP-201').revision, 'D');
+  assert.deepEqual(await s.release(), { result: true });
+});
+
+test('a gap, a lapsed certificate or a new procedure version after assembly is refused', async () => {
+  const gap = await site();
+  await gap.assembled();
+  await gap.store.save('gap', 'GAP-1', { type: 'impairment', assetKey: 'CV-3', workOrderKey: 'WO-12', status: 'open' }, 0);
+  assert.match((await gap.release()).errorMessage, /GAP-1/);
+
+  const lapsed = await site();
+  await lapsed.assembled();
+  const { version, body } = await lapsed.store.get('people', 'main');
+  body.people[0].certificates[0].expires = '2026-01-01';
+  await lapsed.store.save('people', 'main', body, version);
+  assert.match((await lapsed.release()).errorMessage, /Sam Okafor/);
+
+  const page = await site();
+  await page.assembled();
+  page.jira.pageVersion = 5;
+  assert.match((await page.release()).errorMessage, /not the current version 5/);
+  const relinked = await page.handlers.relinkProcedure({ payload: { id: '77' }, context });
+  assert.equal(relinked.result.verdict, 'pass', texts(relinked));
+});
+
+test('the validator refuses when it cannot read, and when there is no pack', async () => {
+  const s = await site();
+  assert.equal((await s.release()).result, false);
+  await s.assembled();
+  s.jira.confluenceStatus = 403;
+  assert.match((await s.release()).errorMessage, /procedure source is not connected/);
+  s.jira.confluenceStatus = 200;
+  s.store.get = async () => { throw new Error('storage down'); };
+  assert.match((await s.release()).errorMessage, /could not check/);
+  assert.equal((await s.handlers.validate({})).result, false);
+});
+
+test('a day-old pack is refused', async () => {
+  const s = await site();
+  await s.assembled();
+  s.clock.at = '2026-12-23T09:00:00Z';
+  assert.equal((await s.release()).result, false);
+});
+
+test('an approval from before the details changed does not count; demo mode says it is simulated', async () => {
+  const s = await site();
+  s.clock.at = '2026-12-22T08:30:00Z';
+  s.jira.approval.completedDate.iso8601 = '2026-12-22T07:00:00+0000';
+  assert.match(texts(await s.assembled()), /not been approved/);
+
+  const demo = await site({ demoMode: true });
+  demo.jira.approval = null;
+  const view = await demo.assembled();
+  assert.equal(view.result.verdict, 'pass', texts(view));
+  assert.match(view.result.warnings.map((w) => w.text).join(), /simulated/);
+});
+
+test('every action checks the permission it needs', async () => {
+  const s = await site();
+  await s.assembled();
+  const call = (name, payload = {}) => s.handlers[name]({ payload, context });
+  await assert.rejects(call('override', { reason: 'x', covers: [], isAdmin: true }), /permission/);
+  s.jira.permissions = ['BROWSE_PROJECTS'];
+  for (const name of ['saveDetails', 'swapDrawing', 'relinkProcedure', 'override']) await assert.rejects(call(name), /permission/);
+  s.jira.permissions = [];
+  await assert.rejects(call('load'), /permission/);
+  await assert.rejects(s.handlers.load({ context: { accountId: 'priya', extension: {} } }), /permission/);
+});
+
+test('a viewer sees the pack but does not replace the stored snapshot', async () => {
+  const s = await site();
+  await s.assembled();
+  const before = await s.store.get('pack', '10031');
+  s.jira.permissions = ['BROWSE_PROJECTS'];
+  await s.open();
+  assert.deepEqual(await s.store.get('pack', '10031'), before);
+});
+
+test('an admin override is recorded, covers only what was shown, and lapses when details change', async () => {
+  const s = await site();
+  s.jira.permissions.push('ADMINISTER_PROJECTS');
+  await s.assembled();
+  await loadRegister(s.store, DEMO_REV_D, '2026-12-22');
+  const covers = (await s.open()).result.blocks.map((b) => b.id);
+  const done = await s.handlers.override({ payload: { reason: 'Insurer agreed', covers }, context });
+  assert.equal(done.result.verdict, 'overridden');
+  assert.match(done.result.message, /superseded/);
+  assert.equal(done.override.by, 'priya');
+  assert.deepEqual(await s.release(), { result: true });
+
+  s.clock.at = '2026-12-22T08:45:00Z';
+  await s.handlers.saveDetails({ payload: { ...details, end: '2026-12-22 17:00' }, context });
+  assert.equal((await s.release()).result, false);
+});
+
+test('saving unchanged details keeps the approval', async () => {
+  const s = await site();
+  await s.assembled();
+  s.clock.at = '2026-12-22T08:45:00Z';
+  assert.equal((await s.assembled()).result.verdict, 'pass');
+});
+
+test('bad details are refused with a message', async () => {
+  const s = await site();
+  for (const bad of [{ assetKey: '' }, { timeZone: 'Mars' }, { start: '2026-02-31 10:00' }, { end: '2026-12-22 09:00' }, { people: ['P-X'] }]) {
+    const out = await s.handlers.saveDetails({ payload: { ...details, ...bad }, context });
+    assert.ok(out.error, JSON.stringify(bad));
+  }
+});
