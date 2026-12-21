@@ -1,0 +1,230 @@
+// Pack assembly, panel actions and the release validator, with the Forge clients passed in so refusals can be tested.
+import { releaseCheck } from '../rules/release.js';
+import { fromWallClock, instant, isTimeZone } from '../rules/time.js';
+import {
+  certificateRegister, drawingsSource, gapsSource, linkDrawings, peopleSource, procedureSource, readProcedure, readStored,
+} from './sources.js';
+
+const REFUSED = 'You do not have permission to do this on this work order.';
+const UNCHECKED = 'Catena could not check this pack, so release is refused. Open the pack panel and try again.';
+const ASSET_KEY = /^[A-Z0-9][A-Z0-9 ._/-]{0,63}$/;
+const LOCAL = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)$/;
+const SECOND_PERSON = 'demo-second-person';
+
+const emptyPack = (issueKey) => ({ issueKey, details: null, drawings: {}, procedure: {}, overrides: [], snapshot: null });
+const upper = (s) => String(s ?? '').trim().toUpperCase();
+
+export function createPackHandlers({ api, route, store, pack, demoMode, now = () => new Date() }) {
+  const procedureRule = pack.documents.find((d) => d.kind === 'procedure');
+  const readPages = (asApp) => readProcedure({ api, route, asApp, match: procedureRule?.match });
+
+  // The one place a release is judged: the panel and the validator both come through here.
+  // Drawings, people, certificates and gaps are read live; a stored snapshot never decides them.
+  function judge(doc, stored, procedureRead, at) {
+    if (!doc.snapshot || !doc.details) return releaseCheck(null, pack, at);
+    const { assetKey, people, updatedAt } = doc.details;
+    const override = doc.overrides.at(-1);
+    return releaseCheck({
+      ...doc.snapshot,
+      demoMode,
+      drawings: drawingsSource(stored.register, assetKey, doc.drawings),
+      procedure: procedureSource(procedureRead, doc.procedure),
+      people: peopleSource(stored.people, people),
+      certificateRegister: certificateRegister(stored.people),
+      gaps: gapsSource(stored.gaps, assetKey),
+      // An override given before the details changed no longer applies.
+      override: override && instant(override.at) >= instant(updatedAt) ? override : null,
+    }, pack, at);
+  }
+
+  // Every resolver starts here. The issue and account come from the signed Forge context only.
+  async function authorise(context, permission) {
+    const accountId = context?.accountId;
+    const issueId = String(context?.extension?.issue?.id ?? '');
+    const issueKey = context?.extension?.issue?.key;
+    if (!accountId || !/^\d+$/.test(issueId) || !/^[A-Z][A-Z0-9_]*-\d+$/.test(issueKey ?? '')) throw new Error(REFUSED);
+    const res = await api.asUser().requestJira(
+      route`/rest/api/3/mypermissions?issueId=${issueId}&permissions=BROWSE_PROJECTS,EDIT_ISSUES,ADMINISTER_PROJECTS`,
+    );
+    if (!res.ok) throw new Error(REFUSED);
+    const { permissions } = await res.json();
+    const may = (name) => permissions?.[name]?.havePermission === true;
+    if (!may(permission)) throw new Error(REFUSED);
+    return { accountId, issueId, issueKey, canEdit: may('EDIT_ISSUES'), isAdmin: may('ADMINISTER_PROJECTS') };
+  }
+
+  async function read(issueId, issueKey) {
+    const found = await store.get('pack', issueId);
+    return { doc: found?.body ?? emptyPack(issueKey), version: found?.version ?? 0 };
+  }
+
+  async function requesterOf(issueId) {
+    const res = await api.asUser().requestJira(route`/rest/api/3/issue/${issueId}?fields=reporter`);
+    return res.ok ? (await res.json()).fields?.reporter?.accountId ?? null : null;
+  }
+
+  // Native JSM approval. Only one given after the latest change to the details counts.
+  async function approvalOf(issueKey, requester, changedAt) {
+    const res = await api.asUser().requestJira(route`/rest/servicedeskapi/request/${issueKey}/approval`);
+    if (!res.ok) return null;
+    const approvals = (await res.json()).values ?? [];
+    const given = approvals
+      .filter((a) => a.finalDecision === 'approved' && instant(a.completedDate?.iso8601) >= changedAt)
+      .flatMap((a) => (a.approvers ?? []).filter((x) => x.approverDecision === 'approved')
+        .map((x) => ({ by: x.approver?.accountId, at: a.completedDate.iso8601 })));
+    return given.find((a) => a.by !== requester) ?? given[0] ?? null;
+  }
+
+  async function assemble(who, doc, version) {
+    const at = now().toISOString();
+    const stored = await readStored(store);
+    const procedureRead = await readPages(false);
+    let next = doc;
+    if (doc.details) {
+      const { assetKey, window, timeZone, updatedAt } = doc.details;
+      const requester = await requesterOf(who.issueId);
+      let approval = await approvalOf(who.issueKey, requester, instant(updatedAt));
+      if (demoMode && !(approval && approval.by !== requester)) approval = { by: SECOND_PERSON, at, simulated: true };
+      const procedure = { ...doc.procedure };
+      for (const p of procedureRead.items) procedure[p.id] ??= { name: p.name, version: p.currentVersion };
+      next = {
+        ...doc,
+        issueKey: who.issueKey,
+        drawings: linkDrawings(stored.register, assetKey, doc.drawings),
+        procedure,
+        snapshot: {
+          takenAt: at, timeZone,
+          workOrder: { key: who.issueKey, assetKey, window, requester, approval, updatedAt },
+        },
+        assembledAt: at,
+        assembledBy: who.accountId,
+      };
+      // Only someone who may edit the work order changes what the validator reads.
+      if (who.canEdit) await store.save('pack', who.issueId, next, version);
+    }
+    return view(who, next, stored, procedureRead, at);
+  }
+
+  function view(who, doc, stored, procedureRead, at) {
+    const result = judge(doc, stored, procedureRead, at);
+    const shown = doc.details && doc.snapshot ? {
+      drawings: drawingsSource(stored.register, doc.details.assetKey, doc.drawings).items,
+      procedure: procedureSource(procedureRead, doc.procedure).items,
+      people: peopleSource(stored.people, doc.details.people).items.map(({ id, name, role }) => ({ id, name, role })),
+    } : { drawings: [], procedure: [], people: [] };
+    return {
+      result,
+      ...shown,
+      details: doc.details,
+      choices: (stored.people ?? []).map(({ id, name, role }) => ({ id, name, role })),
+      override: doc.overrides.at(-1) ?? null,
+      assembledAt: doc.assembledAt ?? null,
+      assembledBy: doc.assembledBy ?? null,
+      canEdit: who.canEdit,
+      isAdmin: who.isAdmin,
+      demoMode,
+    };
+  }
+
+  function readDetails(payload, catalogue) {
+    const assetKey = upper(payload?.assetKey);
+    const timeZone = String(payload?.timeZone ?? '').trim();
+    const at = (value) => {
+      const m = LOCAL.exec(String(value ?? '').trim());
+      if (!m) return NaN;
+      const wall = Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5]);
+      // Date.UTC rolls 31 February over into March; refuse instead.
+      return new Date(wall).toISOString().startsWith(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}`) ? fromWallClock(wall, timeZone) : NaN;
+    };
+    if (!ASSET_KEY.test(assetKey)) return { error: 'Enter the asset key, for example CV-3.' };
+    if (!isTimeZone(timeZone)) return { error: 'Enter the site time zone, for example Europe/London.' };
+    const start = at(payload.start);
+    const end = at(payload.end);
+    if (!(start < end)) return { error: 'Enter the start and end as YYYY-MM-DD HH:MM, with the end after the start.' };
+    const known = new Set((catalogue ?? []).map((p) => p.id));
+    const people = [...new Set(Array.isArray(payload.people) ? payload.people : [])];
+    if (people.length > 20 || !people.every((id) => known.has(id))) return { error: 'Choose people from the list.' };
+    return {
+      details: {
+        assetKey, timeZone, people,
+        window: { start: new Date(start).toISOString(), end: new Date(end).toISOString() },
+        local: { start: String(payload.start).trim(), end: String(payload.end).trim() },
+      },
+    };
+  }
+
+  return {
+    async load({ context }) {
+      const who = await authorise(context, 'BROWSE_PROJECTS');
+      const { doc, version } = await read(who.issueId, who.issueKey);
+      return assemble(who, doc, version);
+    },
+
+    async saveDetails({ payload, context }) {
+      const who = await authorise(context, 'EDIT_ISSUES');
+      const { details, error } = readDetails(payload, (await store.get('people', 'main'))?.body.people);
+      if (error) return { error };
+      const { doc, version } = await read(who.issueId, who.issueKey);
+      // Saving the same details again must not void the approval.
+      const { updatedAt, ...previous } = doc.details ?? {};
+      const unchanged = JSON.stringify(previous) === JSON.stringify(details);
+      // A different asset has different drawings, so the old links are dropped.
+      const drawings = doc.details?.assetKey === details.assetKey ? doc.drawings : {};
+      const next = { ...doc, drawings, details: { ...details, updatedAt: unchanged ? updatedAt : now().toISOString() }, snapshot: null };
+      const saved = await store.save('pack', who.issueId, next, version);
+      return assemble(who, next, saved);
+    },
+
+    // The browser names the drawing; the revision comes from the register.
+    async swapDrawing({ payload, context }) {
+      const who = await authorise(context, 'EDIT_ISSUES');
+      const number = upper(payload?.number);
+      const { doc, version } = await read(who.issueId, who.issueKey);
+      const current = (await store.get('register', 'main'))?.body.drawings
+        .find((d) => d.status === 'issued' && upper(d.number) === number);
+      if (!Object.hasOwn(doc.drawings, number) || !current) return { error: 'That drawing has no current revision to swap in.' };
+      const next = { ...doc, drawings: { ...doc.drawings, [number]: current.revision } };
+      const saved = await store.save('pack', who.issueId, next, version);
+      return assemble(who, next, saved);
+    },
+
+    // The same for a procedure page: link the version that is current now.
+    async relinkProcedure({ payload, context }) {
+      const who = await authorise(context, 'EDIT_ISSUES');
+      const { doc, version } = await read(who.issueId, who.issueKey);
+      const page = (await readPages(false)).items.find((p) => p.id === payload?.id);
+      if (!page) return { error: 'That procedure page cannot be read.' };
+      const next = { ...doc, procedure: { ...doc.procedure, [page.id]: { name: page.name, version: page.currentVersion } } };
+      const saved = await store.save('pack', who.issueId, next, version);
+      return assemble(who, next, saved);
+    },
+
+    async override({ payload, context }) {
+      const who = await authorise(context, 'ADMINISTER_PROJECTS');
+      const reason = typeof payload?.reason === 'string' ? payload.reason.trim() : '';
+      if (!reason || reason.length > 500) return { error: 'Give a reason of 1 to 500 characters.' };
+      const { doc, version } = await read(who.issueId, who.issueKey);
+      const at = now().toISOString();
+      const blocking = judge(doc, await readStored(store), await readPages(false), at).blocks.map((b) => b.id);
+      // Only problems the admin was shown and that still exist are covered.
+      const covers = blocking.filter((id) => Array.isArray(payload.covers) && payload.covers.includes(id));
+      if (!covers.length) return { error: 'There is nothing to override. Reload the pack.' };
+      const entry = { by: who.accountId, at, reason, isAdmin: true, covers };
+      const next = { ...doc, overrides: [...doc.overrides, entry] };
+      const saved = await store.save('pack', who.issueId, next, version);
+      return assemble(who, next, saved);
+    },
+
+    async validate(event) {
+      try {
+        const found = await store.get('pack', String(event.issue.id));
+        const doc = found?.body ?? emptyPack(event.issue.key);
+        const result = judge(doc, await readStored(store), await readPages(true), now().toISOString());
+        return result.ok ? { result: true } : { result: false, errorMessage: result.message };
+      } catch (error) {
+        console.error('Release validator failed', { name: error.name });
+        return { result: false, errorMessage: UNCHECKED };
+      }
+    },
+  };
+}

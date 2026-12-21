@@ -6,7 +6,7 @@ export const CREATE_DOCUMENTS = `CREATE TABLE IF NOT EXISTS documents (
   PRIMARY KEY (kind, id)
 )`;
 
-const KINDS = new Set(['register', 'asset', 'pack', 'gap', 'update', 'evidence']);
+const KINDS = new Set(['register', 'asset', 'pack', 'gap', 'update', 'evidence', 'people']);
 // Forge SQL accepts requests up to 1 MiB; this leaves room for the statement and JSON escaping.
 const MAX_BYTES = 700_000;
 const LIST_LIMIT = 500;
