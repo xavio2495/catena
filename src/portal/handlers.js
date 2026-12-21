@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { MAX_BYTES, imageType, sha256, uploadRequest } from './checks.js';
 import { REFUSED, createAccess } from './access.js';
 
-export function createHandlers({ api, route, fos, kvs, fetch }) {
-  const { authorise } = createAccess({ api, route });
+export function createHandlers({ api, route, store, fos, kvs, fetch }) {
+  const { authorise } = createAccess({ api, route, store });
 
   return {
     async load({ context }) {

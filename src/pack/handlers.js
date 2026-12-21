@@ -8,9 +8,11 @@ import {
 import { needsConsent } from '../errors.js';
 import { ConflictError } from '../storage/documents.js';
 import { findRecord, keysOf, moveWindow } from '../workOrder.js';
-import { createIssueAccess } from './access.js';
+import { OFF, enabledIds, projectOf } from '../projects.js';
+import { createIssueAccess, createTurnOn, orOff } from './access.js';
 
 const UNCHECKED = 'Catena could not check this pack, so release is refused. Open the pack panel and try again.';
+const RELEASE_OFF = `${OFF} Release is refused until a Jira administrator turns it on.`;
 const ASSET_KEY = /^[A-Z0-9][A-Z0-9 ._/-]{0,63}$/;
 const LOCAL = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)$/;
 const SECOND_PERSON = 'demo-second-person';
@@ -39,7 +41,8 @@ export function createPackHandlers({
   api, route, store, pack, connector, readGraph, checkEvidence, demoMode, graphTimeout = 9000, now = () => new Date(), demoStatus = () => null,
 }) {
   const procedureRule = pack.documents.find((d) => d.kind === 'procedure');
-  const authorise = createIssueAccess({ api, route });
+  const authorise = createIssueAccess({ api, route, store });
+  const turnOnHere = createTurnOn({ api, route, store, now });
   const readPages = (asApp) => readProcedure({ api, route, asApp, match: procedureRule?.match });
 
   // The one place a release is judged: the panel and the validator both come through here.
@@ -184,27 +187,35 @@ export function createPackHandlers({
     };
   }
 
+  const load = orOff(async ({ context }) => {
+    const who = await authorise(context, 'BROWSE_PROJECTS');
+    const open = async () => {
+      const reading = read(who.issueId, who.issueKey);
+      // Only says whether evidence waits for review, so a failure here must not hide the verdict.
+      const evidence = reading
+        .then(({ doc }) => (doc.details ? findRecord(store, who.issueId, who.issueKey, doc) : null))
+        .then((found) => found?.body.status ?? null)
+        .catch((error) => {
+          console.error('Evidence status failed', { name: error.name });
+          return 'unknown';
+        });
+      const view = await assemble(who, reading);
+      return { ...view, evidence: await evidence, demo: demoStatus() };
+    };
+    // Two people opening the pack at once both save a snapshot. Nobody's edit is in this save, so it can be done again.
+    return open().catch((error) => {
+      if (error instanceof ConflictError) return open();
+      throw error;
+    });
+  });
+
   return {
-    async load({ context }) {
-      const who = await authorise(context, 'BROWSE_PROJECTS');
-      const open = async () => {
-        const reading = read(who.issueId, who.issueKey);
-        // Only says whether evidence waits for review, so a failure here must not hide the verdict.
-        const evidence = reading
-          .then(({ doc }) => (doc.details ? findRecord(store, who.issueId, who.issueKey, doc) : null))
-          .then((found) => found?.body.status ?? null)
-          .catch((error) => {
-            console.error('Evidence status failed', { name: error.name });
-            return 'unknown';
-          });
-        const view = await assemble(who, reading);
-        return { ...view, evidence: await evidence, demo: demoStatus() };
-      };
-      // Two people opening the pack at once both save a snapshot. Nobody's edit is in this save, so it can be done again.
-      return open().catch((error) => {
-        if (error instanceof ConflictError) return open();
-        throw error;
-      });
+    load,
+
+    // Only a Jira administrator, checked on the server, for the project this work order is in.
+    async turnOn({ context }) {
+      await turnOnHere(context);
+      return load({ context });
     },
 
     async saveDetails({ payload, context }) {
@@ -329,6 +340,8 @@ export function createPackHandlers({
 
     async validate(event) {
       try {
+        const project = await projectOf(api.asApp(), route, String(event.issue.id));
+        if (!(await enabledIds(store)).has(project.id)) return { result: false, errorMessage: RELEASE_OFF };
         const found = await store.get('pack', String(event.issue.id));
         const doc = found?.body ?? emptyPack(event.issue.key);
         const result = judge(String(event.issue.id), doc, await readStored(store), await readPages(true), now().toISOString());

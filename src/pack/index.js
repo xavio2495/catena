@@ -30,7 +30,7 @@ const review = createReviewHandlers({ api, route, fos, pack, store, demoMode, op
 const base = new Resolver();
 const resolver = clock.resolver(base);
 resolver.define('demoStatus', () => clock.status());
-for (const name of ['load', 'saveDetails', 'swapDrawing', 'relinkProcedure', 'dropLink', 'override', 'graph']) {
+for (const name of ['load', 'turnOn', 'saveDetails', 'swapDrawing', 'relinkProcedure', 'dropLink', 'override', 'graph']) {
   resolver.define(name, safely(name, handlers[name]));
 }
 

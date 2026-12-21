@@ -3,6 +3,7 @@ import ForgeReconciler, {
   Box, Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, Stack, Tab, TabList, TabPanel, Tabs, Text, TextArea, Textfield, User, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { Off } from './Off.jsx';
 import { EvidenceTab, GapsTab, useReview } from '../review/ui.jsx';
 import { NotifyList } from '../desk/NotifyList.jsx';
 import { DemoBanner } from '../demo/Banner.jsx';
@@ -218,6 +219,7 @@ const App = () => {
   const review = useReview({ wanted: Boolean(data?.details) && onReview, version: data?.details?.updatedAt, onVerdict: () => run('load') });
 
   if (!data) return error ? <Problem text={error.text} /> : <Text>Assembling the pack...</Text>;
+  if (data.off) return <Off data={data} run={run} busy={busy} error={error?.text} />;
   const time = (text) => siteTimes(text, data.details?.timeZone);
   const problem = (...names) => (error && names.includes(error.name) ? error.text : null);
   const badge = <DemoBanner status={demo} simulated={SIMULATED} timeZone={data.details?.timeZone} />;

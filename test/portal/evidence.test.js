@@ -6,6 +6,7 @@ import { createEvidence, newNonce, openRecord } from '../../src/portal/evidence.
 import { createStore } from '../../src/storage/documents.js';
 import { loadPack } from '../../src/rules/pack.js';
 import { sqliteSql } from '../storage/sqlite.js';
+import { OTHER, PROJECT, enable } from '../project.js';
 import { scene, toJpeg } from './images.js';
 import { DEMO_ASSETS } from '../../src/demo/assets.js';
 import { SAMPLE_CERTIFICATE } from '../../src/demo/people.js';
@@ -24,6 +25,8 @@ const person = (id) => ({ id, personId: `P-${id}`, name: id, role: 'technician',
 
 async function world(extra = {}) {
   const store = createStore(sqliteSql());
+  await enable(store);
+  const project = { current: PROJECT };
   const files = new Map();
   const queued = [];
   const clock = { at: '2026-12-22T11:00:00Z' };
@@ -49,7 +52,12 @@ async function world(extra = {}) {
           return { ok: mine, status: mine ? 200 : 404, json: async () => ({ serviceDeskId: '1', issueId: '10' }) };
         },
       }),
-      asApp: () => { throw new Error('app rights must not be needed'); },
+      asApp: () => ({
+        requestJira: async (path) => {
+          assert.equal(path, '/rest/api/3/issue/10?fields=project', 'app rights are only for the project');
+          return { ok: Boolean(project.current), status: 503, json: async () => ({ fields: { project: project.current } }) };
+        },
+      }),
     },
     fos: {
       createUploadUrl: async ({ key }) => ({ url: `https://upload/${key}` }),
@@ -90,7 +98,7 @@ async function world(extra = {}) {
     await evidence.check(queued.shift());
     return call('load', who, key);
   };
-  return { contractors, store, drafts, files, clock, evidence, call, open, put, submit, queued };
+  return { project, contractors, store, drafts, files, clock, evidence, call, open, put, submit, queued };
 }
 
 const items = (photoKey, value = '62') => [
@@ -579,4 +587,18 @@ test('fully accepted evidence that a longer window sent back is not stuck once t
   const again = await save();
   assert.equal(again.status, 'submitted', JSON.stringify(again.result.checks));
   assert.ok(accept(again, pack.recipes.restored, { accountId: 'priya', at: w.clock.at }).record);
+});
+
+test('a request in a project that is off looks like one without a pack, and every other call is refused', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  const before = await w.store.get('evidence', 'ABC-1');
+  w.project.current = OTHER;
+  assert.deepEqual(await w.call('load', 'ana', 'ABC-1'), { requestKey: 'ABC-1', state: 'none' });
+  for (const name of ['printTag', 'saveDraft', 'grantUpload', 'submit']) await assert.rejects(w.call(name, 'ana', 'ABC-1', {}), refused, name);
+  w.project.current = null; // Jira does not answer
+  await assert.rejects(w.call('load', 'ana', 'ABC-1'), refused);
+  assert.deepEqual(await w.store.get('evidence', 'ABC-1'), before);
+  w.project.current = PROJECT;
+  assert.equal((await w.call('load', 'ana', 'ABC-1')).state, 'open');
 });

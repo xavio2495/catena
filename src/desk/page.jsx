@@ -3,6 +3,7 @@ import ForgeReconciler, {
   Box, Button, DynamicTable, Heading, Inline, Label, Link, Lozenge, SectionMessage, Stack, Tab, TabList, TabPanel, Tabs, Text, Textfield, User, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { Off } from '../pack/Off.jsx';
 import { DemoBanner } from '../demo/Banner.jsx';
 import { labelOf } from '../rules/label.js';
 import { siteTimes } from '../rules/time.js';
@@ -97,6 +98,7 @@ const App = () => {
   useEffect(() => { run('deskLoad'); }, []);
 
   if (!data) return error ? <Problem text={error} /> : <Text>Loading...</Text>;
+  if (data.off) return <Off data={data} />;
   const { text, tone } = headline(data);
   const gaps = byUrgency(matching(data.gaps, filter));
   // Evidence waiting for a reviewer, and updates past their date, come first.

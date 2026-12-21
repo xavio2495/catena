@@ -3,13 +3,15 @@ import { findAsset } from '../assets/index.js';
 import { UserError } from '../errors.js';
 import { currentKeys, keysOf } from '../workOrder.js';
 import { evaluate } from '../gaps/gaps.js';
-import { createIssueAccess } from '../pack/access.js';
+import { createIssueAccess, createProjectAccess, orOff } from '../pack/access.js';
 import { ConflictError } from '../storage/documents.js';
 import { isTimeZone, localDate } from '../rules/time.js';
 
 const REFUSED = 'You do not have permission to see this.';
 
 export function createDeskHandlers({ api, route, store, now = () => new Date(), demoStatus = () => null }) {
+  const authorise = createProjectAccess({ api, route, store });
+
   // Which of these work orders may this person use this way? Asked of Jira, as that person.
   async function allowed(accountId, ids, permission) {
     if (!ids.length) return new Set();
@@ -23,10 +25,10 @@ export function createDeskHandlers({ api, route, store, now = () => new Date(), 
     return new Set(granted.map(String));
   }
 
-  // Ids of work orders that not even the app can find, or null when that could not be checked.
-  async function missing(ids) {
+  // Ids of work orders that not even the app can find in a project that is on, or null when that could not be checked.
+  async function missing(ids, on) {
     try {
-      const known = await currentKeys(api.asApp(), route, ids);
+      const known = await currentKeys(api.asApp(), route, ids, on);
       return new Set(ids.filter((id) => !known.has(id)));
     } catch (error) {
       console.error('Work order check failed', { name: error.name });
@@ -35,8 +37,7 @@ export function createDeskHandlers({ api, route, store, now = () => new Date(), 
   }
 
   async function read(context) {
-    const accountId = context?.accountId;
-    if (!accountId) throw new UserError(REFUSED);
+    const on = await authorise(context);
     // One list that cannot be read is named on the page; the others still show.
     const unread = [];
     const list = (kind, name) => store.list(kind).catch((error) => {
@@ -60,15 +61,15 @@ export function createDeskHandlers({ api, route, store, now = () => new Date(), 
     const ids = [...new Set(Object.values(open).flat().map((r) => r.issueId).filter(Boolean))];
     const cut = [['work orders', packs], ['gaps', gaps], ['as-built updates', updates], ['field records', records]]
       .filter(([, list]) => list.truncated).map(([name]) => name);
-    return { accountId, open, ids, cut, unread, register: register?.body };
+    return { on, accountId: context.accountId, open, ids, cut, unread, register: register?.body };
   }
 
   async function view(context) {
     const data = await read(context);
-    const keys = data.ids.length ? await currentKeys(api.asUser(), route, data.ids) : new Map();
-    // Rows this person may not see are left out, but one whose work order is gone is counted, without details.
+    const keys = data.ids.length ? await currentKeys(api.asUser(), route, data.ids, data.on) : new Map();
+    // Rows this person may not see are left out, but one whose work order is gone or in a project that is off is counted, without details.
     const unseen = data.ids.filter((id) => !keys.has(id));
-    const gone = unseen.length ? await missing(unseen) : new Set();
+    const gone = unseen.length ? await missing(unseen, data.on) : new Set();
     const lostIn = (rows) => rows.filter((r) => (r.issueId ? gone?.has(r.issueId) : !data.cut.includes('work orders'))).length;
     const lost = { gaps: lostIn(data.open.gaps), records: lostIn(data.open.records), updates: lostIn(data.open.updates), checked: gone !== null };
     const time = now().toISOString();
@@ -109,9 +110,7 @@ export function createDeskHandlers({ api, route, store, now = () => new Date(), 
   }
 
   return {
-    async deskLoad({ context }) {
-      return view(context);
-    },
+    deskLoad: orOff(({ context }) => view(context)),
 
     // One press acknowledges the gaps the person was shown, and only those they may edit.
     async acknowledge({ payload, context }) {
@@ -119,8 +118,10 @@ export function createDeskHandlers({ api, route, store, now = () => new Date(), 
       if (data.unread.includes('gaps')) throw new UserError('The gaps could not be read, so nothing was acknowledged. Reload the page.');
       const shown = new Set(Array.isArray(payload?.gapIds) ? payload.gapIds : []);
       const wanted = data.open.gaps.filter((g) => shown.has(g.id) && g.issueId);
-      const may = await allowed(data.accountId, [...new Set(wanted.map((g) => g.issueId))], 'EDIT_ISSUES');
-      const mine = wanted.filter((g) => may.has(g.issueId));
+      const ids = [...new Set(wanted.map((g) => g.issueId))];
+      const may = await allowed(data.accountId, ids, 'EDIT_ISSUES');
+      const inOn = await currentKeys(api.asUser(), route, ids, data.on);
+      const mine = wanted.filter((g) => may.has(g.issueId) && inOn.has(g.issueId));
       const entry = { by: data.accountId, at: now().toISOString() };
       let failed = shown.size - mine.length;
       for (const { id, version, body } of mine) {
@@ -138,7 +139,7 @@ export function createDeskHandlers({ api, route, store, now = () => new Date(), 
 
 // The notify checklist sits on the work order panel: who has been told, and when.
 export function createChecklistHandlers({ api, route, store, pack, now = () => new Date() }) {
-  const authorise = createIssueAccess({ api, route });
+  const authorise = createIssueAccess({ api, route, store });
   const rows = (doc) => pack.notify.map((name) => ({ name, ...(doc?.notified?.[name] ?? {}) }));
 
   return {

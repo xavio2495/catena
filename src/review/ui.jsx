@@ -103,11 +103,11 @@ const Item = ({ item, record, canReview, review, time }) => {
 
 const People = ({ review }) => {
   const { data, run, busy, problem } = review;
-  const { record, people, isAdmin } = data;
+  const { record, people, isJiraAdmin } = data;
   const list = (
     <Stack space="space.100">
       <Text>{record ? 'Linking someone now does not add them to the open field record.' : 'Link everyone who will send evidence before you open the field record.'}</Text>
-      <Accounts people={people} isAdmin={isAdmin} busy={busy} link={(personId, accountId) => run('setAccount', { personId, accountId })} />
+      <Accounts people={people} isAdmin={isJiraAdmin} busy={busy} link={(personId, accountId) => run('setAccount', { personId, accountId })} />
       {problem('setAccount')}
     </Stack>
   );

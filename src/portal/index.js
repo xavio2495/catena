@@ -21,7 +21,7 @@ const evidence = createEvidence({
   now: () => clock.now().toISOString(), clockMoved: () => clock.offset() > 0,
   history: historyFor(demoMode),
 });
-const probe = createHandlers({ api, route, fos, kvs, fetch: download });
+const probe = createHandlers({ api, route, store, fos, kvs, fetch: download });
 
 function resolverFor(handlers) {
   const resolver = new Resolver();

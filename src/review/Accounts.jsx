@@ -30,7 +30,7 @@ export const Accounts = ({ people, isAdmin, link, busy }) => {
   return (
     <Stack space="space.100">
       {people.map((p) => (p.accountId && !isAdmin ? (
-        <Text key={p.id}>{`${status(p)}. A project administrator can change it.`}</Text>
+        <Text key={p.id}>{`${status(p)}. A Jira administrator can change it.`}</Text>
       ) : (
         <Stack key={p.id}>
           <Label labelFor={`account-${p.id}`}>{status(p)}</Label>
