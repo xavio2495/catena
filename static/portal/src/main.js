@@ -2,6 +2,7 @@ import { invoke, view, objectStore } from '@forge/bridge';
 import { decodeQr, tagNonce } from './decode.js';
 import { siteTimes } from '../../../src/rules/time.js';
 import { SAMPLE_CERTIFICATE } from '../../../src/demo/people.js';
+import { planPhoto } from './photo.js';
 import { tagPdf, textPdf } from './tagPdf.js';
 import { samplePixels } from './sample.js';
 import reusedSample from './sample-reused.jpg?inline';
@@ -17,6 +18,7 @@ const el = (tag, props = {}, ...children) => {
 let data = null;
 let fields = []; // one per item still to be sent: { def, ready(), payload(files), file() }
 let timer = null;
+let sending = false;
 let demo = { demoMode: false, offsetMs: 0 };
 
 const when = (iso) => siteTimes(iso, data.timeZone);
@@ -30,19 +32,37 @@ function countdown() {
   $('countdown').textContent = demo.offsetMs ? `${text} (demo time)` : text;
 }
 
-async function nonceSeen(file) {
+// Decodes the photo once: reads the tag and makes the file to send. A 48 MP photo never reaches a
+// canvas at full size, which phones cannot hold. Decoding applies the camera's rotation.
+async function preparePhoto(file) {
   const bitmap = await createImageBitmap(file);
   const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const longEdge = Math.max(bitmap.width, bitmap.height);
-  const hit = decodeQr(longEdge, (edge) => {
-    canvas.width = Math.round((bitmap.width * edge) / longEdge);
-    canvas.height = Math.round((bitmap.height * edge) / longEdge);
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return ctx.getImageData(0, 0, canvas.width, canvas.height);
-  });
-  bitmap.close();
-  return hit && tagNonce(hit.text);
+  try {
+    const plan = planPhoto({
+      head: new Uint8Array(await file.slice(0, 8).arrayBuffer()), bytes: file.size, width: bitmap.width, height: bitmap.height,
+    });
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const draw = (scale) => {
+      canvas.width = Math.round(plan.width * scale);
+      canvas.height = Math.round(plan.height * scale);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    };
+    const longEdge = Math.max(plan.width, plan.height);
+    const hit = decodeQr(longEdge, (edge) => {
+      draw(edge / longEdge);
+      return ctx.getImageData(0, 0, canvas.width, canvas.height);
+    });
+    const nonce = hit && tagNonce(hit.text);
+    if (plan.keep) return { file, nonce };
+    // shortcut: this drops the camera's EXIF time, which can only ever raise a flag.
+    draw(1);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    if (!blob) throw new Error('the photo could not be resized');
+    return { file: blob, nonce };
+  } finally {
+    bitmap.close();
+    canvas.width = 0; // gives the memory back at once on iPhones
+  }
 }
 
 const labelled = (text, input) => el('label', {}, text, input);
@@ -85,13 +105,14 @@ function fieldFor(def, box) {
       update();
       if (!file) return;
       try {
-        if (!['image/jpeg', 'image/png'].includes(file.type)) note.textContent = 'Use a JPEG or PNG photo.';
-        else {
-          ok = Boolean(await nonceSeen(file));
-          note.textContent = ok ? 'Tag found.' : 'Tag not visible, retake.';
-        }
+        const ready = await preparePhoto(file);
+        if (chosen !== file) return; // another photo was taken meanwhile
+        chosen = ready.file;
+        ok = Boolean(ready.nonce);
+        note.textContent = ok ? 'Tag found.' : 'Tag not visible, retake.';
       } catch {
-        note.textContent = 'The photo could not be read, retake.';
+        if (chosen !== file) return;
+        note.textContent = 'This photo could not be read. Retake it, with the camera set to JPEG ("Most Compatible" on iPhone).';
       }
       update();
     };
@@ -155,9 +176,16 @@ function fieldFor(def, box) {
     box.append(button, note);
   }
   const chosen = () => sample ?? file.files[0];
+  let prepared = null; // a drawing photographed on the phone is fitted once, like the tag photo
+  const fitted = async () => {
+    const source = chosen();
+    if (source.type === 'application/pdf') return source;
+    if (prepared?.source !== source) prepared = { source, file: (await preparePhoto(source)).file };
+    return prepared.file;
+  };
   return {
     ready: () => Boolean(chosen()) && Object.values(parts).every((i) => value(i) !== ''),
-    file: chosen,
+    file: fitted,
     payload: () => {
       const typed = Object.fromEntries(Object.entries(parts).map(([k, i]) => [k, value(i)]));
       return isCert ? { certificate: typed } : typed;
@@ -169,7 +197,7 @@ function fieldFor(def, box) {
 function update() {
   const filled = fields.filter((f) => f.ready());
   const complete = fields.every((f) => f.ready() || f.def.kept || !f.def.required);
-  $('submit').disabled = !(complete && filled.length && data.tagPrinted);
+  $('submit').disabled = !(!sending && complete && filled.length && data.tagPrinted);
 }
 
 const assetLabel = ({ assetName, assetKey }) => (assetName && assetName !== assetKey ? `${assetName} (${assetKey})` : assetKey);
@@ -223,20 +251,25 @@ function render() {
   update();
 }
 
+function showDemo() {
+  $('demo').hidden = !demo.demoMode;
+  $('demo').textContent = [
+    demo.demoTime ? `Demo mode, demo time ${siteTimes(demo.demoTime, data?.timeZone)}.` : 'Demo mode.',
+    'Simulated: sample photos and certificate, and the clock when it has been moved.',
+  ].join(' ');
+}
+
 async function load() {
   try {
     demo = await invoke('demoStatus');
-    $('demo').hidden = !demo.demoMode;
-    $('demo').textContent = [
-      demo.demoTime ? `Demo mode, demo time ${new Date(demo.demoTime).toLocaleString()}.` : 'Demo mode.',
-      'Simulated: sample photos and certificate, and the clock when it has been moved.',
-    ].join(' ');
     data = await invoke('load');
     render();
-    if (data.state === 'checking') setTimeout(load, 3000);
   } catch (e) {
     $('status').textContent = `Could not load: ${e.message}`;
   }
+  showDemo();
+  // Keeps asking through a lost connection, so the result still appears.
+  if (data?.state === 'checking') setTimeout(load, 3000);
 }
 
 async function printTag(size) {
@@ -258,41 +291,40 @@ async function printTag(size) {
   }
 }
 
-// The server refuses very large photos, so a 24 or 48 MP one is scaled to about 12 MP here.
-// shortcut: this drops the camera's EXIF time; the server's time checks do not depend on it.
-async function fit(file) {
-  if (!file.type.startsWith('image/')) return file;
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.sqrt(12_000_000 / (bitmap.width * bitmap.height));
-  if (bitmap.width * bitmap.height <= 16_000_000) {
-    bitmap.close();
-    return file;
-  }
-  const canvas = el('canvas', { width: Math.floor(bitmap.width * scale), height: Math.floor(bitmap.height * scale) });
-  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('could not resize the photo'))), 'image/jpeg', 0.92));
-}
+// Files that already arrived, so trying again on a bad connection does not send them twice.
+const arrived = new WeakMap();
 
 // The one place a file leaves the phone. Change this to change the upload path.
 async function sendFile(file) {
-  const [result] = await objectStore.upload({ functionKey: 'grantUpload', objects: [await fit(file)] });
-  if (!result?.success) throw new Error(`upload failed: ${result?.error ?? 'no result'}`);
-  return result.key;
+  if (!arrived.has(file)) {
+    const [result] = await objectStore.upload({ functionKey: 'grantUpload', objects: [file] });
+    if (!result?.success) throw new Error(`upload failed: ${result?.error ?? 'no result'}`);
+    arrived.set(file, result.key);
+  }
+  return arrived.get(file);
+}
+
+// While sending, nothing can be edited or sent a second time.
+function setSending(on) {
+  sending = on;
+  for (const box of $('items').children) box.disabled = on;
+  update();
 }
 
 $('form').addEventListener('input', update);
 $('form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  $('submit').disabled = true;
+  if (sending) return;
   const note = $('sendMessage');
+  const ready = fields.filter((f) => f.ready());
+  setSending(true);
   try {
     const items = [];
-    for (const field of fields.filter((f) => f.ready())) {
+    for (const field of ready) {
       const item = { itemId: field.def.id, ...field.payload() };
       if (field.file) {
-        note.textContent = `Uploading ${field.def.label}…`;
-        item.objectKey = await sendFile(field.file());
+        note.textContent = `Uploading ${field.def.label}… Keep this page open.`;
+        item.objectKey = await sendFile(await field.file());
       }
       items.push(item);
     }
@@ -301,8 +333,12 @@ $('form').addEventListener('submit', async (event) => {
     note.textContent = '';
     await load();
   } catch (e) {
-    note.textContent = `Not sent: ${e.message}`;
-    update();
+    note.textContent = `Not sent: ${e.message}. What you entered is still here, so you can try again.`;
+    // The answer may have been lost after the server took it, so look before asking for a second send.
+    const latest = await invoke('load').catch(() => null);
+    if (['checking', 'submitted'].includes(latest?.state)) await load();
+  } finally {
+    setSending(false);
   }
 });
 

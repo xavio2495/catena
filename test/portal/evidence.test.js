@@ -288,3 +288,27 @@ test('the sample certificate goes through the real upload checks', async () => {
   ]);
   assert.equal(view.state, 'submitted', JSON.stringify(view.items.flatMap((i) => i.problems)));
 });
+
+test('a double submit is taken once and checked once', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  await w.call('printTag', 'ana', 'ABC-1');
+  const payload = { items: [{ itemId: 'drain-pressure', value: '62', unit: 'psi' }] };
+  const results = await Promise.allSettled([w.call('submit', 'ana', 'ABC-1', payload), w.call('submit', 'ana', 'ABC-1', payload)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(w.queued.length, 1);
+});
+
+test('closing the page during an upload changes nothing, and the work can be sent later', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  const { nonce } = await w.call('printTag', 'ana', 'ABC-1');
+  const photo = toJpeg(scene(1, 1600, 1200, nonce));
+  await w.call('grantUpload', 'ana', 'ABC-1', {
+    allObjectMetadata: [{ length: photo.length, checksum: Buffer.alloc(32).toString('base64'), checksumType: 'SHA256' }],
+  });
+  const before = await w.call('load', 'ana', 'ABC-1');
+  assert.equal(before.state, 'open');
+  assert.ok(before.items.every((i) => !i.kept));
+  assert.equal((await w.submit('ana', 'ABC-1', items(w.put('ABC-1', photo)))).state, 'submitted');
+});
