@@ -29,7 +29,27 @@ modules:
       projectTypes:
         - company-managed
         - team-managed
+  jiraServiceManagement:portalRequestDetailPanel:
+    - key: catena-phone-probe
+      title: Catena phone probe
+      resource: portal-probe
+      resolver:
+        function: portal-resolver
+      unlicensedAccess:
+        - customer
+  trigger:
+    - key: portal-attachment-created
+      function: portal-attachment
+      events:
+        - avi:jira:created:attachment
+  objectStore:
+    - key: fos
+      storageClass: standard
   function:
+    - key: portal-resolver
+      handler: portal/index.portalResolver
+    - key: portal-attachment
+      handler: portal/index.onAttachment
     - key: connection-change
       handler: index.onConnectionChange
     - key: probe-resolver
@@ -39,6 +59,8 @@ modules:
 resources:
   - key: probe-ui
     path: src/probe/ui.jsx
+  - key: portal-probe
+    path: static/portal/build
 permissions:
   scopes:
     - read:object:jira
@@ -49,6 +71,7 @@ permissions:
     - read:graph:issue:jira
     - read:jira-work
     - read:servicedesk-request
+    - write:servicedesk-request
     - read:cmdb-schema:jira
     - read:page:confluence
 app:
