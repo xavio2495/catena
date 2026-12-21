@@ -9,6 +9,7 @@ import fireImpairment from '../packs/fire-impairment.json';
 import { createPackHandlers } from './handlers.js';
 import { createReviewHandlers } from '../review/handlers.js';
 import fos from '@forge/object-store';
+import { createChecklistHandlers } from '../desk/handlers.js';
 
 const { pack, errors } = loadPack(fireImpairment);
 if (!pack) throw new Error(`The fire impairment pack is not valid: ${errors.join('; ')}`);
@@ -28,7 +29,8 @@ for (const name of ['load', 'saveDetails', 'swapDrawing', 'relinkProcedure', 'ov
   resolver.define(name, handlers[name]);
 }
 
-for (const [name, handler] of Object.entries(review)) resolver.define(name, handler);
+const checklist = createChecklistHandlers({ api, route, pack, store });
+for (const [name, handler] of Object.entries({ ...review, ...checklist })) resolver.define(name, handler);
 
 export const packResolver = resolver.getDefinitions();
 export const validateRelease = handlers.validate;

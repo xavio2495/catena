@@ -7,12 +7,14 @@ import { openAsBuilt } from '../updates/asBuilt.js';
 import { localDate } from '../rules/time.js';
 import { accept, decide, decisionFor, returnForRevision } from './review.js';
 import { retireTag } from './retire.js';
+import { createNotifier } from '../gaps/notify.js';
 
 const text = (v, max) => (typeof v === 'string' && v.trim() && v.trim().length <= max ? v.trim() : null);
 
 export function createReviewHandlers({ api, route, store, fos, pack, demoMode, openRecord, now = () => new Date() }) {
   const authorise = createIssueAccess({ api, route });
   const at = () => now().toISOString();
+  const notify = createNotifier({ api, route, store, now });
   const recipeFor = (record) => (Object.hasOwn(pack.recipes, record.outcome) ? pack.recipes[record.outcome] : []);
   const details = async (issueId) => (await store.get('pack', issueId))?.body.details ?? null;
 
@@ -44,7 +46,10 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
         items, checks: (body.result?.checks ?? []).filter((c) => c.itemId === null),
       };
     }
+    const catalogue = (await store.get('people', 'main'))?.body.people ?? [];
     return {
+      people: catalogue.filter((c) => site?.people?.includes(c.id))
+        .map((c) => ({ id: c.id, name: c.name, accountId: c.accountId ?? null })),
       record,
       gaps: gaps.items.filter((g) => g.body.status !== 'closed' && g.body.assetKey === site?.assetKey).map((g) => {
         const result = evaluate(g.body, register, time);
@@ -103,6 +108,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     const register = (await store.get('register', 'main'))?.body;
     // Evaluated at once, so a "No" escalates without waiting for the hourly run.
     await store.save('gap', gapId, escalate(gap, evaluate(gap, register, time), time) ?? gap, found.version);
+    await notify(gapId);
     return null;
   }
 
@@ -122,6 +128,26 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     async reviewLoad({ context }) {
       return view(await authorise(context, 'BROWSE_PROJECTS'));
     },
+
+    // Links a named person to the Jira account they submit from. Jira confirms the account exists.
+    setAccount: change(async (p, who) => {
+      const site = await details(who.issueId);
+      if (!site?.people?.includes(p.personId)) return 'Name that person on the work order first.';
+      const accountId = text(p.accountId, 128);
+      if (!accountId) return 'Choose an account.';
+      const res = await api.asUser().requestJira(route`/rest/api/3/user?accountId=${accountId}`);
+      const account = res.ok ? await res.json() : null;
+      if (!account || account.accountType === 'app' || account.active === false) return 'That account cannot be used.';
+      const found = await store.get('people', 'main');
+      if (!found) return 'There are no contractor records.';
+      if (found.body.people.some((c) => c.id !== p.personId && c.accountId === accountId)) {
+        return 'That account is already linked to another person.';
+      }
+      const people = found.body.people.map((c) =>
+        (c.id === p.personId ? { ...c, accountId, accountSetBy: who.accountId, accountSetAt: at() } : c));
+      await store.save('people', 'main', { ...found.body, people }, found.version);
+      return null;
+    }),
 
     // Creates what the contractor submits evidence against, from the people and window on the pack.
     openFieldRecord: change(async (p, who) => {

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Button, Heading, Inline, Label, Link, Lozenge, SectionMessage, Select, Stack, Text, Textfield, User,
+  Button, Heading, Inline, Label, Link, Lozenge, SectionMessage, Select, Stack, Text, Textfield, User, UserPicker,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { REASONS } from './review.js';
@@ -56,7 +56,12 @@ const Gap = ({ gap, canEdit, run, busy }) => {
         <Text>{`${gap.type}: ${gap.actual} (open since ${gap.openedAt})`}</Text>
         <Lozenge appearance={gap.state === 'reached' ? 'removed' : gap.state === 'warning' ? 'moved' : 'default'}>{gap.state}</Lozenge>
       </Inline>
-      {gap.escalations.map((e) => <Text key={e.cause}>{`Escalated ${e.at}: ${e.text}`}</Text>)}
+      {gap.escalations.map((e) => (
+        <Stack key={e.cause} space="space.050">
+          <Text>{`Escalated ${e.at}: ${e.text}`}</Text>
+          {e.notifyError ? <Text>{`Not sent to the work order yet: ${e.notifyError}. It will be tried again.`}</Text> : null}
+        </Stack>
+      ))}
       {gap.limits.map((l) => (
         <Inline key={l.id} space="space.100" alignBlock="center">
           <Text>{l.text ?? l.label}</Text>
@@ -111,6 +116,20 @@ export const ReviewSection = ({ drawings }) => {
     <Stack space="space.200">
       {error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : null}
       {data.truncated ? <SectionMessage appearance="warning"><Text>Not every record could be listed.</Text></SectionMessage> : null}
+      {canEdit && (data.people || []).length ? (
+        <Stack space="space.100">
+          <Heading size="small">Portal accounts</Heading>
+          {data.people.map((p) => (
+            <UserPicker
+              key={p.id}
+              name={`account-${p.id}`}
+              label={p.accountId ? `${p.name} (linked)` : `${p.name} (no account, cannot submit)`}
+              defaultValue={p.accountId ?? undefined}
+              onChange={(user) => user?.id && run('setAccount', { personId: p.id, accountId: user.id })}
+            />
+          ))}
+        </Stack>
+      ) : null}
       <Heading size="small">Review</Heading>
       {record ? (
         <Stack space="space.100">
