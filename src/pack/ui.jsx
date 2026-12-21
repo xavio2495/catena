@@ -38,6 +38,9 @@ const Details = ({ data, run, busy }) => {
   return (
     <Stack space="space.100">
       <Heading size="small">Work order details</Heading>
+      {data.demoMode && !saved ? (
+        <Text>Demo: use asset CV-3, tick one technician and one fire watch, and choose a window that includes the present time.</Text>
+      ) : null}
       <Field id="asset" label="Asset key" placeholder="CV-3" value={form.assetKey} onChange={set('assetKey')} />
       <Field id="start" label="Start (site time)" placeholder="YYYY-MM-DD HH:MM" value={form.start} onChange={set('start')} />
       <Field id="end" label="End (site time)" placeholder="YYYY-MM-DD HH:MM" value={form.end} onChange={set('end')} />
@@ -118,6 +121,7 @@ const Sources = ({ data, run, busy, time }) => {
 // Shown beside the pack, never part of the verdict.
 const GraphReadBack = ({ pack, time }) => {
   const [graph, setGraph] = useState(null);
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     let current = true;
     setGraph(null);
@@ -125,7 +129,7 @@ const GraphReadBack = ({ pack, time }) => {
       .catch(() => ({ state: 'not-connected', items: [], error: 'The graph could not be read.' }))
       .then((reply) => { if (current) setGraph(reply); });
     return () => { current = false; };
-  }, [pack]);
+  }, [pack, reads]);
 
   if (!graph) return <Text>Reading the drawing links from the Teamwork Graph...</Text>;
   return (
@@ -137,6 +141,12 @@ const GraphReadBack = ({ pack, time }) => {
       <Text>{time(`Source: ${graph.source ?? 'Catena register'}${graph.at ? `, ${graph.at}` : ''}. This does not change the release result.`)}</Text>
       {[graph.writeError, graph.error].filter(Boolean).map((e) => <Text key={e}>{e}</Text>)}
       {graph.items.map((d) => <DrawingLink key={d.id} url={d.url} label={d.displayName} />)}
+      {graph.state === 'found' || !pack.details ? null : (
+        <Stack space="space.050">
+          <Text>New links can take a moment to appear in the graph.</Text>
+          <Inline><Button onClick={() => setReads((n) => n + 1)}>Read again</Button></Inline>
+        </Stack>
+      )}
     </Stack>
   );
 };
@@ -162,6 +172,7 @@ const App = () => {
   if (!data) return <Text>{error ?? 'Assembling the pack...'}</Text>;
   const [appearance, title] = VERDICT[data.result.verdict];
   const time = (text) => siteTimes(text, data.details?.timeZone);
+  const details = data.canEdit ? <Details data={data} run={run} busy={busy} /> : null;
   return (
     <Stack space="space.200">
       {error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : null}
@@ -170,6 +181,7 @@ const App = () => {
         {data.result.blocks.map((b) => <Text key={b.id}>{time(b.text)}</Text>)}
         {data.result.warnings.map((w) => <Text key={w.id}>{time(`Check: ${w.text}`)}</Text>)}
       </SectionMessage>
+      {data.details ? null : details}
       {data.override ? (
         <Stack>
           <Text>{`Last override, ${time(data.override.at)}: ${data.override.reason}`}</Text>
@@ -187,7 +199,7 @@ const App = () => {
       {data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} /> : null}
       <ReviewSection drawings={data.drawings} timeZone={data.details?.timeZone} />
       <NotifyList timeZone={data.details?.timeZone} />
-      {data.canEdit ? <Details data={data} run={run} busy={busy} /> : null}
+      {data.details ? details : null}
     </Stack>
   );
 };

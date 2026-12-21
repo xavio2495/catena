@@ -52,14 +52,15 @@ export function createAdmin({
       superseded: register?.filter((d) => d.status === 'superseded').length ?? null,
       assetSource: ASSET_SOURCE,
       checklist: [
-        check('Database ready', register !== null, 'Wait a few minutes after installing, then refresh'),
+        check('Database ready', register !== null, 'This takes a few minutes after installing. The page checks again by itself, or use "Check again"'),
         check('Graph connector connected', Boolean(connection), 'Atlassian Administration > Apps > Connected apps > Catena > Connections > Connect'),
         check('Drawing register loaded', Boolean(register?.length), 'Use "Load demo site" or upload a register CSV'),
         check('Register written to the graph', Boolean(connection?.count) && !connection.error, 'Use "Write register to graph"'),
         check('Demo assets indexed', asset?.state === 'found', 'Use "Load demo site" (demo only)'),
         check('Contractor records loaded', Boolean(people?.length), 'Add them under "Contractors", or use "Load demo site"'),
-        check('Procedure page found in Confluence', procedure.state === 'found', procedure.reason
-          ?? `Create a current page in the space ${PROCEDURE_SPACE} with "impairment" in its title`),
+        check('Procedure page found in Confluence', procedure.state === 'found', [procedure.reason,
+          `Confluence needs a space with the key ${PROCEDURE_SPACE} and in it a published page with "impairment" in its title`,
+        ].filter(Boolean).join(' ')),
         check('Workflow validator added', null, 'Add "Catena: release to field" to every transition into the release status, '
           + 'from every status that can reach it: one path without it skips the check. On each of them leave '
           + '"Customers can make this transition" off, because Jira skips the rules when it is on'),
@@ -93,7 +94,10 @@ export function createAdmin({
     const site = await siteUrl();
     await loadDemoPeople(store);
     for (const asset of DEMO_ASSETS) await saveAsset(store, asset);
-    return load(atSite(DEMO_REGISTER, site));
+    return {
+      ...await load(atSite(DEMO_REGISTER, site)),
+      note: 'Next: open a work order in the service project, open "Catena work pack" on it and enter asset CV-3.',
+    };
   }
 
   async function linkWorkOrder({ issueKey, assetKey }) {

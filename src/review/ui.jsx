@@ -125,7 +125,10 @@ export const ReviewSection = ({ drawings, timeZone }) => {
       {canEdit && (data.people || []).length ? (
         <Stack space="space.100">
           <Heading size="small">Portal accounts</Heading>
-          {record ? <Text>A field record is already open. Linking someone now does not add them to it.</Text> : null}
+          <Text>
+            {record ? 'A field record is already open. Linking someone now does not add them to it.'
+              : 'Link everyone who will send evidence before you open the field record. Nobody can be added to it afterwards.'}
+          </Text>
           {data.people.map((p) => (p.accountId && !data.isAdmin ? (
             <Text key={p.id}>{`${accountLabel(p)}. A project administrator can change it.`}</Text>
           ) : (
@@ -140,6 +143,9 @@ export const ReviewSection = ({ drawings, timeZone }) => {
         </Stack>
       ) : null}
       <Heading size="small">Review</Heading>
+      {record && record.status !== 'accepted' ? (
+        <Inline><Button isDisabled={busy} onClick={() => run('reviewLoad')}>Check for new evidence</Button></Inline>
+      ) : null}
       {record ? (
         <Stack space="space.100">
           <Text>{`Revision ${record.revision}, ${record.status}, outcome: ${labelOf(record.outcome)}`}</Text>
