@@ -160,13 +160,16 @@ test('only someone who may edit gets the certificate numbers that were sent', as
   const checks = [
     { code: 'C9', level: 'reject', itemId: null, text: 'Sam: certificate SF-77 expires 2026-12-01.' },
     { code: 'C8', level: 'flag', itemId: 'valve-photo', text: 'Certificate SF-77 is also on another.' },
+    { code: 'C2', level: 'reject', itemId: 'valve-photo', text: 'File reused on HR-9.' },
+    { code: 'C3', level: 'flag', itemId: 'valve-photo', text: 'Photo looks like one on WO-12 (sample history).' },
   ];
   await s.store.save('evidence', 'WO-31', { ...checked.body, result: { verdict: 'reject', checks } }, checked.version);
   const all = await s.call('reviewLoad');
-  assert.deepEqual([all.record.checks[0].text, all.record.items[0].checks[0].text], checks.map((c) => c.text));
+  assert.deepEqual([all.record.checks[0].text, ...all.record.items[0].checks.map((c) => c.text)], checks.map((c) => c.text));
   s.who.permissions = ['BROWSE_PROJECTS'];
   const view = await s.call('reviewLoad');
-  assert.doesNotMatch(JSON.stringify(view), /SF-77/);
+  assert.doesNotMatch(JSON.stringify(view), /SF-77|HR-9|WO-12/);
+  assert.deepEqual(view.record.items[0].checks.slice(1).map((c) => c.text), ['File reused on another work order.', 'Photo looks like one on another work order.']);
   assert.match(view.record.checks[0].text, /^A certificate problem/);
 });
 

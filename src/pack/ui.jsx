@@ -12,11 +12,11 @@ import { demoDetails } from '../demo/details.js';
 import { labelOf } from '../rules/label.js';
 import { STATE_LABEL } from '../rules/release.js';
 import { siteTimes } from '../rules/time.js';
-import { Problem, Reveal, Row, Small } from '../ui/parts.jsx';
+import { Problem, Reveal, Row, Small, TabBody } from '../ui/parts.jsx';
 import { Chain, Lines } from './Chain.jsx';
-import { chainOf } from './chain.js';
+import { chainOf, sourceLine } from './chain.js';
 
-const GRAPH = { found: 'success', none: 'default', stale: 'moved', 'not-connected': 'removed' };
+const SOURCE = { none: 'default', stale: 'moved', 'not-connected': 'removed' };
 const TABS = ['pack', 'evidence', 'gaps', 'details'];
 const SIMULATED = ['the second person who approves', 'a second reviewer, when you review your own evidence'];
 
@@ -127,38 +127,44 @@ const useGraph = (data) => {
   return { graph, again: () => setReads((n) => n + 1) };
 };
 
-const Graph = ({ graph, again, time }) => (
-  <Stack space="space.075">
-    <Row>
-      <Heading as="h3" size="xsmall">Teamwork Graph</Heading>
-      <Lozenge appearance={GRAPH[graph?.state] ?? 'default'}>{graph ? STATE_LABEL[graph.state] ?? graph.state : 'reading'}</Lozenge>
-    </Row>
-    {(graph?.items ?? []).map((d) => <DrawingLink key={d.id} url={d.url} label={d.displayName} />)}
-    {[graph?.writeError, graph?.error].filter(Boolean).map((e) => <Text key={e}>{e}</Text>)}
-    {graph ? <Small>{time([graph.source ?? 'Catena register', graph.at, 'not part of the release check'].filter(Boolean).join(', '))}</Small> : null}
-    {graph && graph.state !== 'found' ? <Inline><Button spacing="compact" onClick={again}>Read again</Button></Inline> : null}
-  </Stack>
-);
+// A list that was read shows where it came from. Any other state shows as a word beside the heading.
+const Linked = ({ title, state, source, timeZone, note, children }) => {
+  const from = state === 'not-connected' ? null : sourceLine(source, timeZone);
+  return (
+    <Stack space="space.075">
+      <Row>
+        <Heading as="h3" size="xsmall">{title}</Heading>
+        {state === 'found' ? null : <Lozenge appearance={SOURCE[state] ?? 'default'}>{STATE_LABEL[state] ?? state}</Lozenge>}
+      </Row>
+      {children}
+      {from ? <Small>{[from, note].filter(Boolean).join(', ')}</Small> : null}
+    </Stack>
+  );
+};
 
-const Linked = ({ title, source, time, children }) => (
-  <Stack space="space.075">
-    <Heading as="h3" size="xsmall">{title}</Heading>
-    {children}
-    <Small>{time([source?.source, source?.at, STATE_LABEL[source?.state] ?? 'not checked'].filter(Boolean).join(', '))}</Small>
-  </Stack>
+const Graph = ({ graph, again, timeZone }) => (
+  <Linked title="Teamwork Graph" state={graph?.state ?? 'reading'} source={graph ?? undefined} timeZone={timeZone} note="not part of the release check">
+    {(graph?.items ?? []).map((d) => <DrawingLink key={d.id} url={d.url} label={d.displayName} />)}
+    {graph?.connected === false ? null : [graph?.writeError, graph?.error].filter(Boolean).map((e) => <Text key={e}>{e}</Text>)}
+    {graph && graph.connected !== false && graph.state !== 'found' ? <Inline><Button spacing="compact" onClick={again}>Read again</Button></Inline> : null}
+  </Linked>
 );
 
 const PackTab = ({ data, graph, again, run, busy, time, problem }) => {
-  const source = Object.fromEntries(data.result.sources.map((s) => [s.link, s]));
+  const timeZone = data.details.timeZone;
+  const from = (link) => {
+    const source = data.result.sources.find((s) => s.link === link);
+    return { source, state: source?.state ?? 'not checked', timeZone };
+  };
   return (
     <Stack space="space.250">
       {data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} problem={problem} /> : null}
-      <Linked title="Drawings" source={source.drawings} time={time}>
+      <Linked title="Drawings" {...from('drawings')}>
         {data.drawings.map((d) => (
           <DrawingLink key={d.number} url={d.url} label={[`${d.number} Rev ${d.revision}`, d.title].filter(Boolean).join(', ')} issuedDate={d.issuedDate} />
         ))}
       </Linked>
-      <Linked title="Procedure" source={source.procedure} time={time}>
+      <Linked title="Procedure" {...from('procedure')}>
         {data.procedure.map((p) => (
           <Stack key={p.id}>
             {p.url ? <Link href={p.url} openNewTab>{p.name}</Link> : <Text>{p.name}</Text>}
@@ -166,10 +172,10 @@ const PackTab = ({ data, graph, again, run, busy, time, problem }) => {
           </Stack>
         ))}
       </Linked>
-      <Linked title="People" source={source.people} time={time}>
+      <Linked title="People" {...from('people')}>
         {data.people.map((p) => <Text key={p.id}>{`${p.name}, ${labelOf(p.role)}`}</Text>)}
       </Linked>
-      <Graph graph={graph} again={again} time={time} />
+      <Graph graph={graph} again={again} timeZone={timeZone} />
       {data.override || data.dropped.length || data.assembledAt ? (
         <Reveal label="History" closeLabel="Hide history">
           <Stack space="space.100">
@@ -253,21 +259,27 @@ const App = () => {
       {waiting === 'unknown' ? <Text>Could not check for new evidence. Open the Evidence tab.</Text> : null}
       <Tabs id="catena-pack" selected={TABS.indexOf(tab)} onChange={(i) => setTab(TABS[i])}>
         <TabList><Tab>Pack</Tab><Tab>Evidence</Tab><Tab>Gaps</Tab><Tab>Details</Tab></TabList>
-        <TabPanel><PackTab data={data} graph={graph} again={again} run={run} busy={busy} time={time} problem={problem('override')} /></TabPanel>
-        <TabPanel><EvidenceTab review={review} time={time} /></TabPanel>
         <TabPanel>
-          <Stack space="space.300">
-            <GapsTab review={review} drawings={data.drawings} time={time} />
-            <NotifyList visible={tab === 'gaps'} timeZone={data.details.timeZone} />
-          </Stack>
+          <TabBody><PackTab data={data} graph={graph} again={again} run={run} busy={busy} time={time} problem={problem('override')} /></TabBody>
+        </TabPanel>
+        <TabPanel><TabBody><EvidenceTab review={review} time={time} /></TabBody></TabPanel>
+        <TabPanel>
+          <TabBody>
+            <Stack space="space.300">
+              <GapsTab review={review} drawings={data.drawings} time={time} />
+              <NotifyList visible={tab === 'gaps'} timeZone={data.details.timeZone} />
+            </Stack>
+          </TabBody>
         </TabPanel>
         <TabPanel>
-          {data.canEdit ? form : (
-            <Stack space="space.050">
-              <Text>{`Asset ${data.details.assetKey}`}</Text>
-              <Text>{`${data.details.local.start} to ${data.details.local.end} (${data.details.timeZone})`}</Text>
-            </Stack>
-          )}
+          <TabBody>
+            {data.canEdit ? form : (
+              <Stack space="space.050">
+                <Text>{`Asset ${data.details.assetKey}`}</Text>
+                <Text>{`${data.details.local.start} to ${data.details.local.end} (${data.details.timeZone})`}</Text>
+              </Stack>
+            )}
+          </TabBody>
         </TabPanel>
       </Tabs>
     </Stack>

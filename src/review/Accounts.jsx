@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Inline, Label, SectionMessage, Select, Stack, Text } from '@forge/react';
+import { Button, Inline, Label, Lozenge, SectionMessage, Select, Stack, Text } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { Row, Small } from '../ui/parts.jsx';
 
-const status = (p) => {
-  if (!p.accountId) return `${p.name}: no account, cannot send evidence`;
-  return p.leftOut ? `${p.name}: linked, but not on the open field record` : `${p.name}: linked`;
+const Status = ({ person }) => {
+  if (!person.accountId) return <Lozenge appearance="moved">no account</Lozenge>;
+  return person.leftOut ? <Lozenge appearance="moved">not on the record</Lozenge> : <Lozenge appearance="success">linked</Lozenge>;
 };
 
 // Links the named people to portal accounts, chosen from those who can open this request.
@@ -30,10 +31,13 @@ export const Accounts = ({ people, isAdmin, link, busy }) => {
   return (
     <Stack space="space.100">
       {people.map((p) => (p.accountId && !isAdmin ? (
-        <Text key={p.id}>{`${status(p)}. A Jira administrator can change it.`}</Text>
+        <Stack key={p.id}>
+          <Row><Text weight="medium">{p.name}</Text><Status person={p} /></Row>
+          <Small>A Jira administrator can change the account.</Small>
+        </Stack>
       ) : (
         <Stack key={p.id}>
-          <Label labelFor={`account-${p.id}`}>{status(p)}</Label>
+          <Row><Label labelFor={`account-${p.id}`}>{p.name}</Label><Status person={p} /></Row>
           <Select
             inputId={`account-${p.id}`}
             placeholder={list ? 'Choose an account' : 'Loading...'}
