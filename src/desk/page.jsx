@@ -3,6 +3,7 @@ import ForgeReconciler, {
   Button, Heading, Inline, Label, Link, Lozenge, SectionMessage, Stack, Text, Textfield, User,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { DemoBanner } from '../demo/Banner.jsx';
 
 const where = (r) => [r.assetKey, r.name, r.zone, r.building, r.site].filter(Boolean).join(', ');
 const order = (key) => <Link href={`/browse/${key}`} openNewTab>{key}</Link>;
@@ -32,6 +33,7 @@ const App = () => {
 
   return (
     <Stack space="space.200">
+      <DemoBanner />
       {error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : null}
       {data.cut.length ? (
         <SectionMessage appearance="warning"><Text>{`This register is incomplete: the list of ${data.cut.join(' and ')} was cut short.`}</Text></SectionMessage>

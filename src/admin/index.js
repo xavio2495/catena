@@ -1,6 +1,7 @@
 import Resolver from '@forge/resolver';
 import { isAssetKey } from '../assets/index.js';
 import { connector } from '../graph/app.js';
+import { clock } from '../demo/app.js';
 import { store } from '../storage/app.js';
 import { adminDefine, canEdit, readIssue, requestGraph } from './define.js';
 import { isIssueKey } from './guards.js';
@@ -9,9 +10,14 @@ import { createAdmin } from './handlers.js';
 // The bridge limits a request to 500 KB.
 const isCsv = (value) => typeof value === 'string' && value.length > 0 && value.length <= 400_000;
 
-const admin = createAdmin({ store, connector, requestGraph, readIssue, canEdit });
+const admin = createAdmin({ store, connector, requestGraph, readIssue, canEdit, now: clock.now });
 const resolver = new Resolver();
-const define = adminDefine(resolver);
+const define = adminDefine(clock.resolver(resolver));
+
+// Only the clock's state, so it is not limited to administrators and is returned as it is.
+resolver.define('demoStatus', clock.wrap(() => clock.status()));
+// 0 puts the clock back to real time; adminDefine has already checked that the caller is an administrator.
+define('setClock', { hours: Number.isInteger }, ({ hours }) => clock.move(hours));
 
 define('overview', {}, () => admin.overview());
 define('loadDemo', {}, () => admin.loadDemo());
