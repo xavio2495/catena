@@ -61,6 +61,8 @@ const cases = [
   ['C9 attestation by someone else', (s) => { s.items[2].by = 'lee'; }, 'reject', 'C9'],
   ['C10 accepted item replaced', (s) => { s.previous = [{ itemId: 'valve-photo', decision: 'accept', sha256: B }]; }, 'reject', 'C10'],
   ['C10 accepted items need not return', (s) => { s.previous = [{ itemId: 'valve-photo', decision: 'accept', sha256: B }, { itemId: 'attest', decision: 'accept' }]; s.items = [s.items[1]]; }, 'ok'],
+  ['C10 accepted reading carried over unchanged', (s) => { s.previous = [{ itemId: 'drain-pressure', decision: 'accept', value: 62, unit: 'psi' }]; }, 'ok'],
+  ['C10 accepted reading changed', (s) => { s.previous = [{ itemId: 'drain-pressure', decision: 'accept', value: 60, unit: 'psi' }]; }, 'reject', 'C10'],
   ['C10 rejected file sent again', (s) => { s.previous = [{ itemId: 'valve-photo', decision: 'reject', sha256: A }]; }, 'reject', 'C10'],
   ['C10 rejected item not resent', (s) => { s.previous = [{ itemId: 'valve-photo', decision: 'reject', sha256: B }]; s.items.shift(); }, 'reject', 'C1'],
 ];

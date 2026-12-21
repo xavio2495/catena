@@ -1,0 +1,174 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Button, Heading, Inline, Label, Link, Lozenge, SectionMessage, Select, Stack, Text, Textfield, User,
+} from '@forge/react';
+import { invoke } from '@forge/bridge';
+import { REASONS } from './review.js';
+
+const options = (values) => values.map((v) => ({ label: v, value: v }));
+
+const Item = ({ item, record, canReview, run, busy }) => {
+  const [reason, setReason] = useState(null);
+  const s = item.submitted;
+  const decided = item.decision;
+  const decide = (decision) => run('decide', { itemId: item.id, decision, reason: reason?.value, version: record.version });
+  return (
+    <Stack space="space.050">
+      <Inline space="space.100" alignBlock="center">
+        <Text>{item.label}</Text>
+        <Lozenge appearance={s ? 'inprogress' : 'default'}>{s ? 'submitted' : item.required ? 'required' : 'optional'}</Lozenge>
+        {decided ? (
+          <Lozenge appearance={decided.decision === 'accept' ? 'success' : 'removed'}>
+            {`${decided.decision}ed${decided.simulated ? ' (demo: own evidence)' : ''}`}
+          </Lozenge>
+        ) : null}
+        {item.checks.map((c, i) => (
+          <Lozenge key={i} appearance={c.level === 'reject' ? 'removed' : 'moved'}>{c.code}</Lozenge>
+        ))}
+      </Inline>
+      {item.checks.map((c, i) => <Text key={i}>{c.text}</Text>)}
+      {s?.value != null ? <Text>{`${s.value} ${s.unit} (allowed ${item.range})`}</Text> : null}
+      {s?.text ? <Text>{s.text}</Text> : null}
+      {s?.certificate ? <Text>{`${s.certificate.number}, ${s.certificate.issuer}, expires ${s.certificate.expires}`}</Text> : null}
+      {item.url ? <Link href={item.url} openNewTab>View file</Link> : null}
+      {canReview && s && decided?.decision !== 'accept' ? (
+        <Inline space="space.100">
+          <Button isDisabled={busy} onClick={() => decide('accept')}>Accept</Button>
+          <Select
+            placeholder="Reason to reject"
+            value={reason}
+            onChange={setReason}
+            options={Object.entries(REASONS).map(([value, label]) => ({ value, label }))}
+          />
+          <Button isDisabled={busy || !reason} onClick={() => decide('reject')}>Reject</Button>
+        </Inline>
+      ) : null}
+    </Stack>
+  );
+};
+
+const Gap = ({ gap, canEdit, run, busy }) => {
+  const [value, setValue] = useState('');
+  const send = (name, limitId, extra) => run(name, { gapId: gap.id, limitId, ...extra });
+  return (
+    <Stack space="space.050">
+      <Inline space="space.100">
+        <Text>{`${gap.type}: ${gap.actual} (open since ${gap.openedAt})`}</Text>
+        <Lozenge appearance={gap.state === 'reached' ? 'removed' : gap.state === 'warning' ? 'moved' : 'default'}>{gap.state}</Lozenge>
+      </Inline>
+      {gap.escalations.map((e) => <Text key={e.cause}>{`Escalated ${e.at}: ${e.text}`}</Text>)}
+      {gap.limits.map((l) => (
+        <Inline key={l.id} space="space.100" alignBlock="center">
+          <Text>{l.text ?? l.label}</Text>
+          {canEdit && l.type === 'condition' ? (
+            <Inline space="space.050">
+              <Button isDisabled={busy} onClick={() => send('attest', l.id, { answer: 'yes' })}>Yes</Button>
+              <Button isDisabled={busy} appearance="danger" onClick={() => send('attest', l.id, { answer: 'no' })}>No</Button>
+            </Inline>
+          ) : null}
+          {canEdit && l.type === 'counter' ? (
+            <Inline space="space.050">
+              <Textfield aria-label={`Reading for ${l.label}`} value={value} onChange={(e) => setValue(e.target.value)} />
+              <Button isDisabled={busy || !value} onClick={() => send('addReading', l.id, { value })}>Record</Button>
+            </Inline>
+          ) : null}
+          {canEdit && l.type === 'event' && !l.closes ? (
+            <Button isDisabled={busy} onClick={() => send('addEvent', l.id, {})}>It happened</Button>
+          ) : null}
+        </Inline>
+      ))}
+    </Stack>
+  );
+};
+
+export const ReviewSection = ({ drawings }) => {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(true);
+  const [type, setType] = useState(null);
+  const [actual, setActual] = useState('');
+  const [number, setNumber] = useState(null);
+  const [note, setNote] = useState('');
+
+  const run = async (name, payload = {}) => {
+    setBusy(true);
+    try {
+      const reply = await invoke(name, payload);
+      setError(reply.error ?? null);
+      // After a refusal the screen is read again, so it never shows something that has since changed.
+      setData(reply.error ? await invoke('reviewLoad') : reply);
+    } catch (e) {
+      setError(e.message || 'That did not work. Reload the page.');
+    }
+    setBusy(false);
+  };
+  useEffect(() => { run('reviewLoad'); }, []);
+
+  if (!data) return <Text>{error ?? 'Loading the review...'}</Text>;
+  const { record, canEdit } = data;
+  const canReview = canEdit && record?.status === 'submitted';
+  return (
+    <Stack space="space.200">
+      {error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : null}
+      {data.truncated ? <SectionMessage appearance="warning"><Text>Not every record could be listed.</Text></SectionMessage> : null}
+      <Heading size="small">Review</Heading>
+      {record ? (
+        <Stack space="space.100">
+          <Text>{`Revision ${record.revision}, ${record.status}, outcome: ${record.outcome}`}</Text>
+          {canEdit && ['open', 'returned'].includes(record.status) ? (
+            <Select
+              placeholder="Change outcome"
+              options={options(data.outcomes)}
+              onChange={(o) => run('setOutcome', { outcome: o.value, version: record.version })}
+            />
+          ) : null}
+          {record.checks.map((c, i) => <Text key={i}>{c.text}</Text>)}
+          {record.items.map((item) => (
+            <Item key={`${item.id}-${record.revision}`} item={item} record={record} canReview={canReview} run={run} busy={busy} />
+          ))}
+          {canReview ? (
+            <Inline space="space.100">
+              <Button isDisabled={busy} appearance="primary" onClick={() => run('close', { version: record.version })}>Close the work</Button>
+              <Button isDisabled={busy} onClick={() => run('returnRevision', { version: record.version })}>
+                {`Return as rev ${record.revision + 1}`}
+              </Button>
+            </Inline>
+          ) : null}
+        </Stack>
+      ) : <Text>No field record is open for this work order.</Text>}
+
+      <Heading size="small">Gaps on the asset</Heading>
+      {data.gaps.length ? data.gaps.map((g) => <Gap key={g.id} gap={g} canEdit={canEdit} run={run} busy={busy} />) : <Text>None open.</Text>}
+      {canEdit ? (
+        <Stack space="space.100">
+          <Select placeholder="Gap type" value={type} onChange={setType} options={options(data.gapTypes)} />
+          <Label labelFor="actual">Actual state</Label>
+          <Textfield id="actual" value={actual} onChange={(e) => setActual(e.target.value)} />
+          <Inline>
+            <Button isDisabled={busy || !type || !actual.trim()} onClick={() => run('openGap', { type: type.value, actual })}>Record a gap</Button>
+          </Inline>
+        </Stack>
+      ) : null}
+
+      <Heading size="small">As-built updates owed</Heading>
+      {data.updates.map((u) => (
+        <Inline key={`${u.number}-${u.changedDate}`} space="space.100">
+          <Text>{`${u.title}: ${u.note} (${u.status === 'open' ? `due ${u.dueDate}` : `closed by Rev ${u.closedBy.revision}`})`}</Text>
+          <User accountId={u.accountId} />
+        </Inline>
+      ))}
+      {canEdit ? (
+        <Stack space="space.100">
+          <Select placeholder="Drawing that changed" value={number} onChange={setNumber} options={options(drawings.map((d) => d.number))} />
+          <Label labelFor="note">What changed</Label>
+          <Textfield id="note" value={note} onChange={(e) => setNote(e.target.value)} />
+          <Inline>
+            <Button isDisabled={busy || !number || !note.trim()} onClick={() => run('fieldChange', { number: number.value, note })}>
+              Record a field change
+            </Button>
+          </Inline>
+        </Stack>
+      ) : null}
+    </Stack>
+  );
+};

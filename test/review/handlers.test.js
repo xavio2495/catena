@@ -1,0 +1,155 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createReviewHandlers } from '../../src/review/handlers.js';
+import { sweepGaps } from '../../src/gaps/sweep.js';
+import { createStore } from '../../src/storage/documents.js';
+import { loadRegister } from '../../src/register/loadRegister.js';
+import { DEMO_REGISTER, demoRevE } from '../../src/demo/register.js';
+import { checkProof } from '../../src/rules/proof.js';
+import { sqliteSql } from '../storage/sqlite.js';
+import { fire, snapshot } from '../rules/fixtures.js';
+
+const route = (parts, ...values) => parts.reduce((s, p, i) => s + values[i - 1] + p);
+const HASH = 'a'.repeat(64);
+const claims = () => ({
+  'valve-photo': { itemId: 'valve-photo', objectKey: 'evidence/WO-31/x', sha256: HASH, dhash: '0'.repeat(16), tagNonce: 'N1', receivedAt: '2026-12-22T11:00:00Z' },
+  'drain-pressure': { itemId: 'drain-pressure', value: '62', unit: 'psi', receivedAt: '2026-12-22T11:00:00Z' },
+  attest: { itemId: 'attest', text: 'Sam', by: 'sam', at: '2026-12-22T11:00:00Z', receivedAt: '2026-12-22T11:00:00Z' },
+});
+
+async function site({ demoMode = false } = {}) {
+  const who = { accountId: 'priya', permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'] };
+  const api = {
+    asUser: () => ({
+      requestJira: async () => ({ ok: true, json: async () => ({ permissions: Object.fromEntries(who.permissions.map((p) => [p, { havePermission: true }])) }) }),
+    }),
+  };
+  const store = createStore(sqliteSql());
+  const clock = { at: '2026-12-22T09:00:00Z' };
+  await loadRegister(store, DEMO_REGISTER, '2026-12-22');
+  await store.save('pack', '10031', { details: { assetKey: 'CV-3', timeZone: 'Europe/London' }, drawings: { 'FP-201': 'C' } }, 0);
+  await store.save('evidence', 'WO-31', {
+    recordId: 'WO-31', assetKey: 'CV-3', outcome: 'restored', status: 'submitted', submitterId: 'sam',
+    tag: { nonce: 'N1', printedAt: '2026-12-22T09:00:00Z' }, retired: [], claims: claims(), decisions: [], gapId: null,
+    result: { verdict: 'ok', checks: [] },
+  }, 0);
+  const h = createReviewHandlers({
+    api, route, store, pack: fire, demoMode, now: () => new Date(clock.at),
+    fos: { createDownloadUrl: async (key) => ({ url: `https://files.example/${key}` }) },
+  });
+  const call = (name, payload = {}) => h[name]({ payload, context: { accountId: who.accountId, extension: { issue: { id: '10031', key: 'WO-31' } } } });
+  const record = async () => (await store.get('evidence', 'WO-31'));
+  const decide = async (itemId, decision, reason) => call('decide', { itemId, decision, reason, version: (await record()).version });
+  const close = async () => call('close', { version: (await record()).version });
+  const acceptAll = async () => { for (const id of Object.keys(claims())) await decide(id, 'accept'); };
+  const gap = async () => (await store.list('gap')).items[0];
+  const openGap = () => call('openGap', { type: 'impairment', actual: 'Zone 3 valve closed' });
+  return { who, store, clock, call, record, decide, close, acceptAll, gap, openGap };
+}
+
+test('closing needs a decision on every item, then closes the gap and retires the tag', async () => {
+  const s = await site();
+  await s.openGap();
+  assert.equal((await s.record()).body.gapId, (await s.gap()).id);
+  await s.decide('valve-photo', 'accept');
+  assert.match((await s.close()).error, /Every item/);
+  assert.equal((await s.gap()).body.status, 'open');
+  await s.acceptAll();
+  const view = await s.close();
+  assert.equal(view.record.status, 'accepted');
+  const { body } = await s.gap();
+  assert.equal(body.status, 'closed');
+  assert.deepEqual([body.closure.outcome, body.closure.by], ['restored', 'priya']);
+  assert.deepEqual((await s.record()).body.retired, ['N1']);
+});
+
+test('the submitter cannot review, except in demo mode where it is labelled', async () => {
+  const s = await site();
+  s.who.accountId = 'sam';
+  assert.match((await s.decide('attest', 'accept')).error, /someone else/);
+  const demo = await site({ demoMode: true });
+  demo.who.accountId = 'sam';
+  const view = await demo.decide('attest', 'accept');
+  assert.equal(view.record.items.find((i) => i.id === 'attest').decision.simulated, true);
+});
+
+test('return as rev 2 reopens only rejected items, with fixed text, and accepted items pass the next check', async () => {
+  const s = await site();
+  await s.decide('valve-photo', 'reject', 'tag-not-visible');
+  await s.decide('drain-pressure', 'accept');
+  await s.decide('attest', 'accept');
+  const view = await s.call('returnRevision', { version: (await s.record()).version });
+  assert.equal(view.record.revision, 2);
+  const { body } = await s.record();
+  assert.deepEqual(Object.keys(body.claims).sort(), ['attest', 'drain-pressure']);
+  assert.match(body.result.checks[0].text, /^Control valve open and sealed, tag in frame: The tag cannot be read/);
+
+  const resent = { ...claims()['valve-photo'], sha256: 'b'.repeat(64) };
+  const result = checkProof({
+    recordId: 'WO-31', outcome: 'restored', window: snapshot().workOrder.window, timeZone: 'Europe/London',
+    submitterId: 'sam', people: snapshot().people.items, tag: body.tag, previous: body.decisions,
+    seen: { photos: [], certificates: [] }, items: [...Object.values(body.claims), resent],
+  }, fire);
+  assert.equal(result.verdict, 'ok', JSON.stringify(result.checks));
+});
+
+test('a rejection needs a reason, and a stale screen is told to reload', async () => {
+  const s = await site();
+  assert.match((await s.decide('attest', 'reject', 'because')).error, /reason/);
+  const { version } = await s.record();
+  await s.decide('attest', 'accept');
+  assert.match((await s.call('decide', { itemId: 'valve-photo', decision: 'accept', version })).error, /Someone else changed/);
+});
+
+test('every change needs edit permission', async () => {
+  const s = await site();
+  s.who.permissions = ['BROWSE_PROJECTS'];
+  for (const name of ['decide', 'returnRevision', 'close', 'setOutcome', 'openGap', 'attest', 'addReading', 'addEvent', 'fieldChange']) {
+    await assert.rejects(s.call(name), /permission/, name);
+  }
+  const view = await s.call('reviewLoad');
+  assert.equal(view.record.items[0].url, null);
+});
+
+test('a "No" escalates at once and once; the hourly run records a missed confirmation once', async () => {
+  const s = await site();
+  await s.openGap();
+  const id = (await s.gap()).id;
+  await s.call('attest', { gapId: id, limitId: 'fire-watch', answer: 'no' });
+  assert.equal((await s.gap()).body.escalations.length, 1);
+  await sweepGaps(s.store, '2026-12-22T10:00:00Z');
+  assert.equal((await s.gap()).body.escalations.length, 1);
+
+  const late = await site();
+  await late.openGap();
+  assert.deepEqual(await sweepGaps(late.store, '2026-12-22T12:00:00Z'), { escalated: 0 });
+  assert.deepEqual(await sweepGaps(late.store, '2026-12-22T18:00:00Z'), { escalated: 1 });
+  assert.deepEqual(await sweepGaps(late.store, '2026-12-22T19:00:00Z'), { escalated: 0 });
+});
+
+test('a closing event cannot be recorded by hand', async () => {
+  const s = await site();
+  await s.openGap();
+  const out = await s.call('addEvent', { gapId: (await s.gap()).id, limitId: 'restoration' });
+  assert.match(out.error, /accepting the evidence/);
+});
+
+test('a cut-short list makes the hourly run fail', async () => {
+  const s = await site();
+  const list = s.store.list;
+  s.store.list = async (kind) => ({ ...(await list(kind)), truncated: kind === 'gap' });
+  await assert.rejects(sweepGaps(s.store, '2026-12-22T12:00:00Z'), /cut short/);
+});
+
+test('a field change stays owed, keeps the tag live, and Rev E closes it', async () => {
+  const s = await site();
+  const view = await s.call('fieldChange', { number: 'fp-201', note: 'Two heads moved' });
+  assert.equal(view.updates[0].dueDate, '2027-01-21');
+  assert.match((await s.call('fieldChange', { number: 'FP-201', note: 'again' })).error, /already owed/);
+  await s.acceptAll();
+  await s.close();
+  assert.deepEqual((await s.record()).body.retired, []);
+  await loadRegister(s.store, demoRevE('2026-12-23'), '2026-12-23');
+  await sweepGaps(s.store, '2026-12-23T09:00:00Z');
+  assert.deepEqual((await s.record()).body.retired, ['N1']);
+});

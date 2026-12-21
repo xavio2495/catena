@@ -14,6 +14,9 @@ export function hammingDistance(a, b) {
   return (BigInt(`0x${a}`) ^ BigInt(`0x${b}`)).toString(2).replaceAll('0', '').length;
 }
 
+export const fingerprint = (i) =>
+  JSON.stringify([i.sha256?.toLowerCase(), i.value, i.unit, i.text, i.by].map((v) => v ?? null));
+
 const filled = (v) => String(v ?? '').trim() !== '';
 const PRESENT = {
   [PHOTO]: (i) => filled(i.sha256),
@@ -77,7 +80,7 @@ function check(submission, pack) {
 
     const before = previous.get(id);
     if (before?.decision === 'accept') {
-      if (!sameHash(item.sha256, before.sha256)) add('C10', 'reject', id, 'This item was accepted and is locked.');
+      if (fingerprint(item) !== fingerprint(before)) add('C10', 'reject', id, 'This item was accepted and is locked.');
       return;
     }
     if (before && sameHash(item.sha256, before.sha256)) add('C10', 'reject', id, 'This is the same file that was rejected.');
