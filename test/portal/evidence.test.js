@@ -312,3 +312,15 @@ test('closing the page during an upload changes nothing, and the work can be sen
   assert.ok(before.items.every((i) => !i.kept));
   assert.equal((await w.submit('ana', 'ABC-1', items(w.put('ABC-1', photo)))).state, 'submitted');
 });
+
+test('a phone that lost the answer may send the same upload for the same item again', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  await w.call('printTag', 'ana', 'ABC-1');
+  const photo = w.put('ABC-1', toJpeg(scene(5, 800, 600)));
+  const sent = [{ itemId: 'valve-photo', objectKey: photo }];
+  // No tag in the photo, so the check rejects it and the record can be sent again.
+  assert.equal((await w.submit('ana', 'ABC-1', sent)).state, 'rejected');
+  await w.call('submit', 'ana', 'ABC-1', { items: sent });
+  assert.ok(w.files.has(photo));
+});

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createReviewHandlers } from '../../src/review/handlers.js';
-import { REASONS, REASONS_FOR } from '../../src/review/review.js';
+import { REASONS, REASONS_FOR, accept, decide } from '../../src/review/review.js';
 import { sweepGaps } from '../../src/gaps/sweep.js';
 import { createStore } from '../../src/storage/documents.js';
 import { loadRegister } from '../../src/register/loadRegister.js';
@@ -213,4 +213,22 @@ test('someone linked after the record was opened is shown as left out of it', as
   await s.store.save('pack', '10031', { ...body, details: { ...body.details, people: ['P-SAM', 'P-LEE'] } }, version);
   await s.store.save('people', 'main', { people: [{ id: 'P-SAM', name: 'Sam', accountId: 'sam' }, { id: 'P-LEE', name: 'Lee', accountId: 'lee' }] }, 0);
   assert.deepEqual((await s.call('reviewLoad')).people.map((p) => p.leftOut), [false, true]);
+});
+
+test('with demo mode off, a self-review or evidence on the demo clock from before no longer counts', () => {
+  const recipe = [{ id: 'attest', kind: 'attestation', label: 'Attest' }];
+  const record = { status: 'submitted', submitterId: 'sam', claims: { attest: { itemId: 'attest', text: 'Sam', by: 'sam' } }, decisions: [] };
+  const as = (accountId, demoMode) => ({ accountId, at: '2026-12-22T12:00:00Z', demoMode });
+  const accept1 = { itemId: 'attest', decision: 'accept' };
+  const own = decide(record, recipe, accept1, as('sam', true)).record;
+  assert.ok(accept(own, recipe, as('priya', true)).record);
+  assert.match(accept(own, recipe, as('priya', false)).error, /Every item/);
+  const again = decide(own, recipe, accept1, as('priya', false)).record;
+  assert.equal(accept(again, recipe, as('priya', false)).record.status, 'accepted');
+
+  const moved = { ...record, claims: { attest: { ...record.claims.attest, demoTime: true } } };
+  assert.match(decide(moved, recipe, accept1, as('priya', false)).error, /demo clock/);
+  const before = decide(moved, recipe, accept1, as('priya', true)).record;
+  assert.match(accept(before, recipe, as('priya', false)).error, /Every item/);
+  assert.ok(decide(before, recipe, { itemId: 'attest', decision: 'reject', reason: 'incomplete' }, as('priya', false)).record);
 });
