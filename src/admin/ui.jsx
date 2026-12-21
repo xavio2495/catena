@@ -87,9 +87,9 @@ const PdfUpload = ({ busy, setBusy, save }) => {
     <Stack space="space.100">
       <Heading size="medium">Add one drawing from a PDF</Heading>
       <Label labelFor="pdf-url">Drawing URL (https)</Label>
-      <Textfield id="pdf-url" value={url} onChange={edit(setUrl)} />
+      <Textfield id="pdf-url" defaultValue={url} onChange={edit(setUrl)} />
       <Label labelFor="pdf-assets">Asset keys, separated with ;</Label>
-      <Textfield id="pdf-assets" value={assetKeys} onChange={edit(setAssetKeys)} />
+      <Textfield id="pdf-assets" defaultValue={assetKeys} onChange={edit(setAssetKeys)} />
       <FilePicker label="Drawing PDF" description="One sheet with a text layer, up to 340 KB" onChange={read} />
       {preview?.errors.length ? <Message appearance="error" lines={['Nothing was saved.', ...preview.errors]} /> : null}
       {preview?.drawing ? (
@@ -177,6 +177,12 @@ const App = () => {
 
       {clock.demoMode ? (
         <Stack space="space.100">
+          <Heading size="medium">Demo drawing revisions</Heading>
+          <Inline space="space.100">
+            <Button isDisabled={busy} onClick={() => run('issueDemo', { revision: 'D' })}>Issue FP-201 Rev D</Button>
+            <Button isDisabled={busy} onClick={() => run('issueDemo', { revision: 'E' })}>Issue FP-201 Rev E</Button>
+          </Inline>
+          <Text>Rev E is dated today on the app clock. It closes an as-built item only if the change was made on an earlier day, so you may need to move the clock forward 1 day first.</Text>
           <Heading size="medium">Demo clock</Heading>
           <Inline space="space.100">
             <Button isDisabled={busy} onClick={() => run('setClock', { hours: 8 })}>Forward 8 hours</Button>
@@ -189,9 +195,9 @@ const App = () => {
 
       <Heading size="medium">Work order drawings</Heading>
       <Label labelFor="issue">Work item key</Label>
-      <Textfield id="issue" value={issueKey} onChange={(e) => setIssueKey(e.target.value)} />
+      <Textfield id="issue" defaultValue={issueKey} onChange={(e) => setIssueKey(e.target.value)} />
       <Label labelFor="asset">Asset key, for example CV-3</Label>
-      <Textfield id="asset" value={assetKey} onChange={(e) => setAssetKey(e.target.value)} />
+      <Textfield id="asset" defaultValue={assetKey} onChange={(e) => setAssetKey(e.target.value)} />
       <Inline space="space.100">
         <Button isDisabled={busy} onClick={() => run('linkWorkOrder', { issueKey: issue, assetKey: assetKey.trim().toUpperCase() })}>Link drawings</Button>
         <Button isDisabled={busy} onClick={readDrawings}>Show linked drawings</Button>

@@ -1,7 +1,7 @@
 import Resolver from '@forge/resolver';
 import { isAssetKey } from '../assets/index.js';
 import { connector } from '../graph/app.js';
-import { clock } from '../demo/app.js';
+import { clock, demoMode } from '../demo/app.js';
 import { store } from '../storage/app.js';
 import { enqueueMigration } from '../storage/migration.js';
 import { adminDefine, canEdit, readIssue, requestGraph } from './define.js';
@@ -15,7 +15,7 @@ const isCsv = (value) => typeof value === 'string' && value.length > 0 && value.
 const isPdf = (value) => typeof value === 'string' && value.length <= 460_000 && /^[A-Za-z0-9+/]+={0,2}$/.test(value);
 const isText = (value) => typeof value === 'string' && value.length > 0 && value.length <= 2000;
 
-const admin = createAdmin({ store, connector, requestGraph, readIssue, canEdit, setUpDatabase: enqueueMigration, now: clock.now });
+const admin = createAdmin({ store, connector, requestGraph, readIssue, canEdit, setUpDatabase: enqueueMigration, demoMode, now: clock.now });
 const resolver = new Resolver();
 const define = adminDefine(clock.resolver(resolver));
 
@@ -26,6 +26,7 @@ define('setClock', { hours: Number.isInteger }, ({ hours }) => clock.move(hours)
 
 define('overview', {}, () => admin.overview());
 define('loadDemo', {}, () => admin.loadDemo());
+define('issueDemo', { revision: (value) => value === 'D' || value === 'E' }, (payload) => admin.issueDemo(payload));
 define('upload', { csv: isCsv }, ({ csv }) => admin.upload(csv));
 define('previewPdf', { pdf: isPdf, url: isText, assetKeys: isText }, (payload) => admin.previewPdf(payload));
 define('publish', {}, () => admin.publish());
