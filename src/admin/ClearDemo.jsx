@@ -63,7 +63,7 @@ export const ClearDemo = ({ call, isDisabled, onDone }) => {
               <Stack space="space.100">
                 <Text>This removes the demo drawings (from the Teamwork Graph too), assets and people, with the portal accounts linked to them. The clock goes back to real time.</Text>
                 <Text>{asking.length
-                  ? `These ${asking.length} work order(s) are on a demo asset and lose their work pack, gaps, field record and photos: ${asking.slice(0, 10).join(', ')}${asking.length > 10 ? ` and ${asking.length - 10} more` : ''}. If one of them is real work, cancel.`
+                  ? `These ${asking.length} work order(s) are on a demo asset and lose their work pack, gaps, field record and photos: ${asking.join(', ')}. If one of them is real work, cancel.`
                   : 'No work order is on a demo asset.'}</Text>
                 <Text>Your own drawings, people and records stay, and so do Jira work items and Confluence pages.</Text>
                 <Text>This cannot be undone.</Text>

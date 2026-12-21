@@ -138,7 +138,8 @@ export function createClear({ store, connector, fos, kvs, resetClock }) {
       }
     }
 
-    // Read again: this finds what failed and what was added meanwhile. Assets go last, because they mark the rest as demo.
+    // Read again: this finds what failed and what was added meanwhile. People and assets go only when
+    // nothing is left: a work order that stayed may name them, and the assets mark the rest as demo.
     const after = await plan();
     const left = [];
     // A panel opened before the register was saved can have written the drawings again.
@@ -147,7 +148,7 @@ export function createClear({ store, connector, fos, kvs, resetClock }) {
     const late = after.groups.filter((g) => !agreed.has(g.workOrder));
     if (after.groups.length) left.push(`Work orders on demo assets with records still there: ${listed([...new Set(after.groups.map((g) => g.workOrder))])}.`);
     if (late.length) left.push('Some of them were not on the list you confirmed.');
-    if (after.freePeople.length) {
+    if (!left.length && after.freePeople.length) {
       const people = after.people.body.people.filter((p) => !after.freePeople.includes(p));
       await store.save('people', 'main', { ...after.people.body, people }, after.people.version);
       removed.people = after.freePeople.length;
