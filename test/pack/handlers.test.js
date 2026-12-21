@@ -46,15 +46,16 @@ async function site({ demoMode = false, fresh = false, migrated = true, ...extra
   const api = { asUser: () => client('user'), asApp: () => client('app') };
   const store = createStore(sqliteSql({ migrated }));
   const clock = { at: '2026-12-22T08:30:00Z' };
+  const queued = [];
   if (!fresh) {
     await loadRegister(store, DEMO_REGISTER, '2026-12-22');
     await loadDemoPeople(store);
   }
-  const handlers = createPackHandlers({ api, route, store, pack: fire, demoMode, now: () => new Date(clock.at), ...extra });
+  const handlers = createPackHandlers({ api, route, store, pack: fire, demoMode, now: () => new Date(clock.at), checkEvidence: async (id) => { queued.push(id); }, ...extra });
   const open = () => handlers.load({ context });
   const assembled = () => handlers.saveDetails({ payload: details, context });
   const release = () => handlers.validate({ issue: { id: '10031', key: 'WO-31' }, user: { accountId: 'priya' } });
-  return { api, jira, store, clock, handlers, open, assembled, release, asked };
+  return { queued, api, jira, store, clock, handlers, open, assembled, release, asked };
 }
 
 const texts = (view) => view.result.blocks.map((b) => b.text).join(' | ');
@@ -422,8 +423,28 @@ test('a changed window reaches the open field record, survives a save made at th
   };
   await s.handlers.saveDetails({ payload: longer, context });
   let { body, version } = await s.store.get('evidence', 'WO-31');
-  assert.deepEqual([body.window.end, body.status, body.claims.attest.text], ['2026-12-22T18:00:00.000Z', 'submitted', 'kept']);
+  assert.deepEqual([body.window.end, body.status, body.claims.attest.text], ['2026-12-22T18:00:00.000Z', 'checking', 'kept']);
+  assert.deepEqual(s.queued, ['WO-31'], 'it was already waiting for review, so it is checked again');
   await save('evidence', 'WO-31', { ...body, status: 'accepted' }, version);
   await s.assembled();
   assert.equal((await s.store.get('evidence', 'WO-31')).body.window.end, '2026-12-22T18:00:00.000Z');
+});
+
+test('saving the details checks evidence again when the window moved during review, or when complete evidence was rejected', async () => {
+  const claims = Object.fromEntries(fire.recipes.restored.map((r) => [r.id, { itemId: r.id }]));
+  const { attest, ...partial } = claims;
+  const longer = { ...details, end: '2026-12-22 18:00' };
+  for (const [status, sent, payload, after] of [
+    ['submitted', claims, longer, 'checking'], ['submitted', claims, details, 'submitted'], ['open', {}, longer, 'open'],
+    ['rejected', claims, details, 'checking'], ['rejected', partial, longer, 'rejected'], ['returned', partial, longer, 'returned'],
+    ['checking', claims, details, 'checking'], ['accepted', claims, longer, 'accepted'],
+  ]) {
+    const s = await site();
+    await s.assembled();
+    const window = { start: '2026-12-22T10:00:00.000Z', end: '2026-12-22T16:00:00.000Z' };
+    await s.store.save('evidence', 'WO-31', { issueId: '10031', status, outcome: 'restored', window, timeZone: 'Europe/London', claims: sent }, 0);
+    await s.handlers.saveDetails({ payload, context });
+    assert.equal((await s.store.get('evidence', 'WO-31')).body.status, after, `${status} ${payload.end}`);
+    assert.deepEqual(s.queued, after === 'checking' ? ['WO-31'] : [], `${status} ${payload.end}`);
+  }
 });

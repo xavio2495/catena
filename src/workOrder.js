@@ -19,16 +19,26 @@ export async function findRecord(store, issueId, key) {
 }
 
 // The open field record follows the work window; an accepted one keeps the window it was judged on.
+// Evidence waiting for review is checked again on a new window. So is complete evidence the check rejected, even on
+// the same window: once every item is locked, nobody could send anything to start a check.
 // A running check or a submission may save first, so this reads again instead of overwriting it.
-export async function moveWindow(store, issueId, key, { window, timeZone }) {
+// Returns the id of a record that needs a check, or null.
+export async function moveWindow(store, issueId, key, { window, timeZone }, { recipes, at }) {
   for (let tries = 5; ; tries--) {
     const found = await findRecord(store, issueId, key);
-    if (!found || found.body.status === 'accepted') return;
-    const { window: old, timeZone: oldZone } = found.body;
-    if (old?.start === window.start && old?.end === window.end && oldZone === timeZone) return;
+    if (!found || found.body.status === 'accepted') return null;
+    const { window: old, timeZone: oldZone, status, claims, outcome } = found.body;
+    const moved = old?.start !== window.start || old?.end !== window.end || oldZone !== timeZone;
+    const complete = (recipes[outcome] ?? []).every((d) => d.required === false || claims?.[d.id]);
+    const again = (status === 'submitted' && moved) || (status === 'rejected' && complete);
+    // Asking twice for a running check does no harm, and repairs one that was never queued.
+    if (!moved && !again) return status === 'checking' ? found.id : null;
+    const next = {
+      ...found.body, window: { start: window.start, end: window.end }, timeZone, ...(again ? { status: 'checking', checkingAt: at } : {}),
+    };
     try {
-      await store.save('evidence', found.id, { ...found.body, window: { start: window.start, end: window.end }, timeZone }, found.version);
-      return;
+      await store.save('evidence', found.id, next, found.version);
+      return next.status === 'checking' ? found.id : null;
     } catch (error) {
       if (!(error instanceof ConflictError) || tries <= 1) throw error;
     }

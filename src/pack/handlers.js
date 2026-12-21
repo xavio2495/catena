@@ -26,7 +26,7 @@ const within = (ms, work) => {
 };
 
 export function createPackHandlers({
-  api, route, store, pack, connector, readGraph, demoMode, graphTimeout = 9000, now = () => new Date(),
+  api, route, store, pack, connector, readGraph, checkEvidence, demoMode, graphTimeout = 9000, now = () => new Date(),
 }) {
   const procedureRule = pack.documents.find((d) => d.kind === 'procedure');
   const authorise = createIssueAccess({ api, route });
@@ -180,7 +180,8 @@ export function createPackHandlers({
       const next = { ...doc, drawings, details: { ...details, updatedAt: unchanged ? updatedAt : now().toISOString() }, snapshot: null };
       const saved = await store.save('pack', who.issueId, next, version);
       // Also when nothing changed, so saving again repairs a record that was missed.
-      await moveWindow(store, who.issueId, who.issueKey, details);
+      const recheck = await moveWindow(store, who.issueId, who.issueKey, details, { recipes: pack.recipes, at: now().toISOString() });
+      if (recheck) await checkEvidence(recheck);
       return assemble(who, next, saved);
     },
 
