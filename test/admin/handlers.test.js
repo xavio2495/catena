@@ -6,10 +6,13 @@ import { findAsset } from '../../src/assets/index.js';
 import { DEMO_REV_D } from '../../src/demo/register.js';
 import { createConnector } from '../../src/graph/connector.js';
 
-function setup({ writeOk = true, editable = true } = {}) {
+function setup({ writeOk = true, editable = true, noTable = false } = {}) {
   const docs = new Map();
   const store = {
-    get: async (kind, id) => docs.get(`${kind}/${id}`) ?? null,
+    get: async (kind, id) => {
+      if (noTable) throw new Error('no table');
+      return docs.get(`${kind}/${id}`) ?? null;
+    },
     save: async (kind, id, body, version) => void docs.set(`${kind}/${id}`, { body, version: version + 1 }),
     list: async () => ({ items: [], truncated: false }),
   };
@@ -29,8 +32,9 @@ function setup({ writeOk = true, editable = true } = {}) {
   const connector = createConnector({
     kvs, graph, register: async () => (await store.get('register', 'main'))?.body.drawings ?? [],
   });
-  const admin = createAdmin({ store, connector, canEdit: async () => editable });
-  return { store, connector, admin, written };
+  const queued = [];
+  const admin = createAdmin({ store, connector, canEdit: async () => editable, setUpDatabase: async () => queued.push(1) });
+  return { store, connector, admin, written, queued };
 }
 
 test('demo load, link to CV-3, then Rev D republishes Rev C as superseded', async () => {
@@ -43,7 +47,9 @@ test('demo load, link to CV-3, then Rev D republishes Rev C as superseded', asyn
   await admin.upload(DEMO_REV_D);
   assert.match(written.get('FP-201 Rev C').displayName, /\[superseded\]/);
   assert.equal((await connector.status()).count, 13);
-  assert.ok((await admin.overview()).checklist.every((line) => line.ok));
+  const { checklist } = await admin.overview();
+  assert.ok(checklist.every((line) => line.ok !== false));
+  assert.equal(checklist.filter((line) => line.ok === null).length, 2);
 });
 
 test('a failed graph write keeps the register and says so', async () => {
@@ -70,4 +76,15 @@ test('demo load adds people and refuses a register that holds real drawings', as
   await real.admin.upload('number,title,revision,status,issued date,url,asset keys\nA-1,Plan,A,issued,2025-01-01,https://drawings.acme.test/a1,CV-9');
   await assert.rejects(real.admin.loadDemo(), Refused);
   assert.equal(await real.store.get('people', 'main'), null);
+});
+
+test('a missing table queues the setup and is never shown as ready', async () => {
+  const { admin, queued } = setup({ noTable: true });
+  const overview = await admin.overview();
+  assert.equal(overview.settingUp, true);
+  assert.equal(queued.length, 1);
+  assert.equal(overview.checklist[0].ok, false);
+  const ready = setup();
+  assert.equal((await ready.admin.overview()).settingUp, false);
+  assert.equal(ready.queued.length, 0);
 });

@@ -22,6 +22,13 @@ modules:
       render: native
       resolver:
         function: pack-resolver
+  jira:projectPage:
+    - key: catena-desk
+      title: Catena desk
+      resource: desk-ui
+      render: native
+      resolver:
+        function: desk-resolver
   jira:adminPage:
     - key: catena-admin
       title: Catena setup
@@ -51,11 +58,18 @@ modules:
         - company-managed
         - team-managed
   jiraServiceManagement:portalRequestDetailPanel:
+    - key: catena-evidence
+      title: Work evidence
+      resource: portal-evidence
+      resolver:
+        function: portal-resolver
+      unlicensedAccess:
+        - customer
     - key: catena-phone-probe
       title: Catena phone probe
       resource: portal-probe
       resolver:
-        function: portal-resolver
+        function: portal-phone-resolver
       unlicensedAccess:
         - customer
   trigger:
@@ -67,14 +81,27 @@ modules:
       function: migration-enqueue
       events:
         - avi:forge:installed:app
+        - avi:forge:upgraded:app
+    - key: catena-transitions
+      function: issue-updated
+      events:
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
   scheduledTrigger:
     - key: migration-hourly
       function: migration-enqueue
+      interval: hour
+    - key: gap-sweep-hourly
+      function: gap-sweep
       interval: hour
   consumer:
     - key: migration-consumer
       queue: schema-migration
       function: migration-run
+    - key: evidence-consumer
+      queue: evidence-checks
+      function: evidence-check
   objectStore:
     - key: fos
       storageClass: standard
@@ -82,6 +109,17 @@ modules:
     - key: main
       engine: mysql
   function:
+    - key: desk-resolver
+      handler: index.deskResolver
+    - key: gap-sweep
+      handler: index.sweepGaps
+    - key: issue-updated
+      handler: index.onIssueUpdated
+    - key: portal-phone-resolver
+      handler: portal/index.probeResolver
+    - key: evidence-check
+      handler: portal/index.evidenceConsumer
+      timeoutSeconds: 900
     - key: pack-resolver
       handler: index.packResolver
     - key: release-validator
@@ -104,6 +142,10 @@ modules:
     - key: probe-validator
       handler: index.validateTransition
 resources:
+  - key: desk-ui
+    path: src/desk/page.jsx
+  - key: portal-evidence
+    path: static/portal/build
   - key: pack-ui
     path: src/pack/ui.jsx
   - key: admin-ui
@@ -111,7 +153,7 @@ resources:
   - key: probe-ui
     path: src/probe/ui.jsx
   - key: portal-probe
-    path: static/portal/build
+    path: static/portal/build-probe
 permissions:
   scopes:
     - read:object:jira
@@ -121,6 +163,7 @@ permissions:
     - read:graph:design:external
     - read:graph:issue:jira
     - read:jira-work
+    - read:jira-user
     - read:servicedesk-request
     - write:servicedesk-request
     - read:cmdb-schema:jira
@@ -129,6 +172,6 @@ permissions:
 app:
   runtime:
     name: nodejs24.x
-    memoryMB: 256
+    memoryMB: 1024
     architecture: arm64
   id: ari:cloud:ecosystem::app/57328dee-7112-4d75-8228-ce005f67a10f

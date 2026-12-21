@@ -7,7 +7,7 @@ import { loadRegister } from '../register/loadRegister.js';
 import { Refused } from './guards.js';
 
 // Every handler here runs only after the caller was confirmed as a Jira administrator.
-export function createAdmin({ store, connector, requestGraph, readIssue, canEdit, now = () => new Date() }) {
+export function createAdmin({ store, connector, requestGraph, readIssue, canEdit, setUpDatabase, now = () => new Date() }) {
   // shortcut: dates are UTC, so a site ahead of UTC cannot load a drawing issued "today" for a few hours
   const today = () => now().toISOString().slice(0, 10);
   const drawings = async () => (await store.get('register', 'main'))?.body.drawings ?? [];
@@ -23,15 +23,24 @@ export function createAdmin({ store, connector, requestGraph, readIssue, canEdit
     const connection = await connector.status();
     let register = null;
     let asset = null;
+    let settingUp = false;
     try {
       register = await drawings();
       asset = await findAsset(store, DEMO_ASSETS[0].key);
     } catch (error) {
-      console.error('Overview read failed', { name: error.name });
+      console.error('Overview read failed', { name: error.name, code: error.code });
+      try {
+        await setUpDatabase();
+        settingUp = true;
+      } catch (queueError) {
+        console.error('Database setup could not be queued', { name: queueError.name });
+      }
     }
+    // ok is null where the app cannot tell, so the line is never shown as done.
     const check = (label, ok, fix) => ({ label, ok, fix: ok ? null : fix });
     return {
       connection,
+      settingUp,
       drawings: register?.length ?? null,
       superseded: register?.filter((d) => d.status === 'superseded').length ?? null,
       assetSource: ASSET_SOURCE,
@@ -41,6 +50,8 @@ export function createAdmin({ store, connector, requestGraph, readIssue, canEdit
         check('Drawing register loaded', Boolean(register?.length), 'Use "Load demo site" or upload a register CSV'),
         check('Register written to the graph', Boolean(connection?.count) && !connection.error, 'Use "Write register to graph"'),
         check('Demo assets indexed', asset?.state === 'found', 'Use "Load demo site" (demo only)'),
+        check('Workflow validator added', null, 'In the workflow, add "Catena: release to field" to the release transition'),
+        check('Request type present', null, 'The service project needs a request type for work orders'),
       ],
     };
   }

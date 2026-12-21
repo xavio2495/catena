@@ -10,3 +10,4 @@ node_modules/
 .worktrees/
 
 static/*/build/
+static/*/build-probe/
