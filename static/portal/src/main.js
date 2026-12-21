@@ -53,14 +53,16 @@ function fileInput(accept, capture) {
   return input;
 }
 
-// Demo only: stand-ins for a site photo, made from this record's own tag.
+// Demo only: stand-ins for a site photo. Each needs this record's tag to exist, so no printer is needed.
 async function sampleFile(kind) {
+  const tag = await invoke('printTag');
+  data.tagPrinted = true;
+  $('sendMessage').textContent = '';
   if (kind === 'reused') {
     const bytes = Uint8Array.from(atob(reusedSample.split(',')[1]), (c) => c.charCodeAt(0));
     return new File([bytes], 'sample-reused.jpg', { type: 'image/jpeg' });
   }
-  const nonce = kind === 'good' ? (await invoke('printTag')).nonce : '0000000000';
-  data.tagPrinted = true;
+  const nonce = kind === 'good' ? tag.nonce : '0000000000';
   const image = samplePixels(crypto.getRandomValues(new Uint32Array(1))[0], 1600, 1200, nonce);
   const canvas = el('canvas', { width: image.width, height: image.height });
   canvas.getContext('2d').putImageData(new ImageData(image.data, image.width, image.height), 0, 0);
