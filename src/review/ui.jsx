@@ -109,6 +109,12 @@ const Gap = ({ gap, canEdit, run, busy, time }) => {
   );
 };
 
+// The section is longer than the screen, so a refusal shows in the part whose button caused it.
+const PLACE = {
+  openFieldRecord: 'review', setOutcome: 'review', decide: 'review', returnRevision: 'review', close: 'review',
+  attest: 'gaps', addReading: 'gaps', addEvent: 'gaps', takeOver: 'gaps', openGap: 'gaps', fieldChange: 'updates',
+};
+
 export const ReviewSection = ({ drawings, timeZone }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -123,25 +129,27 @@ export const ReviewSection = ({ drawings, timeZone }) => {
     setBusy(true);
     try {
       const reply = await invoke(name, payload);
-      setError(reply.error ?? null);
+      setError(reply.error ? { name, text: reply.error } : null);
       // After a refusal the screen is read again, so it never shows something that has since changed.
       setData(reply.error ? await invoke('reviewLoad') : reply);
     } catch (e) {
-      setError(e.message || 'That did not work. Reload the page.');
+      setError({ name, text: e.message || 'That did not work. Reload the page.' });
     }
     setBusy(false);
   };
   useEffect(() => { run('reviewLoad'); }, []);
 
-  if (!data) return <Text>{error ?? 'Loading the review...'}</Text>;
+  if (!data) return <Text>{error?.text ?? 'Loading the review...'}</Text>;
   const { record, canEdit } = data;
   const canReview = canEdit && record?.status === 'submitted';
   const own = data.gaps.filter((g) => g.own);
   const closed = record?.status === 'accepted';
   const time = (text) => siteTimes(text, timeZone);
+  const problem = (place) => (error && (PLACE[error.name] ?? 'top') === place
+    ? <SectionMessage appearance="error"><Text>{error.text}</Text></SectionMessage> : null);
   return (
     <Stack space="space.200">
-      {error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : null}
+      {problem('top')}
       {data.truncated ? <SectionMessage appearance="warning"><Text>Not every record could be listed.</Text></SectionMessage> : null}
       {canEdit && (data.people || []).length ? (
         <Stack space="space.100">
@@ -212,6 +220,7 @@ export const ReviewSection = ({ drawings, timeZone }) => {
           onChange={(o) => run('openFieldRecord', { outcome: o.value })}
         />
       ) : null}
+      {problem('review')}
 
       <Heading size="small">Gaps on the asset</Heading>
       {closed && own.some((g) => !g.unfinished) ? (
@@ -224,6 +233,7 @@ export const ReviewSection = ({ drawings, timeZone }) => {
             {g.canTakeOver ? <TakeOver gapId={g.id} run={run} busy={busy} /> : null}
           </Stack>
         ) : <Gap key={g.id} gap={g} canEdit={canEdit} run={run} busy={busy} time={time} />)) : <Text>None open.</Text>}
+      {problem('gaps')}
       {canEdit && !closed ? (
         <Stack space="space.100">
           <Select placeholder="Gap type" value={type} onChange={setType} options={options(data.gapTypes, labelOf)} />
@@ -255,6 +265,7 @@ export const ReviewSection = ({ drawings, timeZone }) => {
           </Inline>
         </Stack>
       ) : null}
+      {problem('updates')}
     </Stack>
   );
 };
