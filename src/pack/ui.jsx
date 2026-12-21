@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, SectionMessage, Stack, Text, TextArea, Textfield, User,
+  Box, Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, Stack, Tab, TabList, TabPanel, Tabs, Text, TextArea, Textfield, User, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
-import { ReviewSection } from '../review/ui.jsx';
+import { EvidenceTab, GapsTab, useReview } from '../review/ui.jsx';
 import { NotifyList } from '../desk/NotifyList.jsx';
 import { DemoBanner } from '../demo/Banner.jsx';
 import { DrawingLink } from '../demo/DrawingLink.jsx';
@@ -11,13 +11,16 @@ import { demoDetails } from '../demo/details.js';
 import { labelOf } from '../rules/label.js';
 import { STATE_LABEL } from '../rules/release.js';
 import { siteTimes } from '../rules/time.js';
+import { Problem, Reveal, Row, Small } from '../ui/parts.jsx';
+import { Chain, Lines } from './Chain.jsx';
+import { chainOf } from './chain.js';
 
-const STATE = { found: 'success', none: 'default', stale: 'moved', 'not-connected': 'removed' };
-const VERDICT = {
-  pass: ['success', 'Ready to release'],
-  overridden: ['warning', 'Released by override'],
-  blocked: ['error', 'Release is blocked'],
-};
+const GRAPH = { found: 'success', none: 'default', stale: 'moved', 'not-connected': 'removed' };
+const TABS = ['pack', 'evidence', 'gaps', 'details'];
+const SIMULATED = ['the second person who approves', 'a second reviewer, when you review your own evidence'];
+
+const verdict = (tone) => xcss({ backgroundColor: `color.background.${tone}`, borderRadius: 'radius.small', padding: 'space.150' });
+const VERDICT = { success: verdict('success'), warning: verdict('warning'), danger: verdict('danger') };
 
 const Field = ({ id, label, value, onChange, placeholder }) => (
   <Stack>
@@ -26,7 +29,7 @@ const Field = ({ id, label, value, onChange, placeholder }) => (
   </Stack>
 );
 
-const Details = ({ data, run, busy }) => {
+const Details = ({ data, run, busy, problem }) => {
   const saved = data.details;
   const [form, setForm] = useState({
     assetKey: saved?.assetKey ?? '',
@@ -35,6 +38,12 @@ const Details = ({ data, run, busy }) => {
     timeZone: saved?.timeZone ?? '',
     people: saved?.people ?? [],
   });
+  // What the form was filled in from. Saving is refused when someone else has saved since.
+  const [opened, setOpened] = useState(saved?.updatedAt ?? null);
+  const save = async () => {
+    const reply = await run('saveDetails', { ...form, updatedAt: opened });
+    if (reply) setOpened(reply.details.updatedAt);
+  };
   // The text fields keep their own text, so filling them in means drawing them again.
   const [fills, setFills] = useState(0);
   const [fillError, setFillError] = useState(null);
@@ -50,189 +59,215 @@ const Details = ({ data, run, busy }) => {
     }
   };
   return (
-    <Stack space="space.100">
-      <Heading size="small">Work order details</Heading>
-      {data.demoMode ? (
-        <Stack space="space.050">
-          <Inline><Button isDisabled={busy} onClick={fill}>Fill in demo details</Button></Inline>
-          <Text>{fillError ?? 'Demo: fills in asset CV-3, one technician, one fire watch and a 24 hour window from now. Nothing is saved until you press Save.'}</Text>
-        </Stack>
-      ) : null}
-      <Field key={`asset-${fills}`} id="asset" label="Asset key" placeholder="CV-3" value={form.assetKey} onChange={set('assetKey')} />
-      <Field key={`start-${fills}`} id="start" label="Start (site time)" placeholder="YYYY-MM-DD HH:MM" value={form.start} onChange={set('start')} />
-      <Field key={`end-${fills}`} id="end" label="End (site time)" placeholder="YYYY-MM-DD HH:MM" value={form.end} onChange={set('end')} />
-      <Field key={`zone-${fills}`} id="zone" label="Site time zone" placeholder="Europe/London" value={form.timeZone} onChange={set('timeZone')} />
-      <Label labelFor="people">People</Label>
-      {data.choices.length ? (
-        <CheckboxGroup
-          name="people"
-          options={data.choices.map((p) => ({ value: p.id, label: `${p.name} (${labelOf(p.role)})` }))}
-          value={form.people}
-          onChange={set('people')}
-        />
-      ) : <Text>There are no contractor records yet. A Jira administrator can add them on the Catena setup page.</Text>}
-      <Inline>
-        <Button isDisabled={busy} onClick={() => run('saveDetails', { ...form, updatedAt: saved?.updatedAt ?? null })}>Save and assemble</Button>
+    <Stack space="space.150">
+      <Field key={`asset-${fills}`} id="asset" label="Asset" placeholder="CV-3" value={form.assetKey} onChange={set('assetKey')} />
+      <Field key={`start-${fills}`} id="start" label="Start, site time" placeholder="YYYY-MM-DD HH:MM" value={form.start} onChange={set('start')} />
+      <Field key={`end-${fills}`} id="end" label="End, site time" placeholder="YYYY-MM-DD HH:MM" value={form.end} onChange={set('end')} />
+      <Field key={`zone-${fills}`} id="zone" label="Time zone" placeholder="Europe/London" value={form.timeZone} onChange={set('timeZone')} />
+      <Stack>
+        <Label labelFor="people">People</Label>
+        {data.choices.length ? (
+          <CheckboxGroup
+            name="people"
+            options={data.choices.map((p) => ({ value: p.id, label: `${p.name}, ${labelOf(p.role)}` }))}
+            value={form.people}
+            onChange={set('people')}
+          />
+        ) : <Text>No contractor records yet. A Jira administrator adds them on the Catena setup page.</Text>}
+      </Stack>
+      <Problem text={problem ?? fillError} />
+      <Inline space="space.100" rowSpace="space.100" shouldWrap>
+        <Button appearance="primary" isDisabled={busy} onClick={save}>Save and assemble</Button>
+        {data.demoMode ? <Button appearance="subtle" isDisabled={busy} onClick={fill}>Fill in demo details</Button> : null}
       </Inline>
     </Stack>
   );
 };
 
-const Override = ({ result, run, busy }) => {
+const Override = ({ result, run, busy, problem }) => {
   const [reason, setReason] = useState('');
   return (
-    <Stack space="space.100">
-      <Label labelFor="reason">Override reason (admin, recorded with your name)</Label>
-      <TextArea id="reason" defaultValue={reason} onChange={(e) => setReason(e.target.value)} />
-      <Inline>
-        <Button
-          appearance="warning"
-          isDisabled={busy || !reason.trim()}
-          onClick={() => run('override', { reason, covers: result.blocks.map((b) => b.key) })}
-        >
-          Override the problems listed above
-        </Button>
-      </Inline>
-    </Stack>
+    <Reveal label="Override...">
+      {(close) => (
+        <Stack space="space.100">
+          <Label labelFor="reason">Reason, recorded with your name</Label>
+          <TextArea id="reason" defaultValue={reason} onChange={(e) => setReason(e.target.value)} />
+          <Problem text={problem} />
+          <Inline>
+            <Button
+              appearance="warning"
+              isDisabled={busy || !reason.trim()}
+              onClick={async () => { if (await run('override', { reason, covers: result.blocks.map((b) => b.key) })) close(); }}
+            >
+              Override the problems listed above
+            </Button>
+          </Inline>
+        </Stack>
+      )}
+    </Reveal>
   );
 };
 
-const Sources = ({ data, run, busy, time }) => {
-  const state = Object.fromEntries(data.result.sources.map((s) => [s.link, s]));
-  const head = (link, title) => (
-    <Stack>
-      <Inline space="space.100" alignBlock="center" shouldWrap>
-        <Heading size="small">{title}</Heading>
-        <Lozenge appearance={STATE[state[link]?.state]}>{STATE_LABEL[state[link]?.state] ?? 'not checked'}</Lozenge>
-      </Inline>
-      {state[link]?.source ? <Text>{time(`Source: ${state[link].source}${state[link].at ? `, ${state[link].at}` : ''}`)}</Text> : null}
-    </Stack>
-  );
-  // Offered only when the source was read in full; the server checks again.
-  const drop = (kind, id) => (data.canEdit && state[kind]?.state === 'found' ? (
-    <Stack space="space.050">
-      <Text>{kind === 'procedure' ? 'This page was not found. It may have been renamed or deleted.' : 'No revision of this drawing is issued now.'}</Text>
-      <Inline><Button isDisabled={busy} onClick={() => run('dropLink', { kind, id })}>Drop this link</Button></Inline>
-    </Stack>
-  ) : null);
-  return (
-    <Stack space="space.100">
-      {head('drawings', 'Drawings')}
-      {data.drawings.map((d) => (
-        <DrawingLink key={d.number} url={d.url} label={[`${d.number} Rev ${d.revision}`, d.title].filter(Boolean).join(', ')} issuedDate={d.issuedDate}>
-          {data.canEdit && d.currentRevision && d.currentRevision !== d.revision ? (
-            <Button isDisabled={busy} onClick={() => run('swapDrawing', { number: d.number })}>{`Swap to Rev ${d.currentRevision}`}</Button>
-          ) : d.currentRevision ? null : drop('drawings', d.number.toUpperCase())}
-        </DrawingLink>
-      ))}
-      {head('procedure', 'Procedure')}
-      {data.procedure.map((p) => (
-        <Stack key={p.id} space="space.050">
-          {p.url ? <Link href={p.url} openNewTab>{p.name}</Link> : <Text>{p.name}</Text>}
-          <Text>{`linked version ${p.linkedVersion ?? '?'}`}</Text>
-          {data.canEdit && p.currentVersion && p.currentVersion !== p.linkedVersion ? (
-            <Inline><Button isDisabled={busy} onClick={() => run('relinkProcedure', { id: p.id })}>{`Link version ${p.currentVersion}`}</Button></Inline>
-          ) : null}
-          {p.currentVersion ? null : drop('procedure', p.id)}
-        </Stack>
-      ))}
-      {data.dropped.map((d) => (
-        <Stack key={`${d.id}-${d.at}`}>
-          <Text>{time(`Link dropped on ${d.at}: ${d.label}`)}</Text>
-          <User accountId={d.by} />
-        </Stack>
-      ))}
-      {head('people', 'People')}
-      {data.people.map((p) => <Text key={p.id}>{`${p.name}, ${labelOf(p.role)}`}</Text>)}
-      {head('gaps', 'Open gaps on the asset')}
-    </Stack>
-  );
-};
-
-// Shown beside the pack, never part of the verdict.
-const GraphReadBack = ({ pack, time }) => {
+// Read after the pack is on screen and kept apart from it, so it never holds up the verdict or changes it.
+const useGraph = (data) => {
   const [graph, setGraph] = useState(null);
   const [reads, setReads] = useState(0);
+  // Only a change to the linked drawings can change what the graph shows.
+  const linked = data?.details ? JSON.stringify([data.details.assetKey, data.drawings.map((d) => [d.number, d.revision])]) : null;
   useEffect(() => {
+    if (!linked) return undefined;
     let current = true;
     setGraph(null);
     invoke('graph')
       .catch(() => ({ state: 'not-connected', items: [], error: 'The graph could not be read.' }))
       .then((reply) => { if (current) setGraph(reply); });
     return () => { current = false; };
-  }, [pack, reads]);
+  }, [linked, reads]);
+  return { graph, again: () => setReads((n) => n + 1) };
+};
 
-  if (!graph) return <Text>Reading the drawing links from the Teamwork Graph...</Text>;
+const Graph = ({ graph, again, time }) => (
+  <Stack space="space.075">
+    <Row>
+      <Heading as="h3" size="xsmall">Teamwork Graph</Heading>
+      <Lozenge appearance={GRAPH[graph?.state] ?? 'default'}>{graph ? STATE_LABEL[graph.state] ?? graph.state : 'reading'}</Lozenge>
+    </Row>
+    {(graph?.items ?? []).map((d) => <DrawingLink key={d.id} url={d.url} label={d.displayName} />)}
+    {[graph?.writeError, graph?.error].filter(Boolean).map((e) => <Text key={e}>{e}</Text>)}
+    {graph ? <Small>{time([graph.source ?? 'Catena register', graph.at, 'not part of the release check'].filter(Boolean).join(', '))}</Small> : null}
+    {graph && graph.state !== 'found' ? <Inline><Button spacing="compact" onClick={again}>Read again</Button></Inline> : null}
+  </Stack>
+);
+
+const Linked = ({ title, source, time, children }) => (
+  <Stack space="space.075">
+    <Heading as="h3" size="xsmall">{title}</Heading>
+    {children}
+    <Small>{time([source?.source, source?.at, STATE_LABEL[source?.state] ?? 'not checked'].filter(Boolean).join(', '))}</Small>
+  </Stack>
+);
+
+const PackTab = ({ data, graph, again, run, busy, time, problem }) => {
+  const source = Object.fromEntries(data.result.sources.map((s) => [s.link, s]));
   return (
-    <Stack space="space.100">
-      <Inline space="space.100" alignBlock="center" shouldWrap>
-        <Heading size="small">Teamwork Graph links</Heading>
-        <Lozenge appearance={STATE[graph.state]}>{STATE_LABEL[graph.state] ?? graph.state}</Lozenge>
-      </Inline>
-      <Text>{time(`Source: ${graph.source ?? 'Catena register'}${graph.at ? `, ${graph.at}` : ''}. This does not change the release result.`)}</Text>
-      {[graph.writeError, graph.error].filter(Boolean).map((e) => <Text key={e}>{e}</Text>)}
-      {graph.items.map((d) => <DrawingLink key={d.id} url={d.url} label={d.displayName} />)}
-      {graph.state === 'found' || !pack.details ? null : (
-        <Stack space="space.050">
-          <Text>New links can take a moment to appear in the graph.</Text>
-          <Inline><Button onClick={() => setReads((n) => n + 1)}>Read again</Button></Inline>
-        </Stack>
-      )}
+    <Stack space="space.250">
+      {data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} problem={problem} /> : null}
+      <Linked title="Drawings" source={source.drawings} time={time}>
+        {data.drawings.map((d) => (
+          <DrawingLink key={d.number} url={d.url} label={[`${d.number} Rev ${d.revision}`, d.title].filter(Boolean).join(', ')} issuedDate={d.issuedDate} />
+        ))}
+      </Linked>
+      <Linked title="Procedure" source={source.procedure} time={time}>
+        {data.procedure.map((p) => (
+          <Stack key={p.id}>
+            {p.url ? <Link href={p.url} openNewTab>{p.name}</Link> : <Text>{p.name}</Text>}
+            <Small>{`version ${p.linkedVersion ?? '?'}`}</Small>
+          </Stack>
+        ))}
+      </Linked>
+      <Linked title="People" source={source.people} time={time}>
+        {data.people.map((p) => <Text key={p.id}>{`${p.name}, ${labelOf(p.role)}`}</Text>)}
+      </Linked>
+      <Graph graph={graph} again={again} time={time} />
+      {data.override || data.dropped.length || data.assembledAt ? (
+        <Reveal label="History" closeLabel="Hide history">
+          <Stack space="space.100">
+            {data.assembledAt ? <Stack><Text>{time(`Assembled ${data.assembledAt}`)}</Text><User accountId={data.assembledBy} /></Stack> : null}
+            {data.override ? <Stack><Text>{time(`Override ${data.override.at}: ${data.override.reason}`)}</Text><User accountId={data.override.by} /></Stack> : null}
+            {data.dropped.map((d) => (
+              <Stack key={`${d.id}-${d.at}`}><Text>{time(`Link dropped ${d.at}: ${d.label}`)}</Text><User accountId={d.by} /></Stack>
+            ))}
+          </Stack>
+        </Reveal>
+      ) : null}
     </Stack>
   );
 };
 
 const App = () => {
   const [data, setData] = useState(null);
+  const [demo, setDemo] = useState(null);
+  const [evidence, setEvidence] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(true);
+  const [tab, setTab] = useState('pack');
 
   const run = async (name, payload = {}) => {
     setBusy(true);
+    let done = null;
     try {
       const reply = await invoke(name, payload);
-      setError(reply.error ?? null);
-      if (!reply.error) setData(reply);
+      setError(reply.error ? { name, text: reply.error } : null);
+      // Before the pack itself, or the demo button would ask for its status again.
+      if (reply.demo) setDemo(reply.demo);
+      if (Object.hasOwn(reply, 'evidence')) setEvidence(reply.evidence);
+      if (!reply.error) {
+        setData(reply);
+        done = reply;
+      }
     } catch (e) {
-      setError(e.message || 'The pack could not be loaded. Reload the page.');
+      setError({ name, text: e.message || 'The pack could not be loaded. Reload the page.' });
     }
     setBusy(false);
+    return done;
   };
   useEffect(() => { run('load'); }, []);
+  const { graph, again } = useGraph(data);
+  const onReview = tab === 'evidence' || tab === 'gaps';
+  // Closing work or moving a gap can change the verdict above the tabs.
+  const review = useReview({ wanted: Boolean(data?.details) && onReview, version: data?.details?.updatedAt, onVerdict: () => run('load') });
 
-  if (!data) return <Text>{error ?? 'Assembling the pack...'}</Text>;
-  const [appearance, title] = VERDICT[data.result.verdict];
+  if (!data) return error ? <Problem text={error.text} /> : <Text>Assembling the pack...</Text>;
   const time = (text) => siteTimes(text, data.details?.timeZone);
-  const details = data.canEdit ? <Details data={data} run={run} busy={busy} /> : null;
+  const problem = (...names) => (error && names.includes(error.name) ? error.text : null);
+  const badge = <DemoBanner status={demo} simulated={SIMULATED} timeZone={data.details?.timeZone} />;
+  const form = <Details data={data} run={run} busy={busy} problem={problem('saveDetails')} />;
+
+  if (!data.details) {
+    return (
+      <Stack space="space.200">
+        <Row><Heading as="h2" size="small">{data.canEdit ? 'Add the work details' : 'No work details yet'}</Heading>{badge}</Row>
+        <Problem text={problem('load')} />
+        {data.canEdit ? form : <Text>Someone who can edit this work order has to add them.</Text>}
+      </Stack>
+    );
+  }
+
+  const { title, tone, general, rows } = chainOf(data);
+  const waiting = review.data ? review.data.record?.status : evidence;
+  const fix = (f) => (f.tab ? setTab(f.tab) : run(f.call, f.payload));
+  const lines = { time, busy, fix, canEdit: data.canEdit };
   return (
     <Stack space="space.200">
-      {error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : null}
-      <DemoBanner simulated={['the second person who approves', 'a second reviewer, when you review your own evidence']} timeZone={data.details?.timeZone} />
-      <SectionMessage appearance={appearance} title={title}>
-        {data.result.blocks.map((b) => <Text key={b.id}>{time(b.text)}</Text>)}
-        {data.result.warnings.map((w) => <Text key={w.id}>{time(`Check: ${w.text}`)}</Text>)}
-      </SectionMessage>
-      {data.approvalUnread ? <Text>The approval could not be read just now, so the last reading is shown. Open the pack again in a minute.</Text> : null}
-      {data.details ? null : details}
-      {data.override ? (
-        <Stack>
-          <Text>{`Last override, ${time(data.override.at)}: ${data.override.reason}`}</Text>
-          <User accountId={data.override.by} />
-        </Stack>
+      <Box xcss={VERDICT[tone]}>
+        <Row><Heading as="h2" size="small">{title}</Heading>{badge}</Row>
+      </Box>
+      {general.length ? <Stack space="space.075"><Lines lines={general} {...lines} /></Stack> : null}
+      <Chain rows={rows} {...lines} />
+      <Problem text={problem('load', 'swapDrawing', 'relinkProcedure', 'dropLink')} />
+      {data.canEdit && waiting === 'submitted' && tab !== 'evidence' ? (
+        <Row><Text weight="medium">Evidence to review</Text><Button spacing="compact" onClick={() => setTab('evidence')}>Review</Button></Row>
       ) : null}
-      {data.assembledAt ? (
-        <Stack>
-          <Text>{time(`Assembled ${data.assembledAt} by`)}</Text>
-          <User accountId={data.assembledBy} />
-        </Stack>
-      ) : null}
-      <Sources data={data} run={run} busy={busy} time={time} />
-      <GraphReadBack pack={data} time={time} />
-      {data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} /> : null}
-      {/* Loaded again when the details change: its gaps and people depend on them. */}
-      <ReviewSection key={data.details?.updatedAt} drawings={data.drawings} timeZone={data.details?.timeZone} />
-      <NotifyList timeZone={data.details?.timeZone} />
-      {data.details ? details : null}
+      {waiting === 'unknown' ? <Text>Could not check for new evidence. Open the Evidence tab.</Text> : null}
+      <Tabs id="catena-pack" selected={TABS.indexOf(tab)} onChange={(i) => setTab(TABS[i])}>
+        <TabList><Tab>Pack</Tab><Tab>Evidence</Tab><Tab>Gaps</Tab><Tab>Details</Tab></TabList>
+        <TabPanel><PackTab data={data} graph={graph} again={again} run={run} busy={busy} time={time} problem={problem('override')} /></TabPanel>
+        <TabPanel><EvidenceTab review={review} time={time} /></TabPanel>
+        <TabPanel>
+          <Stack space="space.300">
+            <GapsTab review={review} drawings={data.drawings} time={time} />
+            <NotifyList visible={tab === 'gaps'} timeZone={data.details.timeZone} />
+          </Stack>
+        </TabPanel>
+        <TabPanel>
+          {data.canEdit ? form : (
+            <Stack space="space.050">
+              <Text>{`Asset ${data.details.assetKey}`}</Text>
+              <Text>{`${data.details.local.start} to ${data.details.local.end} (${data.details.timeZone})`}</Text>
+            </Stack>
+          )}
+        </TabPanel>
+      </Tabs>
     </Stack>
   );
 };
