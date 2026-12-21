@@ -21,7 +21,7 @@ const claims = () => ({
 async function site({ demoMode = false, openRecord } = {}) {
   const who = { accountId: 'priya', permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'] };
   // What the app finds in Jira. HR-9 and 999 exist; the OPS project is there; everything else is not.
-  const jira = { issues: ['HR-9', '999'], projects: ['OPS'], down: false, reporter: { accountId: 'reporter', displayName: 'Rita' }, shared: [{ accountId: 'sam-1', displayName: 'Sam' }, { accountId: 'sam-2', displayName: 'Sam 2' }] };
+  const jira = { issues: ['HR-9', '999'], projects: ['OPS'], down: false, apps: [], reporter: { accountId: 'reporter', displayName: 'Rita' }, shared: [{ accountId: 'sam-1', displayName: 'Sam' }, { accountId: 'sam-2', displayName: 'Sam 2' }] };
   const api = {
     asApp: () => ({
       requestJira: async (path, options) => {
@@ -39,6 +39,7 @@ async function site({ demoMode = false, openRecord } = {}) {
       requestJira: async (path) => {
         // HR-9 is a work order this person cannot browse.
         const granted = /issueKey=(HR-9|OPS-)|issueId=(999|555)/.test(path) ? [] : who.permissions;
+        if (path.includes('/api/3/user?')) return jira.apps.some((id) => path.endsWith(id)) ? { ok: true, json: async () => ({ accountType: 'app' }) } : { ok: false, status: 404 };
         if (path.includes('/servicedeskapi/')) {
           if (jira.shareDown && path.includes(jira.shareDown)) return { ok: false, status: 500 };
           const start = Number(/start=(\d+)/.exec(path)?.[1]);
@@ -145,9 +146,18 @@ test('only someone who may edit gets the certificate numbers that were sent', as
   const { body, version } = await s.store.get('evidence', 'WO-31');
   const certificate = { type: 'sprinkler-fitter', number: 'SF-77', issuer: 'Board', expires: '2027-01-01' };
   await s.store.save('evidence', 'WO-31', { ...body, claims: { ...body.claims, 'valve-photo': { ...body.claims['valve-photo'], certificate } } }, version);
-  assert.match(JSON.stringify(await s.call('reviewLoad')), /SF-77/);
+  const checked = await s.store.get('evidence', 'WO-31');
+  const checks = [
+    { code: 'C9', level: 'reject', itemId: null, text: 'Sam: certificate SF-77 expires 2026-12-01.' },
+    { code: 'C8', level: 'flag', itemId: 'valve-photo', text: 'Certificate SF-77 is also on another.' },
+  ];
+  await s.store.save('evidence', 'WO-31', { ...checked.body, result: { verdict: 'reject', checks } }, checked.version);
+  const all = await s.call('reviewLoad');
+  assert.deepEqual([all.record.checks[0].text, all.record.items[0].checks[0].text], checks.map((c) => c.text));
   s.who.permissions = ['BROWSE_PROJECTS'];
-  assert.doesNotMatch(JSON.stringify(await s.call('reviewLoad')), /SF-77/);
+  const view = await s.call('reviewLoad');
+  assert.doesNotMatch(JSON.stringify(view), /SF-77/);
+  assert.match(view.record.checks[0].text, /^A certificate problem/);
 });
 
 test('a "No" escalates at once and once; the hourly run records a missed confirmation once', async () => {
@@ -313,6 +323,9 @@ test('only an account that can open the request can be linked, including a porta
   assert.deepEqual([view.people[0].accountId, view.people[0].accountName], [CUSTOMER, 'Sam Field']);
   s.who.permissions = ['BROWSE_PROJECTS'];
   await assert.rejects(s.call('accounts'), /permission/);
+  s.who.permissions = ['BROWSE_PROJECTS', 'EDIT_ISSUES', 'ADMINISTER_PROJECTS'];
+  s.jira.apps = ['reporter'];
+  assert.match((await link('reporter')).error, /belongs to an app/);
 });
 
 test('review goes on after the work order moves, and an owed update still keeps the tag live', async () => {

@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Heading, Inline, Stack, Text, User } from '@forge/react';
+import { Button, Heading, Stack, Text, User } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { siteTimes } from '../rules/time.js';
+import { Problem, Row, Small } from '../ui/parts.jsx';
 
-export const NotifyList = ({ timeZone }) => {
+// Read only once it is on screen.
+export const NotifyList = ({ timeZone, visible }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
 
@@ -16,21 +18,24 @@ export const NotifyList = ({ timeZone }) => {
       setError(e.message || 'The notify list could not be loaded.');
     }
   };
-  useEffect(() => { run('checklist'); }, []);
+  useEffect(() => { if (visible && !data) run('checklist'); }, [visible]);
 
-  if (!data) return error ? <Text>{error}</Text> : null;
   return (
     <Stack space="space.100">
-      <Heading size="small">Notify</Heading>
-      {error ? <Text>{error}</Text> : null}
-      {data.items.map((item) => (
-        <Stack key={item.name} space="space.050">
-          <Text>{item.name}</Text>
-          {item.at ? <Text>{siteTimes(`told ${item.at}, recorded by`, timeZone)}</Text> : null}
+      <Heading as="h3" size="xsmall">{data ? `Told ${data.items.filter((i) => i.at).length} of ${data.items.length}` : 'Who has been told'}</Heading>
+      {data || error ? null : <Text>Loading...</Text>}
+      {(data?.items ?? []).map((item) => (
+        <Stack key={item.name} space="space.025">
+          <Row>
+            <Text>{item.name}</Text>
+            {!item.at && data.canEdit ? <Button spacing="compact" onClick={() => run('tick', { name: item.name })}>Told</Button> : null}
+            {!item.at && !data.canEdit ? <Small>not told yet</Small> : null}
+          </Row>
+          {item.at ? <Small>{siteTimes(`Told ${item.at}`, timeZone)}</Small> : null}
           {item.by ? <User accountId={item.by} /> : null}
-          {!item.at && data.canEdit ? <Inline><Button onClick={() => run('tick', { name: item.name })}>Told</Button></Inline> : null}
         </Stack>
       ))}
+      <Problem text={error} />
     </Stack>
   );
 };

@@ -9,7 +9,7 @@ import { isTimeZone, localDate } from '../rules/time.js';
 
 const REFUSED = 'You do not have permission to see this.';
 
-export function createDeskHandlers({ api, route, store, now = () => new Date() }) {
+export function createDeskHandlers({ api, route, store, now = () => new Date(), demoStatus = () => null }) {
   // Which of these work orders may this person use this way? Asked of Jira, as that person.
   async function allowed(accountId, ids, permission) {
     if (!ids.length) return new Set();
@@ -85,6 +85,7 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
       gaps.push({
         id, ...(await place(body.assetKey)), type: body.type, actual: body.actual, workOrderKey: keys.get(issueId),
         openedAt: body.openedAt, state: result.state, why: result.decidedBy?.text ?? null, next: result.next,
+        decidedAt: result.decidedBy?.at ?? null, timeZone: body.timeZone ?? null,
         reconfirm: body.limits.filter((l) => l.type === 'condition').map((l) => l.label),
         lastHandover: body.handovers?.at(-1) ?? null,
         unsent: (body.escalations ?? []).filter((e) => !e.notifiedAt).length,
@@ -104,7 +105,7 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
     }
     // Without its site an item cannot match a site filter, so the page has to say so.
     const unplaced = [...assets].filter(([, found]) => found.state !== 'found').map(([key]) => key);
-    return { gaps, inField, updates, cut: data.cut, unread: data.unread, unplaced, lost, at: time };
+    return { gaps, inField, updates, cut: data.cut, unread: data.unread, unplaced, lost, at: time, demo: demoStatus() };
   }
 
   return {
