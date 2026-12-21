@@ -1,6 +1,7 @@
 // Reads one drawing's number, title, revision and issue date from a PDF title block, then puts it through
 // the same checks as a CSV row. The file is untrusted: no rendering, no scripts, nothing fetched.
-import { getDocumentProxy } from 'unpdf';
+// The engine entry: the package's main file refers to an optional package the Forge bundler cannot resolve.
+import { getDocument } from 'unpdf/pdfjs';
 import { parseRegister } from './register.js';
 
 // The panel sends the file through a 500 KB invocation, so this is above anything that can arrive.
@@ -28,18 +29,20 @@ function isoDate(value) {
 }
 
 async function textItems(bytes) {
-  // getDocumentProxy takes ownership of its input, so it gets a copy.
-  const pdf = await getDocumentProxy(new Uint8Array(bytes), {
+  // The engine takes ownership of its input, so it gets a copy.
+  const loading = getDocument({
+    data: new Uint8Array(bytes), useWasm: false,
     isEvalSupported: false, disableFontFace: true, useSystemFonts: false, enableXfa: false, stopAtErrors: true, verbosity: 0,
   });
   try {
+    const pdf = await loading.promise;
     if (pdf.numPages !== 1) throw new Unreadable(`This PDF has ${pdf.numPages} pages. Upload one drawing sheet at a time.`);
     const { items } = await (await pdf.getPage(1)).getTextContent();
     if (items.length > MAX_ITEMS) throw new Unreadable('This PDF has too much text to read as one drawing.');
     return items.filter((i) => i.str?.trim())
       .map((i) => ({ text: i.str.trim(), x: i.transform[4], y: i.transform[5], h: i.height || 10 }));
   } finally {
-    await pdf.loadingTask.destroy();
+    await loading.destroy();
   }
 }
 
