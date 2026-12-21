@@ -72,7 +72,7 @@ const Details = ({ data, run, busy }) => {
         />
       ) : <Text>There are no contractor records yet. A Jira administrator can add them on the Catena setup page.</Text>}
       <Inline>
-        <Button isDisabled={busy} onClick={() => run('saveDetails', form)}>Save and assemble</Button>
+        <Button isDisabled={busy} onClick={() => run('saveDetails', { ...form, updatedAt: saved?.updatedAt ?? null })}>Save and assemble</Button>
       </Inline>
     </Stack>
   );
@@ -212,6 +212,7 @@ const App = () => {
         {data.result.blocks.map((b) => <Text key={b.id}>{time(b.text)}</Text>)}
         {data.result.warnings.map((w) => <Text key={w.id}>{time(`Check: ${w.text}`)}</Text>)}
       </SectionMessage>
+      {data.approvalUnread ? <Text>The approval could not be read just now, so the last reading is shown. Open the pack again in a minute.</Text> : null}
       {data.details ? null : details}
       {data.override ? (
         <Stack>

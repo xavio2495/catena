@@ -6,7 +6,7 @@ import {
 } from './sources.js';
 import { needsConsent } from '../errors.js';
 import { ConflictError } from '../storage/documents.js';
-import { keysOf, moveWindow } from '../workOrder.js';
+import { findRecord, keysOf, moveWindow } from '../workOrder.js';
 import { createIssueAccess } from './access.js';
 
 const UNCHECKED = 'Catena could not check this pack, so release is refused. Open the pack panel and try again.';
@@ -17,6 +17,8 @@ const SECOND_PERSON = 'demo-second-person';
 const emptyPack = (issueKey) => ({ issueKey, details: null, drawings: {}, procedure: {}, overrides: [], snapshot: null });
 // The validator reads Confluence as the app, so its message must not name a page the person may not see.
 const PROCEDURE_CHANGED = 'The procedure has changed since the pack was checked. Open the pack panel to see it.';
+const CHANGED_SINCE = 'Someone else saved these details after you opened them, so yours were not saved. '
+  + 'What you typed is still here. Copy what you need, reload the page to see their version, then make your change again.';
 const upper = (s) => String(s ?? '').trim().toUpperCase();
 // The resolver stops at 25 seconds, so a slow graph is reported before that.
 const within = (ms, work) => {
@@ -26,7 +28,7 @@ const within = (ms, work) => {
 };
 
 export function createPackHandlers({
-  api, route, store, pack, connector, readGraph, checkEvidence, demoMode, graphTimeout = 9000, now = () => new Date(),
+  api, route, store, pack, connector, readGraph, checkEvidence, demoMode, graphTimeout = 9000, now = () => new Date(), demoStatus = () => null,
 }) {
   const procedureRule = pack.documents.find((d) => d.kind === 'procedure');
   const authorise = createIssueAccess({ api, route });
@@ -58,14 +60,28 @@ export function createPackHandlers({
 
   async function requesterOf(issueId) {
     const res = await api.asUser().requestJira(route`/rest/api/3/issue/${issueId}?fields=reporter`);
-    return res.ok ? (await res.json()).fields?.reporter?.accountId ?? null : null;
+    if (!res.ok) throw new Error(`Reporter read failed with status ${res.status}`);
+    return (await res.json()).fields?.reporter?.accountId ?? null;
   }
 
-  // Native JSM approval. Only one given after the latest change to the details counts.
-  async function approvalOf(issueKey, requester, changedAt) {
+  // 404 means this is not a service request, so nobody can have approved it. Any other refusal is a failed read.
+  async function approvalsOf(issueKey) {
     const res = await api.asUser().requestJira(route`/rest/servicedeskapi/request/${issueKey}/approval`);
-    if (!res.ok) return null;
-    const approvals = (await res.json()).values ?? [];
+    if (!res.ok && res.status !== 404) throw new Error(`Approval read failed with status ${res.status}`);
+    return res.ok ? (await res.json()).values ?? [] : [];
+  }
+
+  // null when Jira could not be read, which is never the same as "not approved".
+  const approvalFacts = (who) => Promise.all([requesterOf(who.issueId), approvalsOf(who.issueKey)])
+    .then(([requester, approvals]) => ({ requester, approvals }))
+    .catch((error) => {
+      if (needsConsent(error)) throw error;
+      console.error('Approval read failed', { name: error.name });
+      return null;
+    });
+
+  // Native JSM approval. Only one given after the latest change to the details counts.
+  function approvalIn(approvals, requester, changedAt) {
     const given = approvals
       .filter((a) => a.finalDecision === 'approved' && instant(a.completedDate?.iso8601) >= changedAt)
       .flatMap((a) => (a.approvers ?? []).filter((x) => x.approverDecision === 'approved')
@@ -73,16 +89,21 @@ export function createPackHandlers({
     return given.find((a) => a.by !== requester) ?? given[0] ?? null;
   }
 
-  async function assemble(who, doc, version) {
+  // reading is { doc, version }, or the promise of it: everything else is read beside it.
+  async function assemble(who, reading) {
     const at = now().toISOString();
-    const stored = await readStored(store);
-    const procedureRead = await readPages(false);
+    const [{ doc, version }, stored, procedureRead, facts] = await Promise.all([
+      reading, readStored(store), readPages(false),
+      Promise.resolve(reading).then(({ doc: { details } }) => (details ? approvalFacts(who) : null)),
+    ]);
     let next = doc;
-    if (doc.details) {
+    const approvalUnread = Boolean(doc.details) && !facts;
+    // With no answer about the approval, the last snapshot stands, for the panel as for the validator.
+    if (doc.details && !(approvalUnread && doc.snapshot)) {
       const { assetKey, window, timeZone, updatedAt } = doc.details;
-      const requester = await requesterOf(who.issueId);
-      let approval = await approvalOf(who.issueKey, requester, instant(updatedAt));
-      if (demoMode && !(approval && approval.by !== requester)) approval = { by: SECOND_PERSON, at, simulated: true };
+      const requester = facts?.requester ?? null;
+      let approval = facts && approvalIn(facts.approvals, requester, instant(updatedAt));
+      if (facts && demoMode && !(approval && approval.by !== requester)) approval = { by: SECOND_PERSON, at, simulated: true };
       const procedure = { ...doc.procedure };
       for (const p of procedureRead.items) procedure[p.id] ??= { name: p.name, version: p.currentVersion };
       next = {
@@ -99,9 +120,9 @@ export function createPackHandlers({
         assembledBy: who.accountId,
       };
       // Only someone who may edit the work order changes what the validator reads.
-      if (who.canEdit) await store.save('pack', who.issueId, next, version);
+      if (who.canEdit && facts) await store.save('pack', who.issueId, next, version);
     }
-    return view(who, next, stored, procedureRead, at);
+    return { ...view(who, next, stored, procedureRead, at), approvalUnread };
   }
 
   function view(who, doc, stored, procedureRead, at) {
@@ -115,7 +136,8 @@ export function createPackHandlers({
       result,
       ...shown,
       details: doc.details,
-      choices: (stored.people ?? []).map(({ id, name, role }) => ({ id, name, role })),
+      // The whole contractor list is only for those who can choose from it.
+      choices: who.canEdit ? (stored.people ?? []).map(({ id, name, role }) => ({ id, name, role })) : [],
       override: doc.overrides.at(-1) ?? null,
       dropped: doc.dropped ?? [],
       assembledAt: doc.assembledAt ?? null,
@@ -157,8 +179,17 @@ export function createPackHandlers({
     async load({ context }) {
       const who = await authorise(context, 'BROWSE_PROJECTS');
       const open = async () => {
-        const { doc, version } = await read(who.issueId, who.issueKey);
-        return assemble(who, doc, version);
+        const reading = read(who.issueId, who.issueKey);
+        // Only says whether evidence waits for review, so a failure here must not hide the verdict.
+        const evidence = reading
+          .then(({ doc }) => (doc.details ? findRecord(store, who.issueId, who.issueKey, doc) : null))
+          .then((found) => found?.body.status ?? null)
+          .catch((error) => {
+            console.error('Evidence status failed', { name: error.name });
+            return 'unknown';
+          });
+        const view = await assemble(who, reading);
+        return { ...view, evidence: await evidence, demo: demoStatus() };
       };
       // Two people opening the pack at once both save a snapshot. Nobody's edit is in this save, so it can be done again.
       return open().catch((error) => {
@@ -175,14 +206,16 @@ export function createPackHandlers({
       // Saving the same details again must not void the approval.
       const { updatedAt, ...previous } = doc.details ?? {};
       const unchanged = JSON.stringify(previous) === JSON.stringify(details);
+      // The form was filled in from what was saved then, so saving it now would undo what someone else saved since.
+      if (!unchanged && (payload.updatedAt ?? null) !== (updatedAt ?? null)) return { error: CHANGED_SINCE };
       // A different asset has different drawings, so the old links are dropped.
       const drawings = doc.details?.assetKey === details.assetKey ? doc.drawings : {};
-      const next = { ...doc, drawings, details: { ...details, updatedAt: unchanged ? updatedAt : now().toISOString() }, snapshot: null };
+      const next = { ...doc, drawings, details: { ...details, updatedAt: unchanged ? updatedAt : now().toISOString() }, snapshot: unchanged ? doc.snapshot : null };
       const saved = await store.save('pack', who.issueId, next, version);
       // Also when nothing changed, so saving again repairs a record that was missed.
       const recheck = await moveWindow(store, who.issueId, who.issueKey, details, { recipes: pack.recipes, at: now().toISOString() });
       if (recheck) await checkEvidence(recheck);
-      return assemble(who, next, saved);
+      return assemble(who, { doc: next, version: saved });
     },
 
     // The browser names the drawing; the revision comes from the register.
@@ -195,7 +228,7 @@ export function createPackHandlers({
       if (!Object.hasOwn(doc.drawings, number) || !current) return { error: 'That drawing has no current revision to swap in.' };
       const next = { ...doc, drawings: { ...doc.drawings, [number]: current.revision } };
       const saved = await store.save('pack', who.issueId, next, version);
-      return assemble(who, next, saved);
+      return assemble(who, { doc: next, version: saved });
     },
 
     // The same for a procedure page: link the version that is current now.
@@ -206,7 +239,7 @@ export function createPackHandlers({
       if (!page) return { error: 'That procedure page cannot be read.' };
       const next = { ...doc, procedure: { ...doc.procedure, [page.id]: { name: page.name, version: page.currentVersion } } };
       const saved = await store.save('pack', who.issueId, next, version);
-      return assemble(who, next, saved);
+      return assemble(who, { doc: next, version: saved });
     },
 
     // Drops the link to a page or drawing that is gone, which nothing else could ever make current again.
@@ -237,7 +270,7 @@ export function createPackHandlers({
       };
       const next = { ...doc, [kind]: links, dropped: [...(doc.dropped ?? []), entry] };
       const saved = await store.save('pack', who.issueId, next, version);
-      return assemble(who, next, saved);
+      return assemble(who, { doc: next, version: saved });
     },
 
     async override({ payload, context }) {
@@ -253,7 +286,7 @@ export function createPackHandlers({
       const entry = { by: who.accountId, at, reason, isAdmin: true, covers };
       const next = { ...doc, overrides: [...doc.overrides, entry] };
       const saved = await store.save('pack', who.issueId, next, version);
-      return assemble(who, next, saved);
+      return assemble(who, { doc: next, version: saved });
     },
 
     // The pack's drawings in the Teamwork Graph. Kept apart from load so it can never change the release verdict.
