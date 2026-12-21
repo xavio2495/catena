@@ -88,3 +88,13 @@ test('a pack cannot let a status close a gap or raise an unknown event', () => {
     assert.equal(loadPack({ ...fire, transitions: [{ status: 'Done', event }] }).pack, null, event);
   }
 });
+
+test('an escalation goes to the issue id when the gap has one, so a move does not lose it', async () => {
+  const s = site();
+  await openGap(s.store, {
+    type: 'impairment', assetKey: 'CV-3', issueId: '10031', workOrderKey: 'WO-31', timeZone: 'Europe/London',
+    actual: 'closed', accountId: 'priya', at: '2026-12-22T06:00:00Z', limits: fire.limits,
+  });
+  await sweepGaps(s.store, '2026-12-22T20:00:00Z', s.notify);
+  assert.equal(s.jira.posted[0].path, '/rest/servicedeskapi/request/10031/comment');
+});

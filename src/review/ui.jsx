@@ -123,7 +123,9 @@ export const ReviewSection = ({ drawings, timeZone }) => {
         <Stack space="space.100">
           <Heading size="small">Portal accounts</Heading>
           {record ? <Text>A field record is already open. Linking someone now does not add them to it.</Text> : null}
-          {data.people.map((p) => (
+          {data.people.map((p) => (p.accountId && !data.isAdmin ? (
+            <Text key={p.id}>{`${accountLabel(p)}. A project administrator can change it.`}</Text>
+          ) : (
             <UserPicker
               key={p.id}
               name={`account-${p.id}`}
@@ -131,7 +133,7 @@ export const ReviewSection = ({ drawings, timeZone }) => {
               defaultValue={p.accountId ?? undefined}
               onChange={(user) => user?.id && run('setAccount', { personId: p.id, accountId: user.id })}
             />
-          ))}
+          )))}
         </Stack>
       ) : null}
       <Heading size="small">Review</Heading>
@@ -169,7 +171,7 @@ export const ReviewSection = ({ drawings, timeZone }) => {
 
       <Heading size="small">Gaps on the asset</Heading>
       {data.gaps.length ? data.gaps.map((g, i) => (g.hidden
-        ? <Text key={i}>{`An open ${g.type} exists on this asset, on a work order you cannot see.`}</Text>
+        ? <Text key={i}>{`An open ${g.type} exists on this asset, on a work order you cannot see or that no longer exists.`}</Text>
         : <Gap key={g.id} gap={g} canEdit={canEdit} run={run} busy={busy} time={time} />)) : <Text>None open.</Text>}
       {canEdit ? (
         <Stack space="space.100">

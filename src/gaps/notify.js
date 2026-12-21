@@ -16,10 +16,10 @@ export function createNotifier({ api, route, store, now = () => new Date() }) {
     throw new ConflictError();
   }
 
-  async function post(key, message) {
-    if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(key ?? '')) return 'the gap has no work order';
+  async function post(order, message) {
+    if (!/^(\d+|[A-Z][A-Z0-9_]*-\d+)$/.test(order ?? '')) return 'the gap has no work order';
     try {
-      const res = await api.asApp().requestJira(route`/rest/servicedeskapi/request/${key}/comment`, {
+      const res = await api.asApp().requestJira(route`/rest/servicedeskapi/request/${order}/comment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         // Always internal: contractors read public comments.
@@ -38,7 +38,7 @@ export function createNotifier({ api, route, store, now = () => new Date() }) {
     let sent = true;
     for (const e of gap?.escalations ?? []) {
       if (e.notifiedAt) continue;
-      const error = await post(gap.workOrderKey, `Catena: a limit was reached on ${gap.assetKey}. ${e.text}`);
+      const error = await post(gap.issueId ?? gap.workOrderKey, `Catena: a limit was reached on ${gap.assetKey}. ${e.text}`);
       if (error) sent = false;
       await mark(gapId, e.cause, error ? { notifyError: error } : { notifiedAt: now().toISOString(), notifyError: null });
     }

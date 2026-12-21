@@ -1,5 +1,6 @@
 // What the pack is built from. Each reader returns { state, source, at, items }.
 import { needsConsent } from '../errors.js';
+import { belongs, keysOf } from '../workOrder.js';
 
 export const PROCEDURE_SPACE = 'CATENA';
 
@@ -52,10 +53,14 @@ export function peopleSource(catalogue, ids) {
 export const certificateRegister = (catalogue) =>
   (catalogue ?? []).flatMap((p) => (p.certificates ?? []).map((c) => ({ number: c.number, personId: p.id })));
 
-export function gapsSource(gaps, assetKey) {
+// The work order's own gaps carry its current key, so the release rule never takes them for another's.
+export function gapsSource(gaps, assetKey, issueId, doc) {
   const source = 'Catena gap records';
   if (gaps.truncated) return unread(source);
-  const open = gaps.items.map((g) => ({ ...g.body, id: g.id }))
+  const keys = keysOf(doc);
+  const open = gaps.items.map((g) => ({
+    ...g.body, id: g.id, workOrderKey: belongs(g.body, issueId, keys) ? doc.snapshot.workOrder.key : g.body.workOrderKey,
+  }))
     .filter((g) => g.status !== 'closed' && upper(g.assetKey) === assetKey);
   return listed(source, null, open);
 }
