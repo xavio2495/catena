@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Button, DatePicker, Heading, Inline, Label, SectionMessage, Select, Stack, Text, Textfield } from '@forge/react';
+import { labelOf } from '../rules/label.js';
 
-const option = (value) => (value ? { label: value, value } : null);
+const option = (value) => (value ? { label: labelOf(value), value } : null);
 let nextKey = 0;
 const withKey = (certificate) => ({ ...certificate, key: ++nextKey });
 
@@ -95,8 +96,8 @@ export const Contractors = ({ call, overview, refresh }) => {
       {data && !data.people.length ? <Text>None recorded.</Text> : null}
       {data?.people.map((p) => (
         <Stack key={p.id} space="space.050">
-          <Text>{`${p.name}, ${p.role}`}</Text>
-          {p.certificates.map((c) => <Text key={`${c.type}-${c.number}`}>{`${c.type}: ${c.number}, ${c.issuer}, expires ${c.expires}`}</Text>)}
+          <Text>{`${p.name}, ${labelOf(p.role)}`}</Text>
+          {p.certificates.map((c) => <Text key={`${c.type}-${c.number}`}>{`${labelOf(c.type)}: ${c.number}, ${c.issuer}, expires ${c.expires}`}</Text>)}
           {p.certificates.length ? null : <Text>No certificates.</Text>}
           {removing?.id === p.id ? (
             <Inline space="space.100" alignBlock="center" shouldWrap>

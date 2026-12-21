@@ -1,3 +1,4 @@
+import { words } from './label.js';
 import { isDate, localDate } from './time.js';
 
 export const certKey = (n) => String(n ?? '').replace(/[^\p{L}\p{N}]/gu, '').toUpperCase();
@@ -21,7 +22,7 @@ export function personProblems(person, pack, start, end, timeZone) {
   for (const type of needed) {
     const held = (person.certificates ?? []).filter((c) => type === null || c.type === type);
     const found = held.map((c) => coverProblem(c, start, end, timeZone));
-    if (!held.length) problems.push(type ? `has no ${type} certificate` : 'has no certificate');
+    if (!held.length) problems.push(type ? `has no ${words(type)} certificate` : 'has no certificate');
     else if (!found.includes(null)) problems.push(...found);
   }
   return problems;

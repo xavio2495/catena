@@ -62,3 +62,24 @@ test('someone named on an open pack or field record cannot be removed until it i
   await store.save('evidence', 'WO-2', { status: 'accepted', people: [] }, 1);
   assert.deepEqual((await people.remove({ id, version })).people, []);
 });
+
+test('a work order that moved project is matched to its record under the old key', async () => {
+  for (const saved of [{ issueId: '7' }, {}]) {
+    const { store, people } = setup();
+    const { people: [{ id }], version } = await people.save(person(), 'admin');
+    await store.save('pack', '7', { issueKey: 'NEW-3', formerKeys: ['OLD-1'], details: { people: [id] } }, 0);
+    await store.save('evidence', 'OLD-1', { ...saved, status: 'open', people: [{ id: 'acc', personId: id }] }, 0);
+    // Named once, by the key the work order has now.
+    await assert.rejects(people.remove({ id, version }), /open work: NEW-3\./);
+    await store.save('evidence', 'OLD-1', { ...saved, status: 'accepted', people: [{ id: 'acc', personId: id }] }, 1);
+    assert.deepEqual((await people.remove({ id, version })).people, []);
+  }
+});
+
+test('an accepted record of another work order that had the same key does not free anyone', async () => {
+  const { store, people } = setup();
+  const { people: [{ id }], version } = await people.save(person(), 'admin');
+  await store.save('pack', '8', { issueKey: 'WO-1', details: { people: [id] } }, 0);
+  await store.save('evidence', 'WO-1', { issueId: '7', status: 'accepted', people: [] }, 0);
+  await assert.rejects(people.remove({ id, version }), /open work: WO-1\./);
+});

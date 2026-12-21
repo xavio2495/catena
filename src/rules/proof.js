@@ -1,3 +1,4 @@
+import { labelOf } from './label.js';
 import { fromWallClock, instant, isTimeZone, localDate } from './time.js';
 import { certKey, coverProblem, personProblems } from './certificates.js';
 
@@ -56,7 +57,7 @@ function check(submission, pack) {
   const present = new Set(items.filter((i) => PRESENT[recipe.find((r) => r.id === i.itemId)?.kind]?.(i)).map((i) => i.itemId));
   const missing = recipe.filter((r) => r.required !== false && !present.has(r.id) && previous.get(r.id)?.decision !== 'accept')
     .map((r) => r.id);
-  if (!recipe.length) add('C1', 'reject', null, `The pack has no proof recipe for the outcome "${outcome}".`);
+  if (!recipe.length) add('C1', 'reject', null, `The pack has no proof recipe for the outcome "${labelOf(outcome)}".`);
   for (const id of missing) add('C1', 'reject', id, 'This required item is missing.');
 
   const identified = filled(recordId) && filled(submission.submitterId);

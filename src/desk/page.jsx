@@ -4,6 +4,7 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { DemoBanner } from '../demo/Banner.jsx';
+import { labelOf } from '../rules/label.js';
 import { siteTimes } from '../rules/time.js';
 import { listNote, lostNote, matching, unread, where } from './list.js';
 
@@ -64,7 +65,7 @@ const App = () => {
         <Stack key={g.id} space="space.050">
           <Inline space="space.100" alignBlock="center">
             {order(g.workOrderKey)}
-            <Text>{`${where(g)}: ${g.type}, ${g.actual}`}</Text>
+            <Text>{`${where(g)}: ${labelOf(g.type)}, ${g.actual}`}</Text>
             <Lozenge appearance={g.state === 'reached' ? 'removed' : g.state === 'warning' ? 'moved' : 'default'}>{g.state}</Lozenge>
           </Inline>
           {g.why ? <Text>{siteTimes(g.why)}</Text> : null}
@@ -90,7 +91,7 @@ const App = () => {
       {inField.map((r) => (
         <Inline key={r.workOrderKey} space="space.100">
           {order(r.workOrderKey)}
-          <Text>{`${where(r)}: ${r.outcome}, ${r.status}`}</Text>
+          <Text>{`${where(r)}: ${labelOf(r.outcome)}, ${r.status}`}</Text>
         </Inline>
       ))}
 

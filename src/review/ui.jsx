@@ -4,9 +4,10 @@ import {
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { REASONS, REASONS_FOR } from './review.js';
+import { labelOf, words } from '../rules/label.js';
 import { siteTimes } from '../rules/time.js';
 
-const options = (values) => values.map((v) => ({ label: v, value: v }));
+const options = (values, label = (v) => v) => values.map((v) => ({ label: label(v), value: v }));
 
 const ITEM_STATE = { accepted: 'success', rejected: 'removed', submitted: 'inprogress' };
 
@@ -34,16 +35,18 @@ const Item = ({ item, record, canReview, run, busy, time }) => {
       {s?.certificate ? <Text>{`${s.certificate.number}, ${s.certificate.issuer}, expires ${s.certificate.expires}`}</Text> : null}
       {item.url ? <Link href={item.url} openNewTab>View file</Link> : null}
       {canReview && s && decided?.decision !== 'accept' ? (
-        <Inline space="space.100">
-          <Button isDisabled={busy} onClick={() => decide('accept')}>Accept</Button>
+        <Stack space="space.050">
           <Select
             placeholder="Reason to reject"
             value={reason}
             onChange={setReason}
             options={(REASONS_FOR[item.kind] ?? []).map((value) => ({ value, label: REASONS[value] }))}
           />
-          <Button isDisabled={busy || !reason} onClick={() => decide('reject')}>Reject</Button>
-        </Inline>
+          <Inline space="space.100">
+            <Button isDisabled={busy} onClick={() => decide('accept')}>Accept</Button>
+            <Button isDisabled={busy || !reason} onClick={() => decide('reject')}>Reject</Button>
+          </Inline>
+        </Stack>
       ) : null}
     </Stack>
   );
@@ -54,8 +57,8 @@ const Gap = ({ gap, canEdit, run, busy, time }) => {
   const send = (name, limitId, extra) => run(name, { gapId: gap.id, limitId, ...extra });
   return (
     <Stack space="space.050">
-      <Inline space="space.100">
-        <Text>{`${gap.type}: ${gap.actual} (open since ${time(gap.openedAt)})`}</Text>
+      <Text>{`${labelOf(gap.type)}: ${gap.actual} (open since ${time(gap.openedAt)})`}</Text>
+      <Inline>
         <Lozenge appearance={gap.state === 'reached' ? 'removed' : gap.state === 'warning' ? 'moved' : 'default'}>{gap.state}</Lozenge>
       </Inline>
       {gap.escalations.map((e) => (
@@ -65,7 +68,7 @@ const Gap = ({ gap, canEdit, run, busy, time }) => {
         </Stack>
       ))}
       {gap.limits.map((l) => (
-        <Inline key={l.id} space="space.100" alignBlock="center">
+        <Stack key={l.id} space="space.050">
           <Text>{time(l.text ?? l.label)}</Text>
           {canEdit && l.type === 'condition' ? (
             <Inline space="space.050">
@@ -80,9 +83,9 @@ const Gap = ({ gap, canEdit, run, busy, time }) => {
             </Inline>
           ) : null}
           {canEdit && l.type === 'event' && !l.closes ? (
-            <Button isDisabled={busy} onClick={() => send('addEvent', l.id, {})}>It happened</Button>
+            <Inline><Button isDisabled={busy} onClick={() => send('addEvent', l.id, {})}>It happened</Button></Inline>
           ) : null}
-        </Inline>
+        </Stack>
       ))}
     </Stack>
   );
@@ -139,11 +142,11 @@ export const ReviewSection = ({ drawings, timeZone }) => {
       <Heading size="small">Review</Heading>
       {record ? (
         <Stack space="space.100">
-          <Text>{`Revision ${record.revision}, ${record.status}, outcome: ${record.outcome}`}</Text>
+          <Text>{`Revision ${record.revision}, ${record.status}, outcome: ${labelOf(record.outcome)}`}</Text>
           {canEdit && ['open', 'returned'].includes(record.status) ? (
             <Select
               placeholder="Change outcome"
-              options={options(data.outcomes)}
+              options={options(data.outcomes, labelOf)}
               onChange={(o) => run('setOutcome', { outcome: o.value, version: record.version })}
             />
           ) : null}
@@ -152,7 +155,7 @@ export const ReviewSection = ({ drawings, timeZone }) => {
             <Item key={`${item.id}-${record.revision}`} item={item} record={record} canReview={canReview} run={run} busy={busy} time={time} />
           ))}
           {canReview ? (
-            <Inline space="space.100">
+            <Inline space="space.100" shouldWrap>
               <Button isDisabled={busy} appearance="primary" onClick={() => run('close', { version: record.version })}>Close the work</Button>
               <Button isDisabled={busy} onClick={() => run('returnRevision', { version: record.version })}>
                 {`Return as rev ${record.revision + 1}`}
@@ -164,18 +167,18 @@ export const ReviewSection = ({ drawings, timeZone }) => {
       {data.canOpenRecord ? (
         <Select
           placeholder="Open a field record for the outcome"
-          options={options(data.outcomes)}
+          options={options(data.outcomes, labelOf)}
           onChange={(o) => run('openFieldRecord', { outcome: o.value })}
         />
       ) : null}
 
       <Heading size="small">Gaps on the asset</Heading>
       {data.gaps.length ? data.gaps.map((g, i) => (g.hidden
-        ? <Text key={i}>{`An open ${g.type} exists on this asset, on a work order you cannot see or that no longer exists.`}</Text>
+        ? <Text key={i}>{`An open ${words(g.type)} exists on this asset, on a work order you cannot see or that no longer exists.`}</Text>
         : <Gap key={g.id} gap={g} canEdit={canEdit} run={run} busy={busy} time={time} />)) : <Text>None open.</Text>}
       {canEdit ? (
         <Stack space="space.100">
-          <Select placeholder="Gap type" value={type} onChange={setType} options={options(data.gapTypes)} />
+          <Select placeholder="Gap type" value={type} onChange={setType} options={options(data.gapTypes, labelOf)} />
           <Label labelFor="actual">Actual state</Label>
           <Textfield id="actual" onChange={(e) => setActual(e.target.value)} />
           <Inline>
@@ -187,10 +190,10 @@ export const ReviewSection = ({ drawings, timeZone }) => {
       <Heading size="small">As-built updates owed</Heading>
       {data.updates.length ? null : <Text>None owed.</Text>}
       {data.updates.map((u) => (
-        <Inline key={`${u.number}-${u.changedDate}`} space="space.100">
+        <Stack key={`${u.number}-${u.changedDate}`}>
           <Text>{`${u.title}: ${u.note} (${u.status === 'open' ? `due ${u.dueDate}` : `closed by Rev ${u.closedBy.revision}`})`}</Text>
           <User accountId={u.accountId} />
-        </Inline>
+        </Stack>
       ))}
       {canEdit ? (
         <Stack space="space.100">

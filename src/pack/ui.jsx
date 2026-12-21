@@ -7,6 +7,7 @@ import { ReviewSection } from '../review/ui.jsx';
 import { NotifyList } from '../desk/NotifyList.jsx';
 import { DemoBanner } from '../demo/Banner.jsx';
 import { DrawingLink } from '../demo/DrawingLink.jsx';
+import { labelOf } from '../rules/label.js';
 import { STATE_LABEL } from '../rules/release.js';
 import { siteTimes } from '../rules/time.js';
 
@@ -45,7 +46,7 @@ const Details = ({ data, run, busy }) => {
       {data.choices.length ? (
         <CheckboxGroup
           name="people"
-          options={data.choices.map((p) => ({ value: p.id, label: `${p.name} (${p.role})` }))}
+          options={data.choices.map((p) => ({ value: p.id, label: `${p.name} (${labelOf(p.role)})` }))}
           value={form.people}
           onChange={set('people')}
         />
@@ -108,7 +109,7 @@ const Sources = ({ data, run, busy, time }) => {
         </Stack>
       ))}
       {head('people', 'People')}
-      {data.people.map((p) => <Text key={p.id}>{`${p.name}, ${p.role}`}</Text>)}
+      {data.people.map((p) => <Text key={p.id}>{`${p.name}, ${labelOf(p.role)}`}</Text>)}
       {head('gaps', 'Open gaps on the asset')}
     </Stack>
   );

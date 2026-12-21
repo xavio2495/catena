@@ -1,4 +1,5 @@
 import { HOUR, instant, isTimeZone } from './time.js';
+import { words } from './label.js';
 import { certKey, personProblems } from './certificates.js';
 
 const LINKS = ['drawings', 'procedure', 'people', 'gaps'];
@@ -108,7 +109,7 @@ function check(snapshot, pack, now) {
   if (state.people !== 'not-connected') {
     for (const r of pack.roles) {
       const n = items.people.filter((p) => p.role === r.role).length;
-      if (n < (r.min ?? 0)) block('people', `role-${r.role}`, `The pack needs ${r.min} ${r.role}(s) and ${n} are named.`);
+      if (n < (r.min ?? 0)) block('people', `role-${r.role}`, `The pack needs ${r.min} ${words(r.role)}(s) and ${n} are named.`);
     }
   }
   if (items.people.length && !Array.isArray(snapshot.certificateRegister)) {
@@ -142,7 +143,7 @@ function check(snapshot, pack, now) {
     if (!text(g.id) || !text(g.type) || !text(g.assetKey)) block('gaps', 'unreadable', 'An open gap record cannot be read.');
     else if (g.status !== 'closed' && g.assetKey.toUpperCase() === String(workOrder.assetKey).toUpperCase() && g.workOrderKey !== workOrder.key
       && pack.conflictingGapTypes.includes(g.type)) {
-      block('gaps', g.id, `An open ${g.type} (${g.id}) on ${g.assetKey} conflicts with this work.`);
+      block('gaps', g.id, `An open ${words(g.type)} (${g.id}) on ${g.assetKey} conflicts with this work.`);
     }
   }
 
