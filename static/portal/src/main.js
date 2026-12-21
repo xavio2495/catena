@@ -1,12 +1,9 @@
 import { invoke, view, objectStore } from '@forge/bridge';
-import { decodeQr, tagNonce } from './decode.js';
-import { NO_TAG } from '../../../src/rules/proof.js';
+import { NO_TAG, plainNumber } from '../../../src/rules/proof.js';
 import { siteTimes } from '../../../src/rules/time.js';
 import { SAMPLE_CERTIFICATE } from '../../../src/demo/people.js';
 import { planPhoto } from './photo.js';
-import { tagPdf, textPdf } from './tagPdf.js';
-import { samplePixels } from './sample.js';
-import reusedSample from './sample-reused.jpg?inline';
+import { STEPS, itemState, nextPoll, stepOf, timeLeft, windowText } from './progress.js';
 
 const $ = (id) => document.getElementById(id);
 // Text only: nothing from a record, a file or a server error is ever parsed as HTML.
@@ -17,31 +14,32 @@ const el = (tag, props = {}, ...children) => {
 };
 
 let data = null;
-let fields = []; // one per item still to be sent: { def, ready(), payload(files), file() }
+let fields = []; // one per item that can be sent now: { def, ready(), wrong(), payload(), file(), typed, badge }
+let demo = { demoMode: false, offsetMs: 0 };
 let timer = null;
+let polls = 0;
 let sending = false;
 let draftTimer = null;
 let draftSaved = '{}';
 let savingDraft = Promise.resolve();
-let demo = { demoMode: false, offsetMs: 0 };
+
+// Big parts are fetched when first needed, so the panel itself opens fast.
+const part = (fetchIt) => fetchIt().catch(() => { throw new Error('part of this page did not load. Check the connection and try again'); });
+const tagReader = () => part(() => import('./decode.js'));
 
 // Screen readers read a status again whenever it is written, so the same words are not written twice.
 const say = (text) => { if ($('status').textContent !== text) $('status').textContent = text; };
+const NAMES = { 'photo-with-tag': 'photo', reading: 'reading', certificate: 'certificate', 'marked-up-drawing': 'drawing', attestation: 'statement' };
+const nameOf = (def) => NAMES[def.kind] ?? def.label;
+const EDITABLE = ['open', 'rejected', 'returned'];
 
-const when = (iso) => siteTimes(iso, data.timeZone);
-const span = (ms) => `${Math.floor(ms / 3_600_000)} h ${Math.floor(ms / 60_000) % 60} min`;
-
-function countdown() {
-  const now = Date.now() + demo.offsetMs;
-  const left = Date.parse(data.window.end) - now;
-  const before = Date.parse(data.window.start) - now;
-  const text = before > 0 ? `Window opens in ${span(before)}` : left > 0 ? `Window closes in ${span(left)}` : 'The work window has closed';
-  $('countdown').textContent = demo.offsetMs ? `${text} (demo time)` : text;
+function showTime() {
+  $('time').textContent = data.state === 'accepted' ? '' : timeLeft(data.window, Date.now() + demo.offsetMs);
 }
 
-// Decodes the photo once: reads the tag and makes the file to send. A 48 MP photo never reaches a
-// canvas at full size, which phones cannot hold. Decoding applies the camera's rotation.
-async function preparePhoto(file) {
+// Decodes the photo once: reads the tag, draws the preview and makes the file to send. A 48 MP photo never
+// reaches a canvas at full size, which phones cannot hold. Decoding applies the camera's rotation.
+async function preparePhoto(file, { decodeQr, tagNonce }) {
   const bitmap = await createImageBitmap(file);
   const canvas = document.createElement('canvas');
   try {
@@ -60,36 +58,52 @@ async function preparePhoto(file) {
       return ctx.getImageData(0, 0, canvas.width, canvas.height);
     });
     const nonce = hit && tagNonce(hit.text);
-    if (plan.keep) return { file, nonce };
+    const preview = el('canvas', { width: 128, height: 128 });
+    const side = Math.min(bitmap.width, bitmap.height);
+    preview.getContext('2d').drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 128, 128);
+    preview.setAttribute('aria-hidden', 'true');
+    if (plan.keep) return { file, nonce, preview };
     // shortcut: this drops the camera's EXIF time, which can only ever raise a flag.
     draw(1);
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
     if (!blob) throw new Error('the photo could not be resized');
-    return { file: blob, nonce };
+    return { file: blob, nonce, preview };
   } finally {
     bitmap.close();
     canvas.width = 0; // gives the memory back at once on iPhones
   }
 }
 
-const labelled = (text, input) => el('label', {}, text, input);
-
-function fileInput(accept, capture) {
-  const input = el('input', { type: 'file', accept });
+// A file input that looks like a button; the label is the button.
+function filePicker(text, accept, capture) {
+  const input = el('input', { type: 'file', accept, className: 'quiet' });
   if (capture) input.setAttribute('capture', 'environment');
-  return input;
+  const words = el('span', {}, text);
+  return { input, words, button: el('label', { className: 'button' }, words, input) };
 }
 
-// Demo only: stand-ins for a site photo. Each needs this record's tag to exist, so no printer is needed.
-async function sampleFile(kind) {
-  const tag = await invoke('printTag');
-  data.tagPrinted = true;
-  $('sendMessage').textContent = '';
+const labelled = (text, input) => el('label', {}, text, input);
+
+// Demo only. Closes itself after a choice.
+function samples(choices, use) {
+  const box = el('details', { className: 'samples' }, el('summary', {}, 'Use a sample'));
+  for (const [kind, label] of choices) {
+    const button = el('button', { type: 'button' }, label);
+    button.addEventListener('click', () => { box.open = false; use(kind); });
+    box.append(button);
+  }
+  return box;
+}
+
+// Stand-ins for a site photo.
+async function samplePhoto(kind) {
   if (kind === 'reused') {
-    const bytes = Uint8Array.from(atob(reusedSample.split(',')[1]), (c) => c.charCodeAt(0));
+    const { default: url } = await part(() => import('./sample-reused.jpg?inline'));
+    const bytes = Uint8Array.from(atob(url.split(',')[1]), (c) => c.charCodeAt(0));
     return new File([bytes], 'sample-reused.jpg', { type: 'image/jpeg' });
   }
-  const nonce = kind === 'good' ? tag.nonce : '0000000000';
+  const { samplePixels } = await part(() => import('./sample.js'));
+  const nonce = kind === 'good' ? (await invoke('printTag')).nonce : '0000000000';
   const image = samplePixels(crypto.getRandomValues(new Uint32Array(1))[0], 1600, 1200, nonce);
   const canvas = el('canvas', { width: image.width, height: image.height });
   canvas.getContext('2d').putImageData(new ImageData(image.data, image.width, image.height), 0, 0);
@@ -97,115 +111,144 @@ async function sampleFile(kind) {
   return new File([blob], `sample-${kind}.jpg`, { type: 'image/jpeg' });
 }
 
-// Builds the inputs for one recipe item and says when it is complete.
-function fieldFor(def, box) {
-  const value = (input) => input.value.trim();
-  if (def.kind === 'photo-with-tag') {
-    const input = fileInput('image/*', true);
-    const note = el('output');
-    let ok = false;
-    let chosen = null;
-    const use = async (file) => {
-      ok = false;
-      chosen = file ?? null;
-      note.textContent = file ? 'Looking for the tag…' : '';
-      update();
-      if (!file) return;
+function photoField(box) {
+  const { input, words, button } = filePicker('Take photo', 'image/*', true);
+  const note = el('output');
+  const chosenLine = el('div', { className: 'chosen' }, note);
+  let ok = false;
+  let chosen = null;
+  const use = async (file, simulated = false) => {
+    ok = false;
+    chosen = file ?? null;
+    chosenLine.querySelector('canvas')?.remove();
+    note.className = '';
+    note.textContent = file ? 'Looking for the tag' : '';
+    update();
+    if (!file) return;
+    const fail = (text) => { note.className = 'reject'; note.textContent = text; };
+    let ready;
+    try {
+      const reader = await tagReader();
+      if (chosen !== file) return; // another photo was taken meanwhile
       try {
-        const ready = await preparePhoto(file);
-        if (chosen !== file) return; // another photo was taken meanwhile
-        chosen = ready.file;
-        ok = Boolean(ready.nonce);
-        note.textContent = ok ? 'Tag found.' : NO_TAG;
+        ready = await preparePhoto(file, reader);
       } catch {
-        if (chosen !== file) return;
-        note.textContent = 'This photo could not be read. Retake it, with the camera set to JPEG ("Most Compatible" on iPhone).';
+        if (chosen === file) fail('This photo could not be read. Set the camera to JPEG ("Most Compatible" on iPhone) and take it again.');
+        return;
       }
-      update();
-    };
-    input.addEventListener('change', () => use(input.files[0]));
-    box.append(labelled('Photo with the tag in frame', input), note);
-    if (demo.demoMode) {
-      for (const [kind, label] of [['good', 'good'], ['reused', 'reused'], ['wrong', 'wrong tag']]) {
-        const button = el('button', { type: 'button' }, `Use sample: ${label}`);
-        button.addEventListener('click', async () => {
-          try {
-            await use(await sampleFile(kind));
-            note.textContent = `Simulated photo (${label}). ${note.textContent}`;
-          } catch (e) {
-            note.textContent = `No sample: ${e.message}`;
-          }
-        });
-        box.append(button);
-      }
+    } catch (e) {
+      if (chosen === file) fail(`Photo not checked: ${e.message}.`);
+      return;
     }
-    return { ready: () => ok, file: () => chosen, payload: () => ({}) };
-  }
-  if (def.kind === 'reading') {
-    const input = el('input', { type: 'number', step: 'any', inputMode: 'decimal' });
-    const note = el('output');
-    input.addEventListener('input', () => {
-      const n = Number(input.value);
-      note.textContent = value(input) === '' ? '' : n >= def.min && n <= def.max ? 'In range' : 'Outside the range';
-    });
-    box.append(labelled(`Value in ${def.unit} (allowed ${def.min} to ${def.max})`, input), note);
-    return { typed: { value: input }, ready: () => value(input) !== '', payload: () => ({ value: value(input), unit: def.unit }) };
-  }
-  if (def.kind === 'attestation') {
-    const input = el('textarea', { maxLength: 500 });
-    box.append(labelled('Type your statement. It is stored with your account and the time.', input));
-    return { typed: { text: input }, ready: () => value(input) !== '', payload: () => ({ text: value(input) }) };
-  }
-  const isCert = def.kind === 'certificate';
-  const file = fileInput(isCert ? 'application/pdf' : 'application/pdf,image/jpeg,image/png');
-  const parts = isCert
-    ? { number: el('input', { type: 'text', maxLength: 64 }), issuer: el('input', { type: 'text', maxLength: 100 }), expires: el('input', { type: 'date' }) }
-    : { drawingNumber: el('input', { type: 'text', maxLength: 50 }), revision: el('input', { type: 'text', maxLength: 20 }) };
-  const labels = { number: 'Certificate number', issuer: 'Issuer', expires: 'Expiry date', drawingNumber: 'Drawing number', revision: 'Revision' };
-  box.append(labelled(isCert ? 'Certificate (PDF)' : 'Marked-up drawing', file));
-  for (const [name, input] of Object.entries(parts)) box.append(labelled(labels[name], input));
-  let sample = null;
-  file.addEventListener('change', () => { sample = null; });
-  if (isCert && demo.demoMode) {
-    const note = el('output');
-    const button = el('button', { type: 'button' }, 'Use sample certificate');
-    button.addEventListener('click', () => {
-      const { type, holder, ...typed } = SAMPLE_CERTIFICATE;
-      const lines = ['SAMPLE certificate, for the demo only', `Holder: ${holder}`, `Type: ${type}`, `Number: ${typed.number}`,
-        `Issuer: ${typed.issuer}`, `Expires: ${typed.expires}`, `Made: ${new Date().toISOString()}`];
-      file.value = '';
-      sample = new File([textPdf(lines)], 'sample-certificate.pdf', { type: 'application/pdf' });
-      for (const [name, input] of Object.entries(parts)) input.value = typed[name];
-      note.textContent = 'Simulated certificate attached.';
-      update();
-    });
-    file.addEventListener('change', () => { note.textContent = ''; });
-    box.append(button, note);
-  }
-  const chosen = () => sample ?? file.files[0];
-  let prepared = null; // a drawing photographed on the phone is fitted once, like the tag photo
-  const fitted = async () => {
-    const source = chosen();
-    if (source.type === 'application/pdf') return source;
-    if (prepared?.source !== source) prepared = { source, file: (await preparePhoto(source)).file };
-    return prepared.file;
+    if (chosen !== file) return;
+    chosen = ready.file;
+    ok = Boolean(ready.nonce);
+    chosenLine.prepend(ready.preview);
+    words.textContent = ok ? 'Replace photo' : 'Take it again';
+    if (ok) note.textContent = 'Tag found';
+    else fail(NO_TAG);
+    if (simulated) note.textContent = `Simulated photo. ${note.textContent}`;
+    update();
   };
+  input.addEventListener('change', () => use(input.files[0]));
+  box.append(chosenLine, button);
+  if (demo.demoMode) {
+    box.append(samples([['good', 'Good photo'], ['reused', 'Reused photo'], ['wrong', 'Wrong tag']], async (kind) => {
+      note.className = '';
+      note.textContent = 'Making the sample';
+      try {
+        await use(await samplePhoto(kind), true);
+      } catch (e) {
+        note.textContent = `No sample: ${e.message}.`;
+      }
+    }));
+  }
+  return { ready: () => ok, file: () => chosen, payload: () => ({}) };
+}
+
+function documentField(def, box) {
+  const isCert = def.kind === 'certificate';
+  const { input: file, words, button } = filePicker(isCert ? 'Choose certificate (PDF)' : 'Choose drawing', isCert ? 'application/pdf' : 'application/pdf,image/jpeg,image/png');
+  const note = el('output');
+  const text = (maxLength) => el('input', { type: 'text', maxLength });
+  const typed = isCert
+    ? { number: text(64), issuer: text(100), expires: el('input', { type: 'date' }) }
+    : { drawingNumber: text(50), revision: text(20) };
+  const labels = { number: 'Number', issuer: 'Issuer', expires: 'Expiry date', drawingNumber: 'Drawing number', revision: 'Revision' };
+  let chosen = null;
+  const use = (picked, simulated = false) => {
+    chosen = picked ?? null;
+    note.textContent = chosen ? `${simulated ? 'Simulated: ' : ''}${chosen.name}` : '';
+    words.textContent = `${chosen ? 'Replace' : 'Choose'} ${isCert ? 'certificate (PDF)' : 'drawing'}`;
+    update();
+  };
+  file.addEventListener('change', () => use(file.files[0]));
+  box.append(note, button);
+  for (const [name, input] of Object.entries(typed)) box.append(labelled(labels[name], input));
+  if (isCert && demo.demoMode) {
+    box.append(samples([['certificate', 'Sample certificate']], async () => {
+      try {
+        const { textPdf } = await part(() => import('./tagPdf.js'));
+        const { type, holder, ...values } = SAMPLE_CERTIFICATE;
+        const lines = ['SAMPLE certificate, for the demo only', `Holder: ${holder}`, `Type: ${type}`, `Number: ${values.number}`,
+          `Issuer: ${values.issuer}`, `Expires: ${values.expires}`, `Made: ${new Date().toISOString()}`];
+        for (const [name, input] of Object.entries(typed)) input.value = values[name];
+        use(new File([textPdf(lines)], 'sample-certificate.pdf', { type: 'application/pdf' }), true);
+      } catch (e) {
+        note.textContent = `No sample: ${e.message}.`;
+      }
+    }));
+  }
+  let prepared = null; // a drawing photographed on the phone is fitted once, like the tag photo
   return {
-    typed: parts,
-    ready: () => Boolean(chosen()) && Object.values(parts).every((i) => value(i) !== ''),
-    file: fitted,
+    typed,
+    ready: () => Boolean(chosen) && Object.values(typed).every((i) => i.value.trim() !== ''),
+    file: async () => {
+      if (chosen.type === 'application/pdf') return chosen;
+      if (prepared?.source !== chosen) prepared = { source: chosen, file: (await preparePhoto(chosen, await tagReader())).file };
+      return prepared.file;
+    },
     payload: () => {
-      const typed = Object.fromEntries(Object.entries(parts).map(([k, i]) => [k, value(i)]));
-      return isCert ? { certificate: typed } : typed;
+      const values = Object.fromEntries(Object.entries(typed).map(([k, i]) => [k, i.value.trim()]));
+      return isCert ? { certificate: values } : values;
     },
   };
 }
 
-// Submit needs every required item that is neither accepted nor already kept from last time.
+// Builds the inputs for one item and says when it is complete.
+function fieldFor(def, box) {
+  if (def.kind === 'photo-with-tag') return photoField(box);
+  if (def.kind === 'reading') {
+    const input = el('input', { type: 'number', step: 'any', inputMode: 'decimal' });
+    const wrong = () => {
+      const n = plainNumber(input.value);
+      return input.value.trim() !== '' && !(n >= def.min && n <= def.max);
+    };
+    // Seen on the card's badge; this says the same to a screen reader.
+    const note = el('output', { className: 'quiet' });
+    input.addEventListener('input', () => { note.textContent = wrong() ? `Outside ${def.min} to ${def.max} ${def.unit}` : ''; });
+    box.append(labelled(`Reading in ${def.unit} (${def.min} to ${def.max})`, input), note);
+    return { typed: { value: input }, wrong, ready: () => input.value.trim() !== '', payload: () => ({ value: input.value.trim(), unit: def.unit }) };
+  }
+  if (def.kind === 'attestation') {
+    const input = el('textarea', { maxLength: 500, rows: 2 });
+    box.append(labelled('Statement, kept with your name and the time', input));
+    return { typed: { text: input }, ready: () => input.value.trim() !== '', payload: () => ({ text: input.value.trim() }) };
+  }
+  return documentField(def, box);
+}
+
+// The word and colour on each card, and what Submit is still waiting for.
 function update() {
-  const filled = fields.filter((f) => f.ready());
-  const complete = fields.every((f) => f.ready() || f.def.kept || !f.def.required);
-  $('submit').disabled = !(!sending && complete && filled.length && data.tagPrinted);
+  for (const f of fields) {
+    const [word, look] = f.wrong?.() ? ['Out of range', 'reject'] : itemState(f.def, f.ready());
+    f.badge.textContent = word;
+    f.badge.className = `state ${look}`;
+  }
+  const missing = fields.filter((f) => !f.ready() && !f.def.kept && f.def.required).map((f) => nameOf(f.def));
+  const filled = fields.some((f) => f.ready());
+  $('submit').disabled = sending || missing.length > 0 || !filled;
+  $('needed').textContent = sending ? '' : missing.length ? `Still needed: ${missing.join(', ')}` : filled ? '' : 'Replace an item to send it again';
 }
 
 const typedNow = () => Object.fromEntries(fields.filter((f) => f.typed)
@@ -225,12 +268,13 @@ function saveDraft() {
 
 function restoreDraft() {
   let restored = false;
-  for (const { def, typed } of fields) {
+  for (const { def, typed, open } of fields) {
     for (const [name, input] of Object.entries(typed ?? {})) {
       const kept = data.draft?.[def.id]?.[name];
       if (typeof kept !== 'string') continue;
       input.value = kept;
       input.dispatchEvent(new Event('input'));
+      open?.();
       restored = true;
     }
   }
@@ -238,102 +282,159 @@ function restoreDraft() {
   return restored;
 }
 
-const assetLabel = ({ assetName, assetKey }) => (assetName && assetName !== assetKey ? `${assetName} (${assetKey})` : assetKey);
-
 function fact(term, text) {
   if (text) $('facts').append(el('dt', {}, term), el('dd', {}, text));
 }
 
-const STATES = {
-  none: 'No work pack is open for this request yet. Reload this page once the coordinator has opened a field record.',
-  open: 'Evidence needed.',
-  checking: 'Checking your evidence…',
-  submitted: 'Submitted. A reviewer now checks each item.',
-  returned: 'A reviewer sent items back. See below and send them again.',
-  accepted: 'Accepted and closed.',
-  rejected: 'Some evidence was not accepted. See below and send it again.',
+const lines = (problems) => {
+  const rejected = problems.filter((p) => p.level === 'reject');
+  // A flag is for the reviewer and stops nobody, so it only shows when nothing was rejected.
+  return (rejected.length ? rejected : problems).map((p) => el('p', { className: p.level === 'reject' ? 'reject' : 'note' }, siteTimes(p.text[0].toUpperCase() + p.text.slice(1), data.timeZone)));
 };
 
+function statusText() {
+  const back = data.items.filter((i) => i.problems.some((p) => p.level === 'reject')).length;
+  const count = back === 1 ? '1 item' : `${back} items`;
+  if (data.state === 'checking') return 'Checking your evidence';
+  if (data.state === 'submitted') return 'With the reviewer';
+  if (data.state === 'accepted') return 'Accepted';
+  if (!data.named) return data.state === 'open' ? 'Only the people named on this work order can send evidence' : 'Some evidence was not accepted. The people named on this work order can see why.';
+  if (data.state === 'returned') return `The reviewer sent ${count} back`;
+  if (data.state === 'rejected') return back ? `${count} not accepted` : 'Not accepted';
+  return data.tagPrinted ? '' : 'Print the tag and hang it on the asset';
+}
+
+function showSteps() {
+  const now = stepOf(data);
+  $('steps').replaceChildren(...STEPS.map((name, i) => {
+    const done = i < now;
+    const step = el('li', { className: done ? 'done' : i === now ? 'now' : '' }, el('b', {}, done ? '\u2713' : String(i + 1)), el('span', {}, name));
+    step.firstChild.setAttribute('aria-hidden', 'true');
+    if (done) step.append(el('span', { className: 'quiet' }, ', done'));
+    if (i === now) step.setAttribute('aria-current', 'step');
+    return step;
+  }));
+}
+
+// The one main button is "Print tag" until the tag exists. After that, printing again sits in the details.
+function showPrinting() {
+  $('printing').hidden = data.state === 'accepted';
+  $('print').textContent = data.tagPrinted ? 'Print the tag again' : 'Print tag';
+  $('print').className = data.tagPrinted ? '' : 'main';
+  $(data.tagPrinted ? 'more' : 'first').append($('printing'));
+}
+
+function itemBox(def, i, canSend) {
+  const badge = el('span', { className: 'state' });
+  const title = el('span', {}, def.label);
+  const problems = lines(def.problems);
+  if (!canSend || def.locked) {
+    [badge.textContent, badge.className] = itemState(def, false).map((v, n) => (n ? `state ${v}` : v));
+    // Nothing is due yet, so before the tag the items are only named.
+    if (!data.tagPrinted || !data.named || (!def.locked && !def.kept && !problems.length)) badge.textContent = def.locked ? badge.textContent : '';
+    return el('div', { className: 'row' }, el('div', { className: 'line' }, title, badge), ...problems);
+  }
+  const line = el('span', { className: 'line' }, title, badge);
+  const card = el('fieldset', {}, el('legend', {}, line), ...problems);
+  const body = el('div', { id: `body-${i}` });
+  const field = { def, badge, ...fieldFor(def, body) };
+  fields.push(field);
+  if (def.kept) {
+    body.hidden = true;
+    // One line until the person wants to send it again.
+    const replace = el('button', { type: 'button', ariaLabel: `Replace ${nameOf(def)}` }, 'Replace');
+    if (!problems.length) card.className = 'sent';
+    field.open = () => { body.hidden = false; card.className = ''; replace.remove(); };
+    replace.addEventListener('click', () => { field.open(); body.querySelector('input, textarea').focus(); });
+    line.append(replace);
+  }
+  card.append(body);
+  // A screen reader reads the earlier rejection and the live notes along with each field.
+  const about = [...card.querySelectorAll('p, output')].map((node, n) => (node.id = `about-${i}-${n}`)).join(' ');
+  if (about) for (const input of card.querySelectorAll('input, textarea')) input.setAttribute('aria-describedby', about);
+  return card;
+}
+
 function render() {
-  const sentBack = !data.named && ['rejected', 'returned'].includes(data.state);
-  say(sentBack ? 'Some evidence was not accepted. The people named on this work order can see why.' : STATES[data.state] ?? data.state);
-  $('header').hidden = data.state === 'none';
-  const wanted = ['open', 'rejected', 'returned'].includes(data.state);
-  if (wanted && !data.named) $('status').textContent += ' Only the people named on the field record can send it, and you are not one of them.';
-  $('form').hidden = !(data.named && wanted);
-  if (data.state === 'none') return;
+  $('skeleton').hidden = true;
+  if (data.state === 'none') return say('No work pack is open for this request');
+  $('header').hidden = $('more').hidden = false;
+  $('asset').textContent = data.assetName || data.assetKey;
+  showTime();
+  clearInterval(timer);
+  timer = setInterval(showTime, 30_000);
+  showSteps();
+  showPrinting();
+  $('problems').replaceChildren(...lines(data.problems));
 
   $('facts').replaceChildren();
-  fact('Asset', assetLabel(data));
-  fact('Owner', data.coordinator);
-  fact('Window', `${when(data.window.start)} to ${when(data.window.end)}`);
+  if (data.assetName !== data.assetKey) fact('Asset', data.assetKey);
+  fact('Coordinator', data.coordinator);
+  fact('Window', windowText(data.window, data.timeZone));
   const { text: limit, dueAt } = data.limit;
   fact('Limit', siteTimes(dueAt && !limit?.includes(dueAt) ? [limit, `due ${dueAt}`].filter(Boolean).join(', ') : limit, data.timeZone));
-  if (data.problems.length) fact('Problems', siteTimes(data.problems.map((p) => p.text).join(' '), data.timeZone));
-  countdown();
-  clearInterval(timer);
-  timer = setInterval(countdown, 30_000);
 
+  const canSend = data.named && data.tagPrinted && EDITABLE.includes(data.state);
   fields = [];
-  $('items').replaceChildren(...data.items.map((def) => {
-    const box = el('fieldset', {}, el('legend', {}, `${def.label}${def.required ? '' : ' (optional)'}`));
-    for (const p of def.problems) box.append(el('p', { className: p.level }, `${p.level === 'reject' ? 'Rejected' : 'Flagged'}: ${siteTimes(p.text, data.timeZone)}`));
-    if (def.locked) box.append(el('p', {}, 'Accepted and locked.'));
-    else {
-      if (def.kept) box.append(el('p', {}, 'Already sent. Add it again only to replace it.'));
-      if (data.named && ['open', 'rejected', 'returned'].includes(data.state)) fields.push({ def, ...fieldFor(def, box) });
-    }
-    // A screen reader reads the earlier rejection and the live notes along with each field.
-    const about = [...box.querySelectorAll('p, output')].map((node, i) => (node.id = `about-${def.id}-${i}`)).join(' ');
-    if (about) for (const input of box.querySelectorAll('input, textarea')) input.setAttribute('aria-describedby', about);
-    return box;
-  }));
-  // Read-only states still show the checklist.
-  if ($('form').hidden) $('header').append($('items'));
-  else $('submit').before($('items'));
-  $('sendMessage').textContent = [
-    restoreDraft() ? 'What you typed earlier is back. Choose photos and files again.' : '', data.tagPrinted ? '' : 'Print the tag first.',
-  ].filter(Boolean).join(' ');
+  $('items').replaceChildren(...data.items.map((def, i) => itemBox(def, i, canSend)));
+  $('send').hidden = !canSend;
+  $('sendMessage').textContent = canSend && restoreDraft() ? 'Your typed text is back. Choose photos and files again.' : '';
+  say(statusText());
   update();
 }
 
 function showDemo() {
   $('demo').hidden = !demo.demoMode;
-  $('demo').textContent = [
-    demo.demoTime ? `Demo mode, demo time ${siteTimes(demo.demoTime, data?.timeZone)}.` : 'Demo mode.',
-    'Simulated: sample photos and certificate, and the clock when it has been moved.',
-  ].join(' ');
+  $('demo').textContent = demo.demoTime ? `Demo clock: ${siteTimes(demo.demoTime, data?.timeZone)}` : 'Demo mode';
 }
 
 async function load() {
+  clearTimeout(load.timer);
+  $('retry').hidden = true;
   try {
-    demo = await invoke('demoStatus');
-    data = await invoke('load');
-    render();
+    const { demo: status, ...next } = await invoke('load');
+    const waiting = data?.state === 'checking' && next.state === 'checking';
+    demo = status ?? demo;
+    data = next;
+    // Nothing on the page changes while a check runs.
+    if (!waiting) render();
   } catch (e) {
+    $('skeleton').hidden = true;
     say(`Could not load: ${e.message}`);
+    $('retry').hidden = data?.state === 'checking';
   }
   showDemo();
-  // Keeps asking through a lost connection, so the result still appears.
-  if (data?.state === 'checking') setTimeout(load, 3000);
+  polls = data?.state === 'checking' ? polls + 1 : 0;
+  // Keeps asking through a lost connection, so the result still appears. A hidden page waits until it is seen.
+  if (polls && !document.hidden) load.timer = setTimeout(load, nextPoll(polls));
 }
 
-async function printTag(size) {
-  $('tagMessage').textContent = 'Making the tag…';
+async function printTag() {
+  const size = $('size').value;
+  const first = !data.tagPrinted;
+  $('print').disabled = true;
+  $('tagMessage').textContent = 'Making the tag';
   try {
+    const { tagPdf } = await part(() => import('./tagPdf.js'));
     const tag = await invoke('printTag');
     const { siteUrl } = await view.getContext();
     const url = `${siteUrl}/servicedesk/customer/portal/${tag.serviceDeskId}/${tag.requestKey}?tag=${tag.nonce}`;
-    data.tagPrinted = true;
-    $('sendMessage').textContent = '';
-    update();
-    const pdf = tagPdf(url, [assetLabel(tag), `Work order ${tag.requestKey}`, siteTimes(tag.limit, data.timeZone), `Coordinator: ${tag.coordinator}`], size);
+    const asset = tag.assetName && tag.assetName !== tag.assetKey ? `${tag.assetName} (${tag.assetKey})` : tag.assetKey;
+    const pdf = tagPdf(url, [asset, `Work order ${tag.requestKey}`, siteTimes(tag.limit, data.timeZone), `Coordinator: ${tag.coordinator}`], size);
     const href = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
     el('a', { href, download: `tag-${tag.requestKey}-${size}.pdf` }).click();
     setTimeout(() => URL.revokeObjectURL(href), 60_000);
-    $('tagMessage').textContent = 'Tag downloaded. Print it and hang it on the asset before taking photos.';
+    // Only the first tag changes the page. Drawing it again would drop what was already chosen.
+    if (first) {
+      data.tagPrinted = true;
+      render();
+      $('asset').focus();
+    }
+    $('tagMessage').textContent = 'Tag downloaded. Print it and hang it on the asset.';
   } catch (e) {
-    $('tagMessage').textContent = `Could not make the tag: ${e.message}`;
+    $('tagMessage').textContent = `No tag: ${e.message}`;
+  } finally {
+    $('print').disabled = false;
   }
 }
 
@@ -354,7 +455,7 @@ async function sendFile(file) {
 function setSending(on) {
   sending = on;
   clearTimeout(draftTimer);
-  for (const box of $('items').children) box.disabled = on;
+  for (const box of $('items').children) if (box.tagName === 'FIELDSET') box.disabled = on;
   update();
 }
 
@@ -365,10 +466,13 @@ $('form').addEventListener('input', () => {
 });
 // Save at once before the camera or another app takes over.
 $('form').addEventListener('click', (event) => { if (event.target.type === 'file') saveDraft(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) saveDraft(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) saveDraft();
+  else if (data?.state === 'checking') load();
+});
 $('form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (sending) return;
+  if (sending || $('submit').disabled) return;
   const note = $('sendMessage');
   const ready = fields.filter((f) => f.ready());
   setSending(true);
@@ -377,30 +481,32 @@ $('form').addEventListener('submit', async (event) => {
     for (const field of ready) {
       const item = { itemId: field.def.id, ...field.payload() };
       if (field.file) {
-        note.textContent = `Uploading ${field.def.label}… Keep this page open.`;
+        note.textContent = `Sending the ${nameOf(field.def)}. Keep this page open.`;
         item.objectKey = await sendFile(await field.file());
       }
       items.push(item);
     }
-    note.textContent = 'Sending…';
+    note.textContent = 'Sending';
     await savingDraft; // a late draft must not outlive the submission
     await invoke('submit', { items });
     note.textContent = '';
+    $('tagMessage').textContent = '';
     await load();
   } catch (e) {
-    note.textContent = `Not sent: ${e.message}. What you entered is still here, so you can try again.`;
+    note.textContent = `Not sent: ${e.message}. Nothing is lost, so you can try again.`;
     // The answer may have been lost after the server took it, so look before asking for a second send.
     const latest = await invoke('load').catch(() => null);
     if (['checking', 'submitted'].includes(latest?.state)) await load();
   } finally {
     setSending(false);
     // Locking the form drops the keyboard focus. Put it where the person can carry on.
-    ($('submit').disabled || $('form').hidden ? $('status') : $('submit')).focus();
+    ($('submit').disabled || $('send').hidden ? $('status') : $('submit')).focus();
   }
 });
 
-$('print-a6').addEventListener('click', () => printTag('a6'));
-$('print-a7').addEventListener('click', () => printTag('a7'));
+$('print').addEventListener('click', printTag);
+$('retry').addEventListener('click', load);
 // Loads the host's design tokens; without them the stylesheet's own colours are used.
 view.theme.enable().catch(() => {});
-load();
+// The tag reader is large, so it follows the first screen and is ready before the first photo.
+load().then(() => setTimeout(() => tagReader().catch(() => {}), 500));
