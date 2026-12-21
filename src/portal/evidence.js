@@ -213,8 +213,9 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
         throw new UserError(`This work order has used its ${MAX_UPLOADS} uploads. Ask the reviewer to choose "Allow more uploads" on the work order, then try again.`);
       }
       const file = uploadRequest(payload);
-      await store.save('evidence', id, { ...record, grants: grants + 1 }, stored.version);
       const objectKey = `evidence/${id}/${randomUUID()}`;
+      // The store cannot list its files, so the record remembers each one it allowed.
+      await store.save('evidence', id, { ...record, grants: grants + 1, files: [...(record.files ?? []), objectKey] }, stored.version);
       // shortcut: files uploaded but never submitted stay stored; sweep them when storage use matters.
       const options = { ...file, overwrite: false };
       const { url } = await fos.createUploadUrl({ key: objectKey, ...options });
