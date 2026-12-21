@@ -81,3 +81,11 @@ test('release: no snapshot blocks', () => {
 test('release: every source reports its state', () => {
   assert.deepEqual(releaseCheck(snapshot(), fire, NOW).sources.map((s) => s.state), ['found', 'found', 'found', 'none']);
 });
+
+test('times inside a text are shown on the site clock with the zone named', async () => {
+  const { siteTimes } = await import('../../src/rules/time.js');
+  assert.equal(siteTimes('Taken 2026-12-21T20:28:52.134Z, loaded 2026-12-21.', 'Asia/Kolkata'),
+    'Taken 2026-12-22 01:58 (Asia/Kolkata), loaded 2026-12-21.');
+  assert.equal(siteTimes('2026-07-01T12:00:00Z', 'Europe/London'), '2026-07-01 13:00 (Europe/London)');
+  assert.equal(siteTimes('2026-12-21T20:28:00Z', undefined), '2026-12-21 20:28 (UTC)');
+});

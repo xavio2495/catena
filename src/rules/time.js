@@ -39,3 +39,14 @@ export function fromWallClock(utc, timeZone) {
 
 // First instant after the given local day.
 export const endOfDay = (date, timeZone) => fromWallClock(Date.parse(date) + 24 * HOUR, timeZone);
+
+// Rewrites every instant inside a text as the site's wall clock, with the zone named, for people to read.
+export function siteTimes(text, timeZone) {
+  const zone = isTimeZone(timeZone) ? timeZone : 'UTC';
+  return String(text ?? '').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)/g, (found) => {
+    const ms = instant(found);
+    if (Number.isNaN(ms)) return found;
+    const at = new Date(wallClock(ms, zone).utc).toISOString();
+    return `${at.slice(0, 10)} ${at.slice(11, 16)} (${zone})`;
+  });
+}

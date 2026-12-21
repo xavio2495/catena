@@ -39,7 +39,7 @@ const App = () => {
         <SectionMessage appearance="warning"><Text>{`This register is incomplete: the list of ${data.cut.join(' and ')} was cut short.`}</Text></SectionMessage>
       ) : null}
       <Label labelFor="filter">Filter by site, building, zone or asset</Label>
-      <Textfield id="filter" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <Textfield id="filter" onChange={(e) => setFilter(e.target.value)} />
 
       <Heading size="medium">{`Open gaps (${gaps.length})`}</Heading>
       {gaps.map((g) => (

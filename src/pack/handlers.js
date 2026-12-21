@@ -1,6 +1,6 @@
 // Pack assembly, panel actions and the release validator, with the Forge clients passed in so refusals can be tested.
 import { releaseCheck } from '../rules/release.js';
-import { fromWallClock, instant, isTimeZone } from '../rules/time.js';
+import { fromWallClock, instant, isTimeZone, siteTimes } from '../rules/time.js';
 import {
   certificateRegister, drawingsSource, gapsSource, linkDrawings, peopleSource, procedureSource, readProcedure, readStored,
 } from './sources.js';
@@ -241,7 +241,7 @@ export function createPackHandlers({
         const found = await store.get('pack', String(event.issue.id));
         const doc = found?.body ?? emptyPack(event.issue.key);
         const result = judge(doc, await readStored(store), await readPages(true), now().toISOString());
-        return result.ok ? { result: true } : { result: false, errorMessage: result.message };
+        return result.ok ? { result: true } : { result: false, errorMessage: siteTimes(result.message, doc.details?.timeZone) };
       } catch (error) {
         console.error('Release validator failed', { name: error.name });
         return { result: false, errorMessage: UNCHECKED };

@@ -1,7 +1,7 @@
 // What the pack is built from. Each reader returns { state, source, at, items }.
 export const PROCEDURE_SPACE = 'CATENA';
 
-const unread = (source) => ({ state: 'not-connected', source, at: null, items: [] });
+const unread = (source, reason) => ({ state: 'not-connected', source, at: null, items: [], reason });
 const listed = (source, at, items) => ({ state: items.length ? 'found' : 'none', source, at, items });
 const upper = (s) => String(s).toUpperCase();
 
@@ -62,14 +62,18 @@ export function gapsSource(gaps, assetKey) {
 // request(path parts) is bound to the caller's Confluence client.
 export async function readProcedure({ api, route, asApp, match }) {
   const source = 'Confluence (fallback)';
+  const failed = (why) => unread(source, `${why}, so the procedure could not be checked.`);
+  const refused = (res) => failed([401, 403].includes(res.status)
+    ? `Access to the Confluence space ${PROCEDURE_SPACE} was refused`
+    : `Confluence did not answer (status ${res.status ?? 'unknown'})`);
   try {
     const client = asApp ? api.asApp() : api.asUser();
     const spaces = await client.requestConfluence(route`/wiki/api/v2/spaces?keys=${PROCEDURE_SPACE}`);
-    if (!spaces.ok) return unread(source);
+    if (!spaces.ok) return refused(spaces);
     const space = (await spaces.json()).results?.[0];
-    if (!space) return unread(source);
+    if (!space) return failed(`The Confluence space ${PROCEDURE_SPACE} was not found or you cannot see it`);
     const res = await client.requestConfluence(route`/wiki/api/v2/spaces/${space.id}/pages?status=current&limit=250`);
-    if (!res.ok) return unread(source);
+    if (!res.ok) return refused(res);
     const body = await res.json();
     const wanted = upper(match ?? '');
     const items = body.results.filter((p) => upper(p.title).includes(wanted)).map((p) => ({
@@ -81,7 +85,7 @@ export async function readProcedure({ api, route, asApp, match }) {
     return body._links?.next ? { ...result, state: 'stale' } : result;
   } catch (error) {
     console.error('Procedure read failed', { name: error.name });
-    return unread(source);
+    return failed('Confluence could not be read');
   }
 }
 
