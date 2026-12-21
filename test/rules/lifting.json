@@ -1,0 +1,15 @@
+{
+  "id": "lifting",
+  "name": "Lifting equipment repair",
+  "workType": "Lifting repair",
+  "documents": [{ "kind": "procedure", "min": 1 }],
+  "roles": [{ "role": "examiner", "min": 1, "certificates": ["loler"] }],
+  "conflictingGapTypes": ["temporary-repair"],
+  "gapType": "temporary-repair",
+  "limits": [
+    { "id": "rectify-by", "type": "date", "label": "Rectify by", "afterHours": 720, "warnBefore": 72 },
+    { "id": "cycles", "type": "counter", "label": "Lift cycles", "max": 100, "warnBefore": 10 }
+  ],
+  "recipes": { "restored": [{ "id": "load", "kind": "reading", "label": "Proof load", "unit": "kg", "min": 1000, "max": 1100 }] },
+  "notify": []
+}
