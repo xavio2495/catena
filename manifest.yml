@@ -1,10 +1,59 @@
 modules:
+  graph:connector:
+    - key: catena-register
+      name: Catena drawing register
+      icons:
+        light: https://developer.atlassian.com/favicon.ico
+        dark: https://developer.atlassian.com/favicon.ico
+      objectTypes:
+        - atlassian:design
+      capabilities:
+        replicatesPermissions: false
+        syncFidelity: upsert
+        supportsIncrementalSync: false
+      datasource:
+        onConnectionChange:
+          function: connection-change
+  jira:adminPage:
+    - key: catena-probe
+      title: Catena probe
+      resource: probe-ui
+      render: native
+      resolver:
+        function: probe-resolver
+  jira:workflowValidator:
+    - key: catena-probe-validator
+      name: Catena probe validator
+      description: Blocks unless the Catena probe snapshot allows the transition.
+      function: probe-validator
+      projectTypes:
+        - company-managed
+        - team-managed
   function:
-    - key: my-function
-      handler: index.run
+    - key: connection-change
+      handler: index.onConnectionChange
+    - key: probe-resolver
+      handler: index.probe
+    - key: probe-validator
+      handler: index.validateTransition
+resources:
+  - key: probe-ui
+    path: src/probe/ui.jsx
+permissions:
+  scopes:
+    - read:object:jira
+    - write:object:jira
+    - delete:object:jira
+    - storage:app
+    - read:graph:design:external
+    - read:graph:issue:jira
+    - read:jira-work
+    - read:servicedesk-request
+    - read:cmdb-schema:jira
+    - read:page:confluence
 app:
   runtime:
-    name: nodejs26.x
+    name: nodejs24.x
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/57328dee-7112-4d75-8228-ce005f67a10f
