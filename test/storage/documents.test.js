@@ -4,6 +4,7 @@ import { createStore, ConflictError } from '../../src/storage/documents.js';
 import { loadRegister } from '../../src/register/loadRegister.js';
 import { openAsBuilt } from '../../src/updates/asBuilt.js';
 import { DEMO_REGISTER, DEMO_REV_D, demoRevE } from '../../src/demo/register.js';
+import { remember } from '../../src/storage/remember.js';
 import { sqliteSql } from './sqlite.js';
 
 const fresh = () => createStore(sqliteSql(), () => 1);
@@ -201,4 +202,37 @@ test('a new record never has the version of a removed one', async () => {
   const store = createStore(sqliteSql());
   const version = await store.save('gap', 'g1', {}, 0);
   assert.ok(version > 1_700_000_000 && version < 2 ** 31);
+});
+
+test('several rows are read in one query, and one request reads each row once and sees its own saves', async () => {
+  const sql = sqliteSql();
+  const store = createStore(sql);
+  for (const id of ['a', 'b', 'c']) await store.save('gap', id, { n: id }, 0);
+  const many = await store.getMany('gap', ['a', 'c', 'x', 'a']);
+  assert.deepEqual([...many.keys()].sort(), ['a', 'c']);
+  assert.deepEqual(await store.getMany('gap', []), new Map());
+  await assert.rejects(store.getMany('gap', ['a', "x' OR 1=1"]), TypeError);
+
+  const reads = [];
+  const counted = { ...store };
+  for (const name of ['get', 'getMany', 'list']) counted[name] = (...args) => { reads.push(name); return store[name](...args); };
+  const mine = remember(counted);
+  await Promise.all([mine.get('gap', 'a'), mine.get('gap', 'a')]);
+  assert.equal((await mine.getMany('gap', ['a', 'b', 'x'])).get('x'), null);
+  await mine.get('gap', 'b');
+  assert.deepEqual(reads, ['get', 'getMany']);
+
+  const { items } = await mine.list('gap');
+  const a = items.find((r) => r.id === 'a');
+  const version = await mine.save('gap', 'a', { n: 'changed' }, a.version);
+  await mine.save('gap', 'aa', { n: 'new' }, 0);
+  assert.deepEqual((await mine.list('gap')).items.map((r) => r.body.n), ['changed', 'new', 'b', 'c']);
+  assert.deepEqual(await mine.get('gap', 'a'), { version, body: { n: 'changed' } });
+  assert.equal(await mine.get('gap', 'zz'), null);
+  assert.deepEqual(reads, ['get', 'getMany', 'list'], 'a full list answers for its rows');
+
+  // Somebody else saves: an old read never overwrites it, and the next read is fresh.
+  await store.save('gap', 'a', { n: 'theirs' }, version);
+  await assert.rejects(mine.save('gap', 'a', { n: 'mine' }, version), ConflictError);
+  assert.equal((await mine.get('gap', 'a')).body.n, 'theirs');
 });

@@ -54,7 +54,7 @@ async function world(extra = {}) {
       }),
       asApp: () => ({
         requestJira: async (path) => {
-          assert.equal(path, '/rest/api/3/issue/10?fields=project', 'app rights are only for the project');
+          assert.equal(path, '/rest/api/3/issue/10?fields=project,reporter', 'app rights are only for the project');
           return { ok: Boolean(project.current), status: 503, json: async () => ({ fields: { project: project.current } }) };
         },
       }),

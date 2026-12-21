@@ -468,7 +468,7 @@ test('opening the pack makes one permission check, tells whether evidence waits,
   const view = await s.open();
   assert.deepEqual([view.evidence, view.demo, view.result.verdict], ['submitted', { demoMode: false }, 'pass']);
   assert.equal(s.asked.filter((a) => a.includes('mypermissions')).length, 1);
-  assert.equal(s.asked.length, 4, 'permission, project, reporter and approval');
+  assert.equal(s.asked.length, 3, 'permission, project with reporter, and approval');
 
   const { get } = s.store;
   s.store.get = async (kind, id) => { if (kind === 'evidence') throw new Error('down'); return get(kind, id); };
@@ -476,19 +476,19 @@ test('opening the pack makes one permission check, tells whether evidence waits,
   assert.deepEqual([partial.evidence, partial.result.verdict], ['unknown', 'pass']);
 });
 
-test('nothing is read or written on opening before the permission check has passed', async () => {
+test('before the permission check has passed, nothing is written and only the list of projects is read', async () => {
   const s = await site();
   await s.assembled();
   s.jira.permissions = [];
   s.asked.length = 0;
   const touched = [];
-  for (const name of ['get', 'list', 'save']) s.store[name] = async () => { touched.push(name); };
+  for (const name of ['get', 'list', 'save']) s.store[name] = async (kind) => { touched.push(`${name} ${kind}`); };
   await assert.rejects(s.open(), /permission/);
-  assert.deepEqual([touched, s.asked.length], [[], 2]);
+  assert.deepEqual([touched, s.asked.length], [['get projects'], 2]);
 });
 
-test('a failed read of the approval or the reporter keeps the last snapshot and is never taken for "not approved"', async () => {
-  for (const fail of ['/approval', 'fields=reporter']) {
+test('a failed read of the approval keeps the last snapshot and is never taken for "not approved"', async () => {
+  for (const fail of ['/approval']) {
     const s = await site();
     await s.assembled();
     const before = await s.store.get('pack', '10031');

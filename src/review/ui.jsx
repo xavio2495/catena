@@ -336,7 +336,8 @@ export const GapsTab = ({ review, drawings, time }) => {
           ? (
             <Card key={g.id ?? i}>
               <Text weight="medium">{labelOf(g.type)}</Text>
-              <Text>{`An open ${words(g.type)} on a work order you cannot see or that no longer exists.`}</Text>
+              <Text>{g.off ? 'Catena is off in the space of that work order. A Jira administrator can turn it on.'
+                : `An open ${words(g.type)} on a work order you cannot see or that no longer exists.`}</Text>
               {g.canTakeOver ? <TakeOver gapId={g.id} review={review} /> : null}
             </Card>
           ) : <Gap key={g.id} gap={g} canEdit={canEdit} review={review} time={time} />)) : <Text>No open gaps on this asset.</Text>}

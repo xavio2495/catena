@@ -22,14 +22,14 @@ const claims = () => ({
 async function site({ demoMode = false, openRecord } = {}) {
   const who = { accountId: 'priya', permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'] };
   // What the app finds in Jira. HR-9 and 999 exist; the OPS project is there; everything else is not.
-  const jira = { issues: ['HR-9', '999'], projects: ['OPS'], down: false, apps: [], project: {}, reporter: { accountId: 'reporter', displayName: 'Rita' }, shared: [{ accountId: 'sam-1', displayName: 'Sam' }, { accountId: 'sam-2', displayName: 'Sam 2' }] };
+  const jira = { bulk: 0, issues: ['HR-9', '999'], projects: ['OPS'], down: false, apps: [], project: {}, reporter: { accountId: 'reporter', displayName: 'Rita' }, shared: [{ accountId: 'sam-1', displayName: 'Sam' }, { accountId: 'sam-2', displayName: 'Sam 2' }] };
   const api = {
     asApp: () => ({
       requestJira: async (path, options) => {
         if (jira.down) return { ok: false, status: 503 };
         if (path.endsWith('/bulkfetch')) {
           const ids = JSON.parse(options.body).issueIdsOrKeys;
-          return { ok: true, json: async () => ({ issues: ids.filter((id) => jira.issues.includes(id)).map((id) => ({ id, key: id })) }) };
+          return { ok: true, json: async () => ({ issues: ids.filter((id) => jira.issues.includes(id)).map((id) => ({ id, key: id, fields: { project: jira.project[id] ?? PROJECT } })) }) };
         }
         const project = /projectKey=(\w+)/.exec(path)[1];
         return jira.projects.includes(project)
@@ -40,6 +40,7 @@ async function site({ demoMode = false, openRecord } = {}) {
       requestJira: async (path, options) => {
         const projectOf = (id) => jira.project[id] ?? PROJECT;
         if (path.endsWith('/bulkfetch')) {
+          jira.bulk += 1;
           // HR-9 is a work order this person cannot browse.
           const ids = JSON.parse(options.body).issueIdsOrKeys.filter((id) => !/^(HR-9|OPS-.*|999|555)$/.test(id));
           return { ok: true, json: async () => ({ issues: ids.map((id) => ({ id, key: id, fields: { project: projectOf(id) } })) }) };
@@ -597,8 +598,16 @@ test('a gap on the same asset stays hidden and untouched while its own work orde
   assert.equal((await s.call('reviewLoad')).gaps[0].actual, 'Zone 3 valve closed');
   s.jira.project[77] = OTHER;
   const [gap] = (await s.call('reviewLoad')).gaps;
-  assert.deepEqual(gap, { type: 'impairment', hidden: true });
+  assert.deepEqual(gap, { type: 'impairment', hidden: true, off: true }, 'says why, and names neither the project nor the work order');
   assert.match((await s.call('attest', { gapId: id, limitId, answer: 'yes' })).error, /not open on this asset/);
+  // The same for someone who cannot see that work order: 999 is hidden from this person.
+  const { body: moved, version: next } = await s.store.get('gap', id);
+  const last = await s.store.save('gap', id, { ...moved, issueId: '999' }, next);
+  s.jira.project[999] = OTHER;
+  assert.deepEqual((await s.call('reviewLoad')).gaps, [{ type: 'impairment', hidden: true, off: true }]);
+  s.jira.project[999] = PROJECT;
+  assert.deepEqual((await s.call('reviewLoad')).gaps, [{ type: 'impairment', hidden: true }]);
+  await s.store.save('gap', id, moved, last);
   s.jira.project[77] = PROJECT;
   assert.equal((await s.call('attest', { gapId: id, limitId, answer: 'yes' })).error, undefined);
 });
@@ -612,4 +621,31 @@ test('a gap id that could never exist gets the same clear refusal, and a reading
   }
   for (const good of ['62', ' 62.5 ', '-3', 62]) assert.equal(plainNumber(good), Number(good));
   for (const bad of ['0x40', '6e1', '1,5', 'Infinity', '.5', '5.', '+5', '', ' ', null, true, [5]]) assert.ok(Number.isNaN(plainNumber(bad)), String(bad));
+});
+
+test('gaps of other work orders are looked up together: one question to Jira, and few reads', async () => {
+  const s = await site();
+  s.who.permissions.push('ADMINISTER_PROJECTS');
+  await s.openGap();
+  const { body } = await s.gap();
+  for (let i = 0; i < 30; i += 1) {
+    const [id, key] = [String(5000 + i), `WO-${5000 + i}`];
+    // Every third gap was saved before ids were stored, and its work order has moved since.
+    const old = i % 3 === 0;
+    await s.store.save('pack', id, { issueKey: old ? `NEW-${i}` : key, formerKeys: old ? [key] : [] }, 0);
+    await s.store.save('evidence', key, { issueId: id, status: i % 2 ? 'accepted' : 'open' }, 0);
+    await s.store.save('gap', `GAP-${id}`, { ...body, issueId: old ? undefined : id, workOrderKey: key }, 0);
+  }
+  s.jira.bulk = 0;
+  const reads = [];
+  for (const name of ['get', 'getMany', 'list']) {
+    const real = s.store[name];
+    s.store[name] = (...args) => { reads.push(`${name} ${args[0]}`); return real(...args); };
+  }
+  const { gaps } = await s.call('reviewLoad');
+  assert.deepEqual([gaps.length, gaps.filter((g) => g.hidden).length], [31, 0]);
+  assert.deepEqual(gaps.filter((g) => g.canTakeOver).map((g) => g.id), Array.from({ length: 15 }, (_, i) => `GAP-${5001 + i * 2}`));
+  assert.equal(s.jira.bulk, 1);
+  assert.equal(reads.length, new Set(reads).size, `each is read once: ${reads}`);
+  assert.ok(reads.length <= 9, String(reads.length));
 });

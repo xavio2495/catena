@@ -69,12 +69,6 @@ export function createPackHandlers({
     return { doc: found?.body ?? emptyPack(issueKey), version: found?.version ?? 0 };
   }
 
-  async function requesterOf(issueId) {
-    const res = await api.asUser().requestJira(route`/rest/api/3/issue/${issueId}?fields=reporter`);
-    if (!res.ok) throw new Error(`Reporter read failed with status ${res.status}`);
-    return (await res.json()).fields?.reporter?.accountId ?? null;
-  }
-
   // 404 means this is not a service request, so nobody can have approved it. Any other refusal is a failed read.
   async function approvalsOf(issueKey) {
     const res = await api.asUser().requestJira(route`/rest/servicedeskapi/request/${issueKey}/approval`);
@@ -83,8 +77,8 @@ export function createPackHandlers({
   }
 
   // null when Jira could not be read, which is never the same as "not approved".
-  const approvalFacts = (who) => Promise.all([requesterOf(who.issueId), approvalsOf(who.issueKey)])
-    .then(([requester, approvals]) => ({ requester, approvals }))
+  const approvalFacts = (who) => approvalsOf(who.issueKey)
+    .then((approvals) => ({ requester: who.requester, approvals }))
     .catch((error) => {
       if (needsConsent(error)) throw error;
       console.error('Approval read failed', { name: error.name });
@@ -315,21 +309,23 @@ export function createPackHandlers({
       const failed = (error) => ({ state: 'not-connected', source: 'Catena register', at: now().toISOString(), items: [], error });
       let writeError = null;
       try {
-        const { doc } = await read(who.issueId, who.issueKey);
+        const [{ doc }, register] = await Promise.all([read(who.issueId, who.issueKey), store.get('register', 'main')]);
         const inPack = Object.entries(doc.drawings);
-        // shortcut: rewritten on every open, which also repairs a failed write; skip unchanged ones if writes get rate limited
         if (who.canEdit && inPack.length) {
-          const all = (await store.get('register', 'main'))?.body.drawings ?? [];
+          const all = register?.body.drawings ?? [];
           const drawings = all.filter((d) => inPack.some(([number, revision]) => upper(d.number) === number && d.revision === revision));
           const written = await within(graphTimeout, connector.link(drawings, who.issueKey))
             .catch(() => ({ ok: false, error: 'The graph write failed or timed out' }));
           writeError = written.ok ? null : written.error;
         }
-        if (!(await connector.status())) return { ...failed('The graph connector is not connected'), connected: false };
-        const expected = Math.max(inPack.length, (await connector.linkedTo(who.issueKey)).length);
+        const [connection, linked] = await Promise.all([connector.status(), connector.linkedTo(who.issueKey)]);
+        if (!connection) return { ...failed('The graph connector is not connected'), connected: false };
+        const expected = Math.max(inPack.length, linked.length);
         const { raw, ...result } = await within(graphTimeout, readGraph({
           cloudId: context.cloudId, issueId: who.issueId, expected, now: now(),
         }));
+        // The graph may still be catching up, or have lost a drawing. Writing again next time repairs that.
+        if (result.state === 'not-connected' && who.canEdit) await connector.writeAgain(who.issueKey);
         return { ...result, writeError };
       } catch (error) {
         if (needsConsent(error)) throw error;

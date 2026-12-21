@@ -1,5 +1,5 @@
 import { UserError } from '../errors.js';
-import { OFF, enabledIds, projectOf, turnOn } from '../projects.js';
+import { OFF, enabledIds, issueFacts, turnOn } from '../projects.js';
 
 export const REFUSED = 'You do not have permission to do this on this work order.';
 
@@ -32,23 +32,23 @@ async function identify({ api, route }, context) {
   const issueId = String(context?.extension?.issue?.id ?? '');
   const issueKey = context?.extension?.issue?.key;
   if (!accountId || !/^\d+$/.test(issueId) || !/^[A-Z][A-Z0-9_]*-\d+$/.test(issueKey ?? '')) throw new UserError(REFUSED);
-  const [may, project] = await Promise.all([
+  const [may, facts] = await Promise.all([
     api.asUser().requestJira(
       route`/rest/api/3/mypermissions?issueId=${issueId}&permissions=BROWSE_PROJECTS,EDIT_ISSUES,ADMINISTER_PROJECTS,ADMINISTER`,
     ).then(permissionsOf),
-    projectOf(api.asUser(), route, issueId).catch(() => null),
+    issueFacts(api.asUser(), route, issueId).catch(() => null),
   ]);
-  if (!project) throw new UserError(REFUSED);
-  return { may, project, who: { accountId, issueId, issueKey } };
+  if (!facts) throw new UserError(REFUSED);
+  return { may, project: facts.project, who: { accountId, issueId, issueKey, requester: facts.requester } };
 }
 
 // Every resolver on the work order starts here, so none of them can work in a project that is off.
 export function createIssueAccess({ api, route, store }) {
   return async function authorise(context, permission) {
-    const { may, project, who } = await identify({ api, route }, context);
+    const [{ may, project, who }, on] = await Promise.all([identify({ api, route }, context), enabledIds(store)]);
     if (!may(permission)) throw new UserError(REFUSED);
-    if (!(await enabledIds(store)).has(project.id)) throw new OffError(may('ADMINISTER'));
-    return { ...who, canEdit: may('EDIT_ISSUES'), isAdmin: may('ADMINISTER_PROJECTS'), isJiraAdmin: may('ADMINISTER') };
+    if (!on.has(project.id)) throw new OffError(may('ADMINISTER'));
+    return { ...who, on, canEdit: may('EDIT_ISSUES'), isAdmin: may('ADMINISTER_PROJECTS'), isJiraAdmin: may('ADMINISTER') };
   };
 }
 
@@ -65,9 +65,11 @@ export function createProjectAccess({ api, route, store }) {
   return async function authorise(context) {
     const id = String(context?.extension?.project?.id ?? '');
     if (!context?.accountId || !/^\d+$/.test(id)) throw new UserError(REFUSED);
-    const may = await permissionsOf(await api.asUser().requestJira(route`/rest/api/3/mypermissions?projectId=${id}&permissions=BROWSE_PROJECTS`));
+    const [may, on] = await Promise.all([
+      api.asUser().requestJira(route`/rest/api/3/mypermissions?projectId=${id}&permissions=BROWSE_PROJECTS`).then(permissionsOf),
+      enabledIds(store),
+    ]);
     if (!may('BROWSE_PROJECTS')) throw new UserError(REFUSED);
-    const on = await enabledIds(store);
     if (!on.has(id)) throw new OffError(false);
     return on;
   };

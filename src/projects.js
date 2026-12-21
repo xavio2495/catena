@@ -23,9 +23,12 @@ export async function turnOff(store, id) {
 }
 
 // Asked of Jira each time, because a work order can move to another project.
-export async function projectOf(client, route, issueId) {
-  const res = await client.requestJira(route`/rest/api/3/issue/${issueId}?fields=project`);
-  const { id, key, name } = (res.ok && (await res.json()).fields?.project) || {};
+export async function issueFacts(client, route, issueId) {
+  const res = await client.requestJira(route`/rest/api/3/issue/${issueId}?fields=project,reporter`);
+  const { project, reporter } = (res.ok && (await res.json()).fields) || {};
+  const { id, key, name } = project ?? {};
   if (!/^\d+$/.test(id ?? '')) throw new Error(`The project of a work order could not be read (status ${res.status})`);
-  return { id, key, name };
+  return { project: { id, key, name }, requester: reporter?.accountId ?? null };
 }
+
+export const projectOf = async (...args) => (await issueFacts(...args)).project;
