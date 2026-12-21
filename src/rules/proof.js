@@ -2,6 +2,8 @@ import { labelOf } from './label.js';
 import { fromWallClock, instant, isTimeZone, localDate } from './time.js';
 import { certKey, coverProblem, personProblems } from './certificates.js';
 
+// The panel shows the same words before a photo is sent.
+export const NO_TAG = 'Tag not visible. Hold still, tap to focus, and keep all four corners of the tag in view.';
 export const DHASH_MAX_DISTANCE = 8;
 const PHOTO = 'photo-with-tag';
 const SHA = /^[0-9a-f]{64}$/i;
@@ -107,7 +109,7 @@ function check(submission, pack) {
         if (near) add('C3', 'flag', id, `Photo looks like one on ${near.recordId}.`);
       }
 
-      if (!item.tagNonce) add('C4', 'reject', id, 'Tag not in frame.');
+      if (!item.tagNonce) add('C4', 'reject', id, NO_TAG);
       else if (tag?.retired?.includes(item.tagNonce)) add('C4', 'reject', id, 'The photo shows a retired tag.');
       else if (item.tagNonce !== tag?.nonce) add('C4', 'reject', id, 'The photo shows the tag of another record (wrong asset).');
 

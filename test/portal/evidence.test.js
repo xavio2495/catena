@@ -127,6 +127,7 @@ test('server checks: missing item, out of range, late, no tag, not a photo, lost
   let view = await w.submit('ana', 'ABC-1', items(w.put('ABC-1', toJpeg(scene(4))), '45').slice(0, 2));
   assert.equal(view.state, 'rejected');
   assert.deepEqual(codes(view, 'valve-photo'), ['C4', 'C5']);
+  assert.match(item(view, 'valve-photo').problems[0].text, /Hold still, tap to focus, and keep all four corners/);
   assert.ok(codes(view, 'drain-pressure').includes('C7'));
   assert.deepEqual(codes(view, 'attest'), ['C1']);
 

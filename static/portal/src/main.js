@@ -1,5 +1,6 @@
 import { invoke, view, objectStore } from '@forge/bridge';
 import { decodeQr, tagNonce } from './decode.js';
+import { NO_TAG } from '../../../src/rules/proof.js';
 import { siteTimes } from '../../../src/rules/time.js';
 import { SAMPLE_CERTIFICATE } from '../../../src/demo/people.js';
 import { planPhoto } from './photo.js';
@@ -23,6 +24,9 @@ let draftTimer = null;
 let draftSaved = '{}';
 let savingDraft = Promise.resolve();
 let demo = { demoMode: false, offsetMs: 0 };
+
+// Screen readers read a status again whenever it is written, so the same words are not written twice.
+const say = (text) => { if ($('status').textContent !== text) $('status').textContent = text; };
 
 const when = (iso) => siteTimes(iso, data.timeZone);
 const span = (ms) => `${Math.floor(ms / 3_600_000)} h ${Math.floor(ms / 60_000) % 60} min`;
@@ -112,7 +116,7 @@ function fieldFor(def, box) {
         if (chosen !== file) return; // another photo was taken meanwhile
         chosen = ready.file;
         ok = Boolean(ready.nonce);
-        note.textContent = ok ? 'Tag found.' : 'Tag not visible, retake.';
+        note.textContent = ok ? 'Tag found.' : NO_TAG;
       } catch {
         if (chosen !== file) return;
         note.textContent = 'This photo could not be read. Retake it, with the camera set to JPEG ("Most Compatible" on iPhone).';
@@ -251,7 +255,7 @@ const STATES = {
 };
 
 function render() {
-  $('status').textContent = STATES[data.state] ?? data.state;
+  say(STATES[data.state] ?? data.state);
   $('header').hidden = data.state === 'none';
   const wanted = ['open', 'rejected', 'returned'].includes(data.state);
   if (wanted && !data.named) $('status').textContent += ' Only the people named on the field record can send it, and you are not one of them.';
@@ -278,6 +282,9 @@ function render() {
       if (def.kept) box.append(el('p', {}, 'Already sent. Add it again only to replace it.'));
       if (data.named && ['open', 'rejected', 'returned'].includes(data.state)) fields.push({ def, ...fieldFor(def, box) });
     }
+    // A screen reader reads the earlier rejection and the live notes along with each field.
+    const about = [...box.querySelectorAll('p, output')].map((node, i) => (node.id = `about-${def.id}-${i}`)).join(' ');
+    if (about) for (const input of box.querySelectorAll('input, textarea')) input.setAttribute('aria-describedby', about);
     return box;
   }));
   // Read-only states still show the checklist.
@@ -303,7 +310,7 @@ async function load() {
     data = await invoke('load');
     render();
   } catch (e) {
-    $('status').textContent = `Could not load: ${e.message}`;
+    say(`Could not load: ${e.message}`);
   }
   showDemo();
   // Keeps asking through a lost connection, so the result still appears.
@@ -386,6 +393,8 @@ $('form').addEventListener('submit', async (event) => {
     if (['checking', 'submitted'].includes(latest?.state)) await load();
   } finally {
     setSending(false);
+    // Locking the form drops the keyboard focus. Put it where the person can carry on.
+    ($('submit').disabled || $('form').hidden ? $('status') : $('submit')).focus();
   }
 });
 
