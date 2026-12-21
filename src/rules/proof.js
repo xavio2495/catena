@@ -72,6 +72,7 @@ function check(submission, pack) {
 
   const submitter = (submission.people ?? []).find((p) => p.id === submission.submitterId);
   if (!submitter) add('C9', 'reject', null, 'The submitter is not a named person on this work window.');
+  else if (submitter.removed) add('C9', 'reject', null, `${submitter.name} is no longer in the contractor records. Ask the coordinator to have a Jira administrator check them.`);
   else if (windowOk) {
     for (const why of personProblems(submitter, pack, start, end, timeZone)) add('C9', 'reject', null, `${submitter.name}: ${why}.`);
   }

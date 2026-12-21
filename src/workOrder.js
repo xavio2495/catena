@@ -1,4 +1,5 @@
 import { UserError } from './errors.js';
+import { ConflictError } from './storage/documents.js';
 
 // A work order's key changes when it moves to another project; its issue id never does.
 // Rows saved before ids were stored hold only a key, so the pack, stored by id, remembers every key it has had.
@@ -15,6 +16,23 @@ export async function findRecord(store, issueId, key) {
     if (found && (!found.body.issueId || found.body.issueId === issueId)) return { ...found, id };
   }
   return null;
+}
+
+// The open field record follows the work window; an accepted one keeps the window it was judged on.
+// A running check or a submission may save first, so this reads again instead of overwriting it.
+export async function moveWindow(store, issueId, key, { window, timeZone }) {
+  for (let tries = 5; ; tries--) {
+    const found = await findRecord(store, issueId, key);
+    if (!found || found.body.status === 'accepted') return;
+    const { window: old, timeZone: oldZone } = found.body;
+    if (old?.start === window.start && old?.end === window.end && oldZone === timeZone) return;
+    try {
+      await store.save('evidence', found.id, { ...found.body, window: { start: window.start, end: window.end }, timeZone }, found.version);
+      return;
+    } catch (error) {
+      if (!(error instanceof ConflictError) || tries <= 1) throw error;
+    }
+  }
 }
 
 // Current key by issue id, of the work orders Jira shows to this client. Jira leaves out the others.

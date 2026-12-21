@@ -1,5 +1,6 @@
 // Review decisions on an evidence record. Pure: each function returns a new record or { error }.
 import { fingerprint } from '../rules/proof.js';
+import { MAX_UPLOADS } from '../portal/checks.js';
 
 export const REASONS = {
   'tag-not-visible': 'The tag cannot be read in the photo. Take it again with the whole tag in frame.',
@@ -51,7 +52,20 @@ export function decide(record, recipe, { itemId, decision, reason }, { accountId
   return { record: { ...record, decisions: [...record.decisions.filter((d) => d.itemId !== itemId), entry] } };
 }
 
-export function returnForRevision(record, at) {
+// Everyone who can upload to the record, or has sent something on it.
+const sends = (record, accountId) => accountId === record.submitterId || record.people.some((p) => p.id === accountId)
+  || Object.values(record.claims).some((c) => c.submittedBy === accountId);
+
+export const uploadsUsedUp = (record) => (record.grants ?? 0) >= MAX_UPLOADS && ['open', 'returned', 'rejected'].includes(record.status);
+
+// Nobody who uploads can start their own count again, not even in demo mode.
+export function allowUploads(record, accountId) {
+  if (!uploadsUsedUp(record)) return { error: 'This record still has uploads left.' };
+  if (sends(record, accountId)) return { error: 'You send evidence on this work order, so someone else has to allow more uploads.' };
+  return { record: { ...record, grants: 0 } };
+}
+
+export function returnForRevision(record, at, accountId) {
   if (record.status !== 'submitted') return { error: 'There is nothing waiting for review.' };
   const ids = Object.keys(record.claims);
   if (ids.some((id) => !decisionFor(record, id))) return { error: 'Decide every item before returning it.' };
@@ -61,7 +75,7 @@ export function returnForRevision(record, at) {
   const claims = Object.fromEntries(Object.entries(record.claims).filter(([id]) => !rejected.some((d) => d.itemId === id)));
   const checks = rejected.map((d) => ({ code: 'R2', level: 'reject', itemId: d.itemId, text: d.message }));
   return {
-    record: { ...record, claims, revision: revisionOf(record) + 1, status: 'returned', result: { verdict: 'reject', at, checks } },
+    record: { ...record, claims, grants: sends(record, accountId) ? record.grants : 0, revision: revisionOf(record) + 1, status: 'returned', result: { verdict: 'reject', at, checks } },
   };
 }
 

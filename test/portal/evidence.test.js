@@ -11,6 +11,7 @@ import { DEMO_ASSETS } from '../../src/demo/assets.js';
 import { SAMPLE_CERTIFICATE } from '../../src/demo/people.js';
 import { saveAsset } from '../../src/assets/index.js';
 import { textPdf } from '../../static/portal/src/tagPdf.js';
+import { moveWindow } from '../../src/workOrder.js';
 import { historyFor } from '../../src/demo/historicPhoto.js';
 
 const { pack } = loadPack(JSON.parse(readFileSync(new URL('../../src/packs/fire-impairment.json', import.meta.url))));
@@ -18,6 +19,7 @@ const route = (s, ...v) => s.reduce((out, part, i) => out + part + (v[i] === und
 const OWNERS = { 'ABC-1': 'ana', 'ABC-2': 'ben', 'WO-12': 'ben', 'NEW-1': 'ana' };
 const cert = { type: 'sprinkler-fitter', number: 'SF-1', issuer: 'Body', expires: '2027-06-30' };
 const refused = /not your request/;
+const person = (id) => ({ id, personId: `P-${id}`, name: id, role: 'technician', certificates: [cert] });
 
 async function world(extra = {}) {
   const store = createStore(sqliteSql());
@@ -61,11 +63,21 @@ async function world(extra = {}) {
     user = who;
     return evidence.handlers[name]({ context: context(who, key), payload });
   };
-  const open = (key, who, extra) => openRecord(store, {
-    requestKey: key, assetKey: `CV-${key}`, outcome: 'restored', timeZone: 'Europe/London', coordinator: 'Priya',
-    window: { start: '2026-12-22T10:00:00Z', end: '2026-12-22T16:00:00Z' },
-    people: [{ id: who, name: who, role: 'technician', certificates: [cert] }], ...extra,
-  });
+  // Everyone put on a record is in the contractor records too, as when a coordinator opens one.
+  const contractors = async (change) => {
+    const found = await store.get('people', 'main');
+    await store.save('people', 'main', { people: change(found?.body.people ?? []) }, found?.version ?? 0);
+  };
+  const open = async (key, who, extra) => {
+    const people = extra?.people ?? [person(who)];
+    await contractors((all) => [...all, ...people.filter((p) => !all.some((c) => c.accountId === p.id))
+      .map(({ id, personId, ...p }) => ({ ...p, id: personId ?? `P-${id}`, accountId: id }))]);
+    return openRecord(store, {
+      requestKey: key, assetKey: `CV-${key}`, outcome: 'restored', timeZone: 'Europe/London', coordinator: 'Priya',
+      window: { start: '2026-12-22T10:00:00Z', end: '2026-12-22T16:00:00Z' },
+      ...extra, people,
+    });
+  };
   let n = 0;
   const put = (key, bytes) => {
     const objectKey = `evidence/${key}/00000000-0000-0000-0000-${String(++n).padStart(12, '0')}`;
@@ -77,7 +89,7 @@ async function world(extra = {}) {
     await evidence.check(queued.shift());
     return call('load', who, key);
   };
-  return { store, drafts, files, clock, evidence, call, open, put, submit, queued };
+  return { contractors, store, drafts, files, clock, evidence, call, open, put, submit, queued };
 }
 
 const items = (photoKey, value = '62') => [
@@ -259,7 +271,7 @@ test('upload grants stop at the cap with a message', async () => {
   await w.open('ABC-1', 'ana');
   const payload = { allObjectMetadata: [{ length: 10, checksum: `${'a'.repeat(43)}=`, checksumType: 'SHA256' }] };
   for (let i = 0; i < 50; i++) await w.call('grantUpload', 'ana', 'ABC-1', payload);
-  await assert.rejects(w.call('grantUpload', 'ana', 'ABC-1', payload), /limit of 50 uploads/);
+  await assert.rejects(w.call('grantUpload', 'ana', 'ABC-1', payload), /used its 50 uploads.*Allow more uploads/);
 });
 
 test('the sample history counts only in demo mode', async () => {
@@ -387,4 +399,118 @@ test('a moved work order still finds its record, and evidence can be sent under 
   const { body, version } = await w.store.get('evidence', 'ABC-1');
   await w.store.save('evidence', 'ABC-1', { ...body, issueId: '77' }, version);
   assert.equal((await w.call('load', 'ana', 'NEW-1')).state, 'none');
+});
+
+const pdf = (words) => Buffer.from(`%PDF-1.4 ${words}`);
+const texts = (view) => [...view.problems, ...view.items.flatMap((i) => i.problems)].map((p) => p.text).join(' | ');
+
+test('certificates are read from the contractor records at each check, and a removed person is refused', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana', { people: [{ ...person('ana'), certificates: [{ ...cert, expires: '2026-12-01' }] }] });
+  const { nonce } = await w.call('printTag', 'ana', 'ABC-1');
+  const photo = toJpeg(scene(1, 1600, 1200, nonce));
+  assert.match(texts(await w.submit('ana', 'ABC-1', items(w.put('ABC-1', photo)))), /expires 2026-12-01/);
+  await w.contractors((all) => all.map((p) => ({ ...p, certificates: [cert] })));
+  const renewed = await w.submit('ana', 'ABC-1', items(w.put('ABC-1', photo)));
+  assert.equal(renewed.state, 'submitted', texts(renewed));
+
+  const { version, body } = await w.store.get('evidence', 'ABC-1');
+  await w.store.save('evidence', 'ABC-1', { ...body, status: 'rejected' }, version);
+  await w.contractors(() => []);
+  const removed = await w.submit('ana', 'ABC-1', items(w.put('ABC-1', photo)));
+  assert.equal(removed.state, 'rejected');
+  assert.match(texts(removed), /ana is no longer in the contractor records/);
+});
+
+test('a window changed while a check runs keeps both the change and the result', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana', { issueId: '10' });
+  const { nonce } = await w.call('printTag', 'ana', 'ABC-1');
+  w.clock.at = '2026-12-22T17:00:00Z';
+  await w.call('submit', 'ana', 'ABC-1', { items: items(w.put('ABC-1', toJpeg(scene(1, 1600, 1200, nonce)))) });
+  const get = w.files.get.bind(w.files);
+  let changed = false;
+  let reads = 0;
+  w.files.get = (key) => { reads++; return get(key); };
+  const list = w.store.list;
+  w.store.list = async (kind) => {
+    if (!changed) {
+      changed = true;
+      await moveWindow(w.store, '10', 'ABC-1', { window: { start: '2026-12-22T10:00:00Z', end: '2026-12-22T18:00:00Z' }, timeZone: 'Europe/London' });
+    }
+    return list(kind);
+  };
+  await w.evidence.check('ABC-1');
+  const { body } = await w.store.get('evidence', 'ABC-1');
+  assert.equal(body.window.end, '2026-12-22T18:00:00Z');
+  assert.equal(body.status, 'submitted');
+  assert.deepEqual(body.result.checks, [], 'judged on the new window, so nothing is late');
+  assert.equal(reads, 2, 'the photo is measured and downloaded once');
+});
+
+test('a relinked person keeps their own certificate, and an account passed to someone else does not carry it over', async () => {
+  for (const legacy of [false, true]) {
+    const w = await world();
+    const sam = (id) => ({ ...person(id), personId: 'P-SAM' });
+    const lee = { ...person('old-account'), personId: 'P-LEE' };
+    const sendCert = (who, key) => w.submit(who, key, [{
+      itemId: 'valve-certificate', objectKey: w.put(key, pdf(key)), certificate: { number: 'SF-1', issuer: 'Body', expires: '2027-06-30' },
+    }]);
+    Object.assign(OWNERS, { 'SAM-1': 'old-account', 'SAM-2': 'new-account', 'LEE-1': 'old-account' });
+    await w.open('SAM-1', 'old-account', { outcome: 'replaced', people: [sam('old-account')] });
+    await w.call('printTag', 'old-account', 'SAM-1');
+    await sendCert('old-account', 'SAM-1');
+    const { version, body } = await w.store.get('evidence', 'SAM-1');
+    const claim = body.claims['valve-certificate'];
+    if (!legacy) assert.equal(claim.certificate.personId, 'P-SAM');
+    // Claims made before this kept the account id.
+    const stored = legacy ? { ...claim, certificate: { ...claim.certificate, personId: 'old-account' } } : claim;
+    await w.store.save('evidence', 'SAM-1', {
+      ...body, claims: { 'valve-certificate': stored }, decisions: [{ itemId: 'valve-certificate', decision: 'accept' }],
+    }, version);
+
+    await w.contractors(() => [{ ...sam('new-account'), id: 'P-SAM', accountId: 'new-account' }, { ...lee, id: 'P-LEE', accountId: 'old-account' }]);
+    await w.open('SAM-2', 'new-account', { outcome: 'replaced', people: [sam('new-account')] });
+    await w.call('printTag', 'new-account', 'SAM-2');
+    const own = item(await sendCert('new-account', 'SAM-2'), 'valve-certificate').problems.filter((p) => /another person/.test(p.text));
+    assert.deepEqual(own, [], `legacy ${legacy}`);
+
+    await w.open('LEE-1', 'old-account', { outcome: 'replaced', people: [lee] });
+    await w.call('printTag', 'old-account', 'LEE-1');
+    const other = item(await sendCert('old-account', 'LEE-1'), 'valve-certificate').problems;
+    assert.ok(other.some((p) => p.level === 'reject' && /already used for another person/.test(p.text)), `legacy ${legacy}`);
+  }
+});
+
+test('a marked-up drawing used on another record is rejected; a rejected copy never blocks its owner', async () => {
+  const w = await world();
+  await w.open('WO-12', 'ben', { outcome: 'made-permanent' });
+  await w.open('ABC-1', 'ana', { outcome: 'made-permanent' });
+  const markup = (who, key, words) => w.submit(who, key, [{ itemId: 'markup', objectKey: w.put(key, pdf(words)), drawingNumber: 'FP-201', revision: 'D' }]);
+  await w.call('printTag', 'ben', 'WO-12');
+  await w.call('printTag', 'ana', 'ABC-1');
+  assert.deepEqual(codes(await markup('ben', 'WO-12', 'same'), 'markup'), []);
+  assert.deepEqual(codes(await markup('ana', 'ABC-1', 'same'), 'markup'), ['C2']);
+  assert.deepEqual(codes(await markup('ben', 'WO-12', 'same'), 'markup'), [], 'the copy on ABC-1 was rejected, so it does not count');
+  assert.deepEqual(codes(await markup('ana', 'ABC-1', 'her own'), 'markup'), []);
+});
+
+test('someone not named on the record sees its state, but no names, numbers, reasons or typed values', async () => {
+  OWNERS['ABC-1'] = 'visitor';
+  const w = await world();
+  const sam = { ...person('sam-account'), name: 'Sam Okafor', certificates: [{ ...cert, number: 'SF-20418', expires: '2026-12-01' }] };
+  await w.open('ABC-1', 'sam-account', { outcome: 'replaced', people: [sam] });
+  await w.call('printTag', 'visitor', 'ABC-1');
+  OWNERS['ABC-1'] = 'sam-account';
+  const named = await w.submit('sam-account', 'ABC-1', [
+    { itemId: 'valve-certificate', objectKey: w.put('ABC-1', pdf('x')), certificate: { number: 'SF-20418', issuer: 'Body', expires: '2026-12-01' } },
+    { itemId: 'drain-pressure', value: '4711', unit: 'psi' },
+  ]);
+  assert.match(texts(named), /Sam Okafor.*SF-20418/);
+  OWNERS['ABC-1'] = 'visitor';
+  const view = await w.call('load', 'visitor', 'ABC-1');
+  OWNERS['ABC-1'] = 'ana';
+  assert.deepEqual([view.state, view.named, view.coordinator, view.problems], ['rejected', false, 'Priya', []]);
+  assert.ok(view.items.every((i) => i.label && !i.problems.length && !('locked' in i) && !('kept' in i)));
+  assert.doesNotMatch(JSON.stringify(view), /Sam|Okafor|SF-20418|4711|sam-account/);
 });

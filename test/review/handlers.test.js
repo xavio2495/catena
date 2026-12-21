@@ -127,7 +127,7 @@ test('a rejection needs a reason, and a stale screen is told to reload', async (
 test('every change needs edit permission', async () => {
   const s = await site();
   s.who.permissions = ['BROWSE_PROJECTS'];
-  for (const name of ['decide', 'returnRevision', 'close', 'setOutcome', 'setAccount', 'openFieldRecord', 'openGap', 'attest', 'addReading', 'addEvent', 'fieldChange']) {
+  for (const name of ['decide', 'returnRevision', 'allowUploads', 'close', 'setOutcome', 'setAccount', 'openFieldRecord', 'openGap', 'attest', 'addReading', 'addEvent', 'fieldChange']) {
     await assert.rejects(s.call(name), /permission/, name);
   }
   const view = await s.call('reviewLoad');
@@ -446,3 +446,32 @@ for (const [name, open] of Object.entries(ways)) {
     assert.ok((await s.store.list('gap')).items.every((g) => g.body.status === 'closed'));
   });
 }
+
+test('returning for a revision starts the upload count again, but never for someone who uploads', async () => {
+  for (const [who, left] of [['priya', 0], ['sam', 50]]) {
+    const s = await site({ demoMode: true });
+    const { body, version } = await s.record();
+    await s.store.save('evidence', 'WO-31', { ...body, grants: 50 }, version);
+    for (const id of Object.keys(claims())) await s.decide(id, 'reject', { attest: 'incomplete', 'drain-pressure': 'out-of-range' }[id] ?? 'unclear');
+    s.who.accountId = who;
+    await s.call('returnRevision', { version: (await s.record()).version });
+    assert.deepEqual([(await s.record()).body.status, (await s.record()).body.grants], ['returned', left], who);
+  }
+});
+
+test('when uploads run out before anything can be reviewed, only someone who does not upload can allow more', async () => {
+  const s = await site({ demoMode: true });
+  const set = async (change) => { const { body, version } = await s.record(); await s.store.save('evidence', 'WO-31', { ...body, ...change }, version); };
+  const allow = async () => s.call('allowUploads', { version: (await s.record()).version });
+  await set({ status: 'rejected', grants: 49 });
+  assert.match((await allow()).error, /still has uploads left/);
+  // Sam is named but did not send the last submission; that must not help.
+  await set({ grants: 50, submitterId: 'lee', claims: {} });
+  assert.equal((await s.call('reviewLoad')).record.uploadsUsedUp, true);
+  s.who.accountId = 'sam';
+  assert.match((await allow()).error, /someone else has to/);
+  assert.equal((await s.record()).body.grants, 50);
+  s.who.accountId = 'priya';
+  assert.equal((await allow()).record.uploadsUsedUp, false);
+  assert.equal((await s.record()).body.grants, 0);
+});

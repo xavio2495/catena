@@ -111,7 +111,7 @@ const Gap = ({ gap, canEdit, run, busy, time }) => {
 
 // The section is longer than the screen, so a refusal shows in the part whose button caused it.
 const PLACE = {
-  openFieldRecord: 'review', setOutcome: 'review', decide: 'review', returnRevision: 'review', close: 'review',
+  openFieldRecord: 'review', setOutcome: 'review', decide: 'review', returnRevision: 'review', allowUploads: 'review', close: 'review',
   attest: 'gaps', addReading: 'gaps', addEvent: 'gaps', takeOver: 'gaps', openGap: 'gaps', fieldChange: 'updates',
 };
 
@@ -184,6 +184,9 @@ export const ReviewSection = ({ drawings, timeZone }) => {
               options={options(data.outcomes, labelOf)}
               onChange={(o) => run('setOutcome', { outcome: o.value, version: record.version })}
             />
+          ) : null}
+          {canEdit && record.uploadsUsedUp ? (
+            <Inline><Button isDisabled={busy} onClick={() => run('allowUploads', { version: record.version })}>Allow more uploads</Button></Inline>
           ) : null}
           {record.checks.map((c, i) => <Text key={i}>{time(c.text)}</Text>)}
           {record.items.map((item) => (

@@ -255,7 +255,8 @@ const STATES = {
 };
 
 function render() {
-  say(STATES[data.state] ?? data.state);
+  const sentBack = !data.named && ['rejected', 'returned'].includes(data.state);
+  say(sentBack ? 'Some evidence was not accepted. The people named on this work order can see why.' : STATES[data.state] ?? data.state);
   $('header').hidden = data.state === 'none';
   const wanted = ['open', 'rejected', 'returned'].includes(data.state);
   if (wanted && !data.named) $('status').textContent += ' Only the people named on the field record can send it, and you are not one of them.';
