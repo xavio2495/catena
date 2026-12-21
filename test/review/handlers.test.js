@@ -104,7 +104,7 @@ test('a rejection needs a reason, and a stale screen is told to reload', async (
 test('every change needs edit permission', async () => {
   const s = await site();
   s.who.permissions = ['BROWSE_PROJECTS'];
-  for (const name of ['decide', 'returnRevision', 'close', 'setOutcome', 'openFieldRecord', 'openGap', 'attest', 'addReading', 'addEvent', 'fieldChange']) {
+  for (const name of ['decide', 'returnRevision', 'close', 'setOutcome', 'setAccount', 'openFieldRecord', 'openGap', 'attest', 'addReading', 'addEvent', 'fieldChange']) {
     await assert.rejects(s.call(name), /permission/, name);
   }
   const view = await s.call('reviewLoad');

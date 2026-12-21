@@ -2,18 +2,20 @@
 import { escalate, evaluate } from './gaps.js';
 import { retireTag } from '../review/retire.js';
 
-export async function sweepGaps(store, at) {
+export async function sweepGaps(store, at, notify = async () => true) {
   const gaps = await store.list('gap');
   const register = (await store.get('register', 'main'))?.body;
   let escalated = 0;
   const failed = [];
   for (const { id, version, body } of gaps.items) {
-    if (body.status === 'closed') continue;
     try {
-      const next = escalate(body, evaluate(body, register, at), at);
-      if (!next) continue;
-      await store.save('gap', id, next, version);
-      escalated += 1;
+      const next = body.status === 'closed' ? null : escalate(body, evaluate(body, register, at), at);
+      if (next) {
+        await store.save('gap', id, next, version);
+        escalated += 1;
+      }
+      // Also retries anything an earlier run could not send.
+      if ((next ?? body).escalations?.some((e) => !e.notifiedAt) && !(await notify(id))) failed.push(id);
     } catch (error) {
       // A clash with someone's edit is picked up by the next run.
       console.error('Gap not evaluated', { id, name: error.name });

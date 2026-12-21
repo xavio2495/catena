@@ -4,6 +4,7 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { ReviewSection } from '../review/ui.jsx';
+import { NotifyList } from '../desk/NotifyList.jsx';
 
 const STATE = { found: 'success', none: 'default', stale: 'moved', 'not-connected': 'removed' };
 const VERDICT = {
@@ -150,6 +151,7 @@ const App = () => {
       <Sources data={data} run={run} busy={busy} />
       {data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} /> : null}
       <ReviewSection drawings={data.drawings} />
+      <NotifyList />
       {data.canEdit ? <Details data={data} run={run} busy={busy} /> : null}
     </Stack>
   );

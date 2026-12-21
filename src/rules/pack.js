@@ -45,7 +45,7 @@ export function loadPack(data) {
     id: text, name: text, workType: text, 'snapshotMaxAgeHours?': positive,
     documents: Array.isArray, roles: Array.isArray,
     conflictingGapTypes: listOf(oneOf(...GAP_TYPES)), 'gapType?': oneOf(...GAP_TYPES),
-    limits: Array.isArray, recipes: object, notify: listOf(text), 'asBuiltDueDays?': positive,
+    limits: Array.isArray, 'transitions?': Array.isArray, recipes: object, notify: listOf(text), 'asBuiltDueDays?': positive,
   }, 'pack', errors);
   each(data?.documents, (d, i) => shape(d, { kind: oneOf('drawing', 'procedure'), min: count, 'match?': text }, `documents[${i}]`, errors));
   each(data?.roles, (r, i) => shape(r, { role: text, min: count, 'certificates?': listOf(text) }, `roles[${i}]`, errors));
@@ -54,6 +54,17 @@ export function loadPack(data) {
     if (!type) return errors.push(`limits[${i}].type is not a known limit type`);
     shape(l, { id: text, type: text, label: text, ...LIMITS[type] }, `limits[${i}]`, errors);
     if (type === 'date' && (l.due === undefined) === (l.afterHours === undefined)) errors.push(`limits[${i}] needs due or afterHours`);
+  });
+  const limits = Array.isArray(data?.limits) ? data.limits : [];
+  const statuses = new Set();
+  each(data?.transitions, (t, i) => {
+    shape(t, { status: text, event: text }, `transitions[${i}]`, errors);
+    // A status may only raise an event a limit waits for, and never one that closes a gap.
+    if (!limits.some((l) => l?.type === 'event' && l.event === t?.event && !l.closes)) {
+      errors.push(`transitions[${i}].event is not an event limit that a status may raise`);
+    }
+    if (statuses.has(String(t?.status).toLowerCase())) errors.push(`transitions[${i}].status is listed twice`);
+    statuses.add(String(t?.status).toLowerCase());
   });
   for (const [outcome, items] of Object.entries(object(data?.recipes) ? data.recipes : {})) {
     if (!OUTCOMES.includes(outcome) || !Array.isArray(items) || !items.length) {
