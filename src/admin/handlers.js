@@ -1,5 +1,6 @@
 import { findAsset, ASSET_SOURCE, saveAsset } from '../assets/index.js';
 import { DEMO_ASSETS } from '../demo/assets.js';
+import { loadDemoPeople } from '../demo/people.js';
 import { DEMO_REGISTER } from '../demo/register.js';
 import { readLinkedDesigns } from '../graph/links.js';
 import { loadRegister } from '../register/loadRegister.js';
@@ -45,6 +46,11 @@ export function createAdmin({ store, connector, requestGraph, readIssue, canEdit
   }
 
   async function loadDemo() {
+    // Every demo drawing links to example.com; anything else is a real register and is left untouched.
+    if ((await drawings()).some((d) => !d.url.startsWith('https://example.com/'))) {
+      throw new Refused('This register already has drawings that are not demo data, so the demo was not loaded');
+    }
+    await loadDemoPeople(store);
     for (const asset of DEMO_ASSETS) await saveAsset(store, asset);
     return load(DEMO_REGISTER);
   }

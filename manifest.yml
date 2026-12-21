@@ -14,6 +14,14 @@ modules:
       datasource:
         onConnectionChange:
           function: connection-change
+  jira:issuePanel:
+    - key: catena-pack
+      title: Catena work pack
+      icon: https://developer.atlassian.com/favicon.ico
+      resource: pack-ui
+      render: native
+      resolver:
+        function: pack-resolver
   jira:adminPage:
     - key: catena-admin
       title: Catena setup
@@ -29,6 +37,12 @@ modules:
       resolver:
         function: probe-resolver
   jira:workflowValidator:
+    - key: catena-release
+      name: "Catena: release to field"
+      description: Refuses release until every link in the work pack is current.
+      function: release-validator
+      projectTypes:
+        - company-managed
     - key: catena-probe-validator
       name: Catena probe validator
       description: Blocks unless the Catena probe snapshot allows the transition.
@@ -68,6 +82,10 @@ modules:
     - key: main
       engine: mysql
   function:
+    - key: pack-resolver
+      handler: index.packResolver
+    - key: release-validator
+      handler: index.validateRelease
     - key: admin-resolver
       handler: index.admin
     - key: migration-enqueue
@@ -86,6 +104,8 @@ modules:
     - key: probe-validator
       handler: index.validateTransition
 resources:
+  - key: pack-ui
+    path: src/pack/ui.jsx
   - key: admin-ui
     path: src/admin/ui.jsx
   - key: probe-ui
@@ -105,6 +125,7 @@ permissions:
     - write:servicedesk-request
     - read:cmdb-schema:jira
     - read:page:confluence
+    - read:space:confluence
 app:
   runtime:
     name: nodejs24.x

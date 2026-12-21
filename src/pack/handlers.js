@@ -13,8 +13,16 @@ const SECOND_PERSON = 'demo-second-person';
 
 const emptyPack = (issueKey) => ({ issueKey, details: null, drawings: {}, procedure: {}, overrides: [], snapshot: null });
 const upper = (s) => String(s ?? '').trim().toUpperCase();
+// The resolver stops at 25 seconds, so a slow graph is reported before that.
+const within = (ms, work) => {
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), ms); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+};
 
-export function createPackHandlers({ api, route, store, pack, demoMode, now = () => new Date() }) {
+export function createPackHandlers({
+  api, route, store, pack, connector, readGraph, demoMode, graphTimeout = 9000, now = () => new Date(),
+}) {
   const procedureRule = pack.documents.find((d) => d.kind === 'procedure');
   const readPages = (asApp) => readProcedure({ api, route, asApp, match: procedureRule?.match });
 
@@ -213,6 +221,34 @@ export function createPackHandlers({ api, route, store, pack, demoMode, now = ()
       const next = { ...doc, overrides: [...doc.overrides, entry] };
       const saved = await store.save('pack', who.issueId, next, version);
       return assemble(who, next, saved);
+    },
+
+    // The pack's drawings in the Teamwork Graph. Kept apart from load so it can never change the release verdict.
+    async graph({ context }) {
+      const who = await authorise(context, 'BROWSE_PROJECTS');
+      const failed = (error) => ({ state: 'not-connected', source: 'Catena register', at: now().toISOString(), items: [], error });
+      let writeError = null;
+      try {
+        const { doc } = await read(who.issueId, who.issueKey);
+        const inPack = Object.entries(doc.drawings);
+        // shortcut: rewritten on every open, which also repairs a failed write; skip unchanged ones if writes get rate limited
+        if (who.canEdit && inPack.length) {
+          const all = (await store.get('register', 'main'))?.body.drawings ?? [];
+          const drawings = all.filter((d) => inPack.some(([number, revision]) => upper(d.number) === number && d.revision === revision));
+          const written = await within(graphTimeout, connector.link(drawings, who.issueKey))
+            .catch(() => ({ ok: false, error: 'The graph write failed or timed out' }));
+          writeError = written.ok ? null : written.error;
+        }
+        if (!(await connector.status())) return failed('The graph connector is not connected');
+        const expected = Math.max(inPack.length, (await connector.linkedTo(who.issueKey)).length);
+        const { raw, ...result } = await within(graphTimeout, readGraph({
+          cloudId: context.cloudId, issueId: who.issueId, expected, now: now(),
+        }));
+        return { ...result, writeError };
+      } catch (error) {
+        console.error('Graph read-back failed', { name: error.name });
+        return { ...failed('The graph read failed or timed out'), writeError };
+      }
     },
 
     async validate(event) {
