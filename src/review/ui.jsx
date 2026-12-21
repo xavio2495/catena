@@ -164,7 +164,9 @@ export const ReviewSection = ({ drawings }) => {
       ) : null}
 
       <Heading size="small">Gaps on the asset</Heading>
-      {data.gaps.length ? data.gaps.map((g) => <Gap key={g.id} gap={g} canEdit={canEdit} run={run} busy={busy} />) : <Text>None open.</Text>}
+      {data.gaps.length ? data.gaps.map((g, i) => (g.hidden
+        ? <Text key={i}>{`An open ${g.type} exists on this asset, on a work order you cannot see.`}</Text>
+        : <Gap key={g.id} gap={g} canEdit={canEdit} run={run} busy={busy} />)) : <Text>None open.</Text>}
       {canEdit ? (
         <Stack space="space.100">
           <Select placeholder="Gap type" value={type} onChange={setType} options={options(data.gapTypes)} />
