@@ -4,8 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build && vite build --mode probe",
-    "test-tag": "node make-test-tag.js"
+    "build": "vite build"
   },
   "dependencies": {
     "@forge/bridge": "^7.5.1",

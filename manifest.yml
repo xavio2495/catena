@@ -36,13 +36,6 @@ modules:
       render: native
       resolver:
         function: admin-resolver
-    - key: catena-probe
-      title: Catena probe
-      useAsConfig: true
-      resource: probe-ui
-      render: native
-      resolver:
-        function: probe-resolver
   jira:workflowValidator:
     - key: catena-release
       name: "Catena: release to field"
@@ -50,13 +43,6 @@ modules:
       function: release-validator
       projectTypes:
         - company-managed
-    - key: catena-probe-validator
-      name: Catena probe validator
-      description: Blocks unless the Catena probe snapshot allows the transition.
-      function: probe-validator
-      projectTypes:
-        - company-managed
-        - team-managed
   jiraServiceManagement:portalRequestDetailPanel:
     - key: catena-evidence
       title: Work evidence
@@ -65,18 +51,7 @@ modules:
         function: portal-resolver
       unlicensedAccess:
         - customer
-    - key: catena-phone-probe
-      title: Catena phone probe
-      resource: portal-probe
-      resolver:
-        function: portal-phone-resolver
-      unlicensedAccess:
-        - customer
   trigger:
-    - key: portal-attachment-created
-      function: portal-attachment
-      events:
-        - avi:jira:created:attachment
     - key: migration-on-install
       function: migration-enqueue
       events:
@@ -119,8 +94,6 @@ modules:
       timeoutSeconds: 900
     - key: issue-updated
       handler: index.onIssueUpdated
-    - key: portal-phone-resolver
-      handler: portal/index.probeResolver
     - key: evidence-check
       handler: portal/index.evidenceConsumer
       timeoutSeconds: 900
@@ -140,14 +113,8 @@ modules:
       timeoutSeconds: 900
     - key: portal-resolver
       handler: portal/index.portalResolver
-    - key: portal-attachment
-      handler: portal/index.onAttachment
     - key: connection-change
       handler: index.onConnectionChange
-    - key: probe-resolver
-      handler: index.probe
-    - key: probe-validator
-      handler: index.validateTransition
 resources:
   - key: desk-ui
     path: src/desk/page.jsx
@@ -157,10 +124,6 @@ resources:
     path: src/pack/ui.jsx
   - key: admin-ui
     path: src/admin/ui.jsx
-  - key: probe-ui
-    path: src/probe/ui.jsx
-  - key: portal-probe
-    path: static/portal/build-probe
 permissions:
   scopes:
     - read:object:jira
@@ -173,7 +136,6 @@ permissions:
     - read:jira-user
     - read:servicedesk-request
     - write:servicedesk-request
-    - read:cmdb-schema:jira
     - read:page:confluence
     - read:space:confluence
 app:

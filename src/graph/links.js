@@ -25,7 +25,7 @@ const MAX_PAGES = 20;
 // expected drawing id came back.
 export async function readLinkedDesigns({ requestGraph, cloudId, issueId, expected, now = new Date() }) {
   const answer = (state, items, extra) => ({ state, source: 'Catena register', at: now.toISOString(), items, ...extra });
-  const blocked = (error, items = [], raw) => answer('not-connected', items, { error, raw });
+  const blocked = (error, items = []) => answer('not-connected', items, { error });
   const items = [];
   let after = null;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -46,7 +46,7 @@ export async function readLinkedDesigns({ requestGraph, cloudId, issueId, expect
     if (body?.errors?.length || !Array.isArray(result?.edges)) {
       const reasons = (body?.errors ?? []).slice(0, 3).map((e) => [e?.extensions?.classification ?? e?.extensions?.errorType, String(e?.message).slice(0, 300)]);
       console.error('Graph read refused', { reasons });
-      return blocked('Graph returned an error', items, body);
+      return blocked('Graph returned an error', items);
     }
     items.push(...result.edges.map((edge) => edge.node));
     if (!result.pageInfo?.hasNextPage) {
@@ -56,9 +56,9 @@ export async function readLinkedDesigns({ requestGraph, cloudId, issueId, expect
         console.error('Linked drawings missing from the graph', { expected: expected.length, matched, returned: items.length });
         return blocked(items.length && !matched
           ? `The graph returned ${items.length} design(s), but their ids did not match the ${expected.length} linked drawing(s)`
-          : `Expected ${expected.length} linked drawing(s), the graph returned ${matched} (scope off or not indexed yet)`, items, body);
+          : `Expected ${expected.length} linked drawing(s), the graph returned ${matched} (scope off or not indexed yet)`, items);
       }
-      return answer(items.length ? 'found' : 'none', items, { raw: body });
+      return answer(items.length ? 'found' : 'none', items);
     }
     after = result.pageInfo.endCursor;
     if (!after) break;

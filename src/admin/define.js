@@ -25,12 +25,6 @@ export function adminDefine(resolver) {
   };
 }
 
-export async function readIssue(issueKey) {
-  const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary`);
-  if (!response.ok) throw new Refused(`Work item not readable (status ${response.status})`);
-  return response.json();
-}
-
 export async function siteUrl() {
   const response = await api.asUser().requestJira(route`/rest/api/3/serverInfo`);
   const { baseUrl } = response.ok ? await response.json() : {};
@@ -55,12 +49,3 @@ export async function readServiceProject(id) {
   if (project.projectTypeKey !== 'service_desk') throw new Refused('Catena works in service projects only');
   return toProject(project);
 }
-
-export async function canEdit(issueKey) {
-  const response = await api
-    .asUser()
-    .requestJira(route`/rest/api/3/mypermissions?permissions=EDIT_ISSUES&issueKey=${issueKey}`);
-  return hasPermission(response, 'EDIT_ISSUES');
-}
-
-export const requestGraph = (query, variables) => api.asUser().requestTeamworkGraph(query, variables);
