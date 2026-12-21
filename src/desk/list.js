@@ -18,3 +18,11 @@ export function listNote(data, name, total, shown) {
       : shown < total ? `${shown} of ${total} match the filter.` : null;
   return [count, cut].filter(Boolean).join(' ') || null;
 }
+
+// Open items whose work order is gone. Only their number is shown: nobody can be checked for permission on them.
+export function lostNote({ gaps, records, updates, checked }) {
+  if (!checked) return 'Catena could not check whether every work order still exists, so some open items may be missing here.';
+  const parts = [[gaps, 'open gap(s)'], [records, 'pack(s) in the field'], [updates, 'as-built update(s)']]
+    .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
+  return parts.length ? `${parts.join(', ')} belong to a work order that can no longer be found. They are still open.` : null;
+}

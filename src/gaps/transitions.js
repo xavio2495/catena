@@ -1,5 +1,6 @@
 // Event limits reached by moving the work order to a status the pack definition names.
 import { escalate, evaluate } from './gaps.js';
+import { belongs, keysOf } from '../workOrder.js';
 
 export function createTransitionHandler({ api, route, store, pack, notify, now = () => new Date() }) {
   return async function onIssueUpdated(event) {
@@ -22,7 +23,7 @@ export function createTransitionHandler({ api, route, store, pack, notify, now =
     for (const { id, version, body } of gaps.items) {
       // An event that closes a gap comes only from an accepted closure.
       const waits = body.limits.some((l) => l.type === 'event' && l.event === rule.event && !l.closes);
-      if (body.status === 'closed' || body.workOrderKey !== doc.issueKey || !waits) continue;
+      if (body.status === 'closed' || !belongs(body, issueId, keysOf(doc)) || !waits) continue;
       if (body.events.some((e) => e.name === rule.event)) continue;
       const next = { ...body, events: [...body.events, { name: rule.event, at: time, by: 'transition' }] };
       await store.save('gap', id, escalate(next, evaluate(next, register, time), time) ?? next, version);

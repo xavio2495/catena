@@ -5,6 +5,7 @@ import { UserError } from '../errors.js';
 import { FILE_KINDS, MAX_BYTES, isRequestKey, sha256, uploadRequest } from './checks.js';
 import { REFUSED, createAccess } from './access.js';
 import { readPhoto } from './image.js';
+import { findRecord } from '../workOrder.js';
 import { findAsset } from '../assets/index.js';
 import { checkProof } from '../rules/proof.js';
 import { evaluateGap } from '../rules/limits.js';
@@ -25,7 +26,7 @@ const text = (v, max, what) => {
 
 // Called by whatever creates the work order, after it has checked that the user may do so.
 export async function openRecord(store, input) {
-  const { requestKey, assetKey, assetName, outcome, window, timeZone, coordinator, limitText, gapId, people } = input;
+  const { requestKey, issueId, assetKey, assetName, outcome, window, timeZone, coordinator, limitText, gapId, people } = input;
   if (!isRequestKey(requestKey)) throw new UserError('invalid request key');
   if (!(instant(window?.start) < instant(window?.end)) || !isTimeZone(timeZone)) throw new UserError('invalid window or time zone');
   if (!Array.isArray(people) || !people.length || people.some((p) => !p?.id || !p.name || !p.role)) {
@@ -33,6 +34,7 @@ export async function openRecord(store, input) {
   }
   const body = {
     recordId: requestKey,
+    issueId,
     assetKey: text(assetKey, 64, 'asset'),
     assetName: text(assetName ?? assetKey, 200, 'asset name'),
     outcome: text(outcome, 40, 'outcome'),
@@ -62,8 +64,9 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
 
   async function mine(context) {
     const who = await authorise(context);
-    const stored = await store.get('evidence', who.key);
-    return { ...who, stored };
+    const stored = await findRecord(store, String(who.request.issueId), who.key);
+    // id is where the record and its files are stored; key is what the work order is called now.
+    return { ...who, stored, id: stored?.id ?? who.key };
   }
 
   function limitFor(record, gap) {
@@ -131,13 +134,13 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
 
     // The nonce is made once; reprinting a tag keeps it, so photos already taken stay valid.
     async printTag({ context }) {
-      const { key, request, stored } = await mine(context);
+      const { key, id, request, stored } = await mine(context);
       if (!stored) throw new UserError('No work pack is open for this request.');
       let record = stored.body;
       assertOpen(record);
       if (!record.tag) {
         record = { ...record, tag: { nonce: newNonce(), printedAt: now() } };
-        await store.save('evidence', key, record, stored.version);
+        await store.save('evidence', id, record, stored.version);
       }
       const gap = record.gapId ? await store.get('gap', record.gapId) : null;
       return {
@@ -152,7 +155,7 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
     },
 
     async grantUpload({ payload, context }) {
-      const { key, accountId, stored } = await mine(context);
+      const { id, accountId, stored } = await mine(context);
       if (!stored?.body.people.some((p) => p.id === accountId)) throw new UserError(REFUSED);
       assertOpen(stored.body);
       const record = stored.body;
@@ -165,8 +168,8 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
         throw new UserError(`This work order has reached its limit of ${MAX_UPLOADS} uploads. Ask the coordinator.`);
       }
       const file = uploadRequest(payload);
-      await store.save('evidence', key, { ...record, grants: grants + 1 }, stored.version);
-      const objectKey = `evidence/${key}/${randomUUID()}`;
+      await store.save('evidence', id, { ...record, grants: grants + 1 }, stored.version);
+      const objectKey = `evidence/${id}/${randomUUID()}`;
       // shortcut: files uploaded but never submitted stay stored; sweep them when storage use matters.
       const options = { ...file, overwrite: false };
       const { url } = await fos.createUploadUrl({ key: objectKey, ...options });
@@ -174,7 +177,7 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
     },
 
     async submit({ payload, context }) {
-      const { key, accountId, stored } = await mine(context);
+      const { id, accountId, stored } = await mine(context);
       if (!stored?.body.people.some((p) => p.id === accountId)) throw new UserError(REFUSED);
       const record = stored.body;
       assertOpen(record);
@@ -199,7 +202,7 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
         if (locked.has(def.id)) throw new UserError(`${def.label} was accepted and is locked.`);
         const claim = { itemId: def.id, receivedAt: at, submittedBy: accountId, ...(clockMoved() ? { demoTime: true } : {}) };
         if (Object.hasOwn(FILE_KINDS, def.kind)) {
-          if (typeof item.objectKey !== 'string' || !keyPattern(key).test(item.objectKey) || (used.get(item.objectKey) ?? def.id) !== def.id) {
+          if (typeof item.objectKey !== 'string' || !keyPattern(id).test(item.objectKey) || (used.get(item.objectKey) ?? def.id) !== def.id) {
             throw new UserError(REFUSED);
           }
           used.set(item.objectKey, def.id);
@@ -224,8 +227,8 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
         }
         claims[def.id] = claim;
       }
-      await store.save('evidence', key, { ...record, claims, submitterId: accountId, status: 'checking', checkingAt: at }, stored.version);
-      await queue.push({ body: { requestKey: key } });
+      await store.save('evidence', id, { ...record, claims, submitterId: accountId, status: 'checking', checkingAt: at }, stored.version);
+      await queue.push({ body: { requestKey: id } });
       return { state: 'checking' };
     },
   };
