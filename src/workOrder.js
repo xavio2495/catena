@@ -9,8 +9,9 @@ export const belongs = (row, issueId, keys) =>
   (row.issueId && issueId ? row.issueId === issueId : keys.includes(row.workOrderKey));
 
 // A field record is stored under the key the work order had when it was opened. id is that key.
-export async function findRecord(store, issueId, key) {
-  const pack = (await store.get('pack', issueId))?.body;
+// known is the pack, for a caller that has just read it.
+export async function findRecord(store, issueId, key, known) {
+  const pack = known ?? (await store.get('pack', issueId))?.body;
   for (const id of keysOf(pack, key)) {
     const found = await store.get('evidence', id);
     if (found && (!found.body.issueId || found.body.issueId === issueId)) return { ...found, id };

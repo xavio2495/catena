@@ -82,7 +82,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
         if (claim?.objectKey && who.canEdit) url = (await fos.createDownloadUrl(claim.objectKey))?.url ?? null;
         items.push({
           id: def.id, label: def.label, kind: def.kind, required: def.required !== false, url,
-          submitted: claim && { value: claim.value, unit: claim.unit, text: claim.text, certificate: claim.certificate },
+          submitted: claim && { value: claim.value, unit: claim.unit, text: claim.text, certificate: who.canEdit ? claim.certificate : null },
           range: def.kind === 'reading' ? `${def.min} to ${def.max} ${def.unit}` : null,
           checks: (body.result?.checks ?? []).filter((c) => c.itemId === def.id),
           decision: decisionFor(body, def.id),
@@ -120,7 +120,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       });
     }
     return {
-      people: catalogue.filter((c) => site?.people?.includes(c.id))
+      people: catalogue.filter((c) => who.canEdit && site?.people?.includes(c.id))
         .map((c) => ({
           id: c.id, name: c.name, accountId: c.accountId ?? null,
           // The people on a field record are fixed when it is opened.

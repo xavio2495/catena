@@ -132,6 +132,17 @@ test('every change needs edit permission', async () => {
   }
   const view = await s.call('reviewLoad');
   assert.equal(view.record.items[0].url, null);
+  assert.deepEqual(view.people, []);
+});
+
+test('only someone who may edit gets the certificate numbers that were sent', async () => {
+  const s = await site();
+  const { body, version } = await s.store.get('evidence', 'WO-31');
+  const certificate = { type: 'sprinkler-fitter', number: 'SF-77', issuer: 'Board', expires: '2027-01-01' };
+  await s.store.save('evidence', 'WO-31', { ...body, claims: { ...body.claims, 'valve-photo': { ...body.claims['valve-photo'], certificate } } }, version);
+  assert.match(JSON.stringify(await s.call('reviewLoad')), /SF-77/);
+  s.who.permissions = ['BROWSE_PROJECTS'];
+  assert.doesNotMatch(JSON.stringify(await s.call('reviewLoad')), /SF-77/);
 });
 
 test('a "No" escalates at once and once; the hourly run records a missed confirmation once', async () => {

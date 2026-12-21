@@ -17,7 +17,7 @@ const { pack, errors } = loadPack(fireImpairment);
 if (!pack) throw new Error(`The fire impairment pack is not valid: ${errors.join('; ')}`);
 
 const handlers = createPackHandlers({
-  api, route, pack, store, connector, demoMode, now: clock.now,
+  api, route, pack, store, connector, demoMode, now: clock.now, demoStatus: clock.status,
   readGraph: (query) => readLinkedDesigns({
     requestGraph: (q, variables) => api.asUser().requestTeamworkGraph(q, variables), ...query,
   }),
