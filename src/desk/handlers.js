@@ -5,7 +5,7 @@ import { currentKeys, keysOf } from '../workOrder.js';
 import { evaluate } from '../gaps/gaps.js';
 import { createIssueAccess } from '../pack/access.js';
 import { ConflictError } from '../storage/documents.js';
-import { localDate } from '../rules/time.js';
+import { isTimeZone, localDate } from '../rules/time.js';
 
 const REFUSED = 'You do not have permission to see this.';
 
@@ -96,10 +96,11 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
       inField.push({ workOrderKey: keys.get(issueId), ...(await place(body.assetKey)), status: body.status, outcome: body.outcome });
     }
     const updates = [];
-    const today = localDate(now().getTime(), 'UTC');
+    // An item recorded before time zones were kept is judged by the UTC date.
+    const today = (zone) => localDate(now().getTime(), isTimeZone(zone) ? zone : 'UTC');
     for (const { body, issueId } of data.open.updates) {
       if (!keys.has(issueId)) continue;
-      updates.push({ workOrderKey: keys.get(issueId), ...(await place(body.assetKey)), title: body.title, dueDate: body.dueDate, overdue: body.dueDate < today });
+      updates.push({ workOrderKey: keys.get(issueId), ...(await place(body.assetKey)), title: body.title, dueDate: body.dueDate, overdue: body.dueDate < today(body.timeZone) });
     }
     // Without its site an item cannot match a site filter, so the page has to say so.
     const unplaced = [...assets].filter(([, found]) => found.state !== 'found').map(([key]) => key);

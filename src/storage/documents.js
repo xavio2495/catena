@@ -8,8 +8,14 @@ export const CREATE_DOCUMENTS = `CREATE TABLE IF NOT EXISTS documents (
 
 const KINDS = new Set(['register', 'asset', 'pack', 'gap', 'update', 'evidence', 'people']);
 // Forge SQL accepts requests up to 1 MiB; this leaves room for the statement and JSON escaping.
-const MAX_BYTES = 700_000;
-const LIST_LIMIT = 500;
+export const MAX_BYTES = 700_000;
+// A query response may hold 4 MiB, so a page has room for 20 KB a row; a full field record is about 4 KB.
+const PAGE = 200;
+// 25 queries at most for one read of a list, inside the 25 seconds a screen or the release check has.
+const MAX_ROWS = 5000;
+// Keeps the lists a screen reads together well inside the function's memory, whatever the rows hold.
+const MAX_LIST_CHARS = 32_000_000;
+const ATTEMPTS = 3;
 
 export class ConflictError extends Error {
   constructor() {
@@ -73,14 +79,41 @@ export function createStore(sql) {
     return expectedVersion + 1;
   }
 
-  // truncated must be shown to the user or treated as a failure, never ignored.
+  async function readPages(kind) {
+    const items = [];
+    let chars = 0;
+    for (let after = '', pages = 1; ; pages += 1) {
+      const rows = await run(`SELECT id, version, body FROM documents WHERE kind = ? AND id > ? ORDER BY id LIMIT ${PAGE}`, kind, after);
+      for (const row of rows) {
+        chars += row.body.length;
+        if (items.length === MAX_ROWS || chars > MAX_LIST_CHARS) return { items, truncated: true, pages };
+        items.push({ id: row.id, version: row.version, body: JSON.parse(row.body) });
+      }
+      if (rows.length < PAGE) return { items, truncated: false, pages };
+      after = rows.at(-1).id;
+    }
+  }
+
+  // Rows are never deleted and a version only goes up, so an equal count and version total mean that
+  // nothing was added or changed while the pages were read.
+  async function unchanged(kind, items) {
+    const [total] = await run('SELECT COUNT(*) AS n, SUM(version) AS versions FROM documents WHERE kind = ?', kind);
+    return Number(total.n) === items.length && Number(total.versions) === items.reduce((sum, r) => sum + r.version, 0);
+  }
+
+  // truncated must be shown to the user or treated as a failure, never ignored. It also covers a list that
+  // kept changing while it was read.
   async function list(kind) {
     checkKey(kind, 'all');
-    const rows = await run(`SELECT id, version, body FROM documents WHERE kind = ? ORDER BY id LIMIT ${LIST_LIMIT + 1}`, kind);
-    return {
-      items: rows.slice(0, LIST_LIMIT).map((r) => ({ id: r.id, version: r.version, body: JSON.parse(r.body) })),
-      truncated: rows.length > LIST_LIMIT,
-    };
+    let items;
+    for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+      const read = await readPages(kind);
+      items = read.items;
+      if (read.truncated) break;
+      // One page is one query, which already sees a single moment.
+      if (read.pages === 1 || await unchanged(kind, items)) return { items, truncated: false };
+    }
+    return { items, truncated: true };
   }
 
   return { get, save, list };

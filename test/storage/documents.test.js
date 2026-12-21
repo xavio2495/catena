@@ -51,13 +51,71 @@ test('bad kinds, ids, versions, bodies and sizes are refused', async () => {
   await assert.rejects(store.save('gap', 'x', { t: 'é'.repeat(400_000) }, 0), RangeError);
 });
 
-test('a list says when it was cut short', async () => {
+const fill = async (store, n) => {
+  for (let i = 0; i < n; i++) await store.save('gap', `g${String(i).padStart(5, '0')}`, { i }, 0);
+};
+
+test('a list reads every page, in order and once each', async () => {
+  for (const n of [0, 199, 200, 201, 501]) {
+    const store = fresh();
+    await fill(store, n);
+    const { items, truncated } = await store.list('gap');
+    assert.deepEqual(items.map((r) => r.body.i), [...Array(n).keys()]);
+    assert.equal(truncated, false);
+  }
+});
+
+test('a list above the ceiling says it was cut short', async () => {
   const store = fresh();
-  for (let i = 0; i < 501; i++) await store.save('gap', `g${i}`, { i }, 0);
+  await fill(store, 5000);
+  assert.equal((await store.list('gap')).truncated, false);
+  await store.save('gap', 'h', {}, 0);
   const { items, truncated } = await store.list('gap');
-  assert.equal(items.length, 500);
+  assert.equal(items.length, 5000);
   assert.equal(truncated, true);
-  assert.deepEqual(await store.list('asset'), { items: [], truncated: false });
+});
+
+test('a list of very large rows is cut short before it fills the memory', async () => {
+  const store = fresh();
+  for (let i = 0; i < 50; i++) await store.save('gap', `g${i}`, { t: 'x'.repeat(690_000) }, 0);
+  assert.equal((await store.list('gap')).truncated, true);
+});
+
+// Runs change(store, page) right after each page of a list has been read.
+function changing(change) {
+  const sql = sqliteSql();
+  const store = createStore(sql);
+  let page = 0;
+  const watched = createStore({ prepare: (query) => ({ bindParams: (...params) => ({ execute: async () => {
+    const result = await sql.prepare(query).bindParams(...params).execute();
+    if (query.includes('id > ?')) await change(store, page += 1);
+    return result;
+  } }) }) });
+  return { store, watched };
+}
+
+test('a gap opened behind the page being read, while another closes, is not missed', async () => {
+  const { store, watched } = changing(async (s, page) => {
+    if (page !== 1) return;
+    await s.save('gap', 'a-new', { open: true }, 0);
+    await s.save('gap', 'g00300', { open: false }, 1);
+  });
+  await fill(store, 301);
+  const { items, truncated } = await watched.list('gap');
+  assert.equal(truncated, false);
+  assert.ok(items.some((r) => r.id === 'a-new' && r.body.open));
+});
+
+test('a row changed after its page was read is read again', async () => {
+  const { store, watched } = changing(async (s, page) => { if (page === 1) await s.save('gap', 'g00000', { late: true }, 1); });
+  await fill(store, 201);
+  assert.equal((await watched.list('gap')).items[0].body.late, true);
+});
+
+test('a list that keeps changing is reported as cut short, never as complete', async () => {
+  const { store, watched } = changing(async (s, page) => { await s.save('gap', `a${page}`, {}, 0); });
+  await fill(store, 201);
+  assert.equal((await watched.list('gap')).truncated, true);
 });
 
 test('Rev D supersedes Rev C, and Rev E closes the as-built item', async () => {
@@ -79,5 +137,17 @@ test('a bad file changes nothing', async () => {
   const before = await store.get('register', 'main');
   const result = await loadRegister(store, `${DEMO_REV_D}\nbroken`, '2026-12-21');
   assert.ok(result.errors.length);
+  assert.deepEqual(await store.get('register', 'main'), before);
+});
+
+test('a register too large to store is refused with the limit, and the stored one is kept', async () => {
+  const store = fresh();
+  await loadRegister(store, DEMO_REGISTER, '2026-12-21');
+  const before = await store.get('register', 'main');
+  const title = 'Sprinkler plan '.repeat(10).trim();
+  const rows = Array.from({ length: 3000 }, (_, i) => `BIG-${i},${title},A,issued,2025-01-01,https://drawings.test/${i},CV-3`);
+  const result = await loadRegister(store, ['number,title,revision,status,issued date,url,asset keys', ...rows].join('\n'), '2026-12-21');
+  assert.match(result.errors[0], /3012 revisions.*700 KB, about 3,000 revisions/);
+  assert.equal(result.loaded, 0);
   assert.deepEqual(await store.get('register', 'main'), before);
 });

@@ -113,6 +113,7 @@ modules:
       handler: index.deskResolver
     - key: gap-sweep
       handler: index.sweepGaps
+      timeoutSeconds: 900
     - key: issue-updated
       handler: index.onIssueUpdated
     - key: portal-phone-resolver

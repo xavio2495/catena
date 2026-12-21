@@ -26,7 +26,8 @@ export async function sweepGaps(store, at, notify = async () => true) {
   // Tags whose last open item closed since the work order was accepted, for example on a register load.
   const records = await store.list('evidence');
   for (const { id, body } of records.items) {
-    if (body.status !== 'accepted') continue;
+    // Finished records only add up, so one with nothing left to retire costs no query.
+    if (body.status !== 'accepted' || !body.tag || body.retired?.includes(body.tag.nonce)) continue;
     try {
       await retireTag(store, id);
     } catch (error) {
@@ -35,7 +36,6 @@ export async function sweepGaps(store, at, notify = async () => true) {
     }
   }
 
-  // shortcut: the store lists 500 records; page through them before a site can hold more.
   if (gaps.truncated || records.truncated || failed.length) {
     throw new Error(`Gap run incomplete: ${failed.length} failed${gaps.truncated || records.truncated ? ', list cut short' : ''}`);
   }
