@@ -10,7 +10,7 @@ import { readProcedure } from '../pack/sources.js';
 import fireImpairment from '../packs/fire-impairment.json';
 import { store } from '../storage/app.js';
 import { enqueueMigration } from '../storage/migration.js';
-import { adminDefine, siteUrl } from './define.js';
+import { adminDefine, readServiceProject, serviceProjects, siteUrl } from './define.js';
 import { createAdmin } from './handlers.js';
 import { createPeople } from './people.js';
 import { createSetupState } from './setupState.js';
@@ -29,7 +29,7 @@ const clearJob = createClearJob({ kvs, queue: new Queue({ key: 'demo-clear' }), 
 export const clearDemoData = (event) => (demoMode ? clearJob.run(event) : undefined);
 
 const admin = createAdmin({
-  store, connector, setupState: createSetupState({ kvs }), siteUrl, demoMode, clearJob, clearPreview, setUpDatabase: enqueueMigration, now: clock.now,
+  store, connector, setupState: createSetupState({ kvs }), siteUrl, readServiceProject, demoMode, clearJob, clearPreview, setUpDatabase: enqueueMigration, now: clock.now,
   readPages: () => readProcedure({ api, route, asApp: false, match }),
 });
 const people = createPeople({ store, pack: fireImpairment, now: clock.now });
@@ -49,6 +49,10 @@ define('overview', {}, () => overview());
 define('drawings', {}, () => admin.listDrawings());
 act('chooseStep', { step: (value) => value === 'graph' || value === 'rule', done: (value) => typeof value === 'boolean' },
   (payload, context) => admin.chooseStep(payload, context.accountId));
+const isProjectId = (value) => typeof value === 'string' && /^\d{1,18}$/.test(value);
+define('serviceProjects', {}, () => serviceProjects());
+act('turnOnProject', { id: isProjectId }, (payload, context) => admin.turnOnProject(payload, context.accountId));
+act('turnOffProject', { id: isProjectId }, (payload) => admin.turnOffProject(payload));
 act('loadDemo', {}, () => admin.loadDemo());
 define('previewClear', {}, () => admin.previewClear());
 // The list previewClear gave. It can only narrow what is cleared: the run works out for itself what is demo data.

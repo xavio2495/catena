@@ -2,13 +2,14 @@ import { saveAsset } from '../assets/index.js';
 import { DEMO_ASSETS } from '../demo/assets.js';
 import { loadDemoPeople } from '../demo/people.js';
 import { atSite, DEMO_REGISTER, DEMO_REV_D, demoId, demoRevE } from '../demo/register.js';
+import { listProjects, turnOff, turnOn } from '../projects.js';
 import { loadRegister } from '../register/loadRegister.js';
 import { readTitleBlock } from '../register/titleBlock.js';
 import { Refused } from './guards.js';
 
 // Every handler here runs only after the caller was confirmed as a Jira administrator.
 export function createAdmin({
-  store, connector, setupState, siteUrl, readPages, setUpDatabase, demoMode, clearJob, clearPreview, now = () => new Date(),
+  store, connector, setupState, siteUrl, readServiceProject, readPages, setUpDatabase, demoMode, clearJob, clearPreview, now = () => new Date(),
 }) {
   // shortcut: dates are UTC, so a site ahead of UTC cannot load a drawing issued "today" for a few hours
   const today = () => now().toISOString().slice(0, 10);
@@ -27,8 +28,8 @@ export function createAdmin({
     let stored = null;
     let settingUp = false;
     try {
-      const [register, people, hasPack] = await Promise.all([store.get('register', 'main'), store.get('people', 'main'), store.has('pack')]);
-      stored = { register, people, hasPack };
+      const [register, people, hasPack, projects] = await Promise.all([store.get('register', 'main'), store.get('people', 'main'), store.has('pack'), listProjects(store)]);
+      stored = { register, people, hasPack, projects };
     } catch (error) {
       console.error('Overview read failed', { name: error.name, code: error.code });
       try {
@@ -50,6 +51,7 @@ export function createAdmin({
       registerVersion: stored?.register?.version ?? 0,
       people: stored?.people?.body.people?.length ?? 0,
       peopleVersion: stored?.people?.version ?? 0,
+      projects: (stored?.projects ?? []).map(({ id, key, name }) => ({ id, key, name })),
       ruleRanAt: choices.ruleRanAt,
       ruleMarked: choices.ruleMarked,
       ...(procedure && { procedure: { state: procedure.state, reason: procedure.reason ?? null, name: procedure.items?.[0]?.name ?? null } }),
@@ -59,12 +61,23 @@ export function createAdmin({
         graph: connection || !choices.graphSkipped ? done(connection && !connection.error) : 'skipped',
         ...(procedure && { procedure: done(procedure.state === 'found') }),
         rule: choices.ruleRanAt ? 'done' : choices.ruleMarked ? 'marked' : 'todo',
-        order: done(stored?.hasPack),
+        order: done(stored?.hasPack && stored.projects.length),
       },
     };
   }
 
   const listDrawings = async () => (await drawings()).map(({ number, title, revision, status, issuedDate, url }) => ({ number, title, revision, status, issuedDate, url }));
+
+  async function turnOnProject({ id }, accountId) {
+    const { key, name } = await readServiceProject(id);
+    await turnOn(store, { id, key, name }, { by: accountId, at: new Date().toISOString() });
+    return { ok: true };
+  }
+
+  async function turnOffProject({ id }) {
+    await turnOff(store, id);
+    return { ok: true };
+  }
 
   // done is what the administrator says, so it is kept with who said it and when.
   async function chooseStep({ step, done }, accountId) {
@@ -126,5 +139,5 @@ export function createAdmin({
     };
   }
 
-  return { overview, loadDemo, previewClear, clearDemo, clearStatus: clearJob.status, issueDemo, upload: load, previewPdf, publish: connector.publishRegister, listDrawings, chooseStep };
+  return { overview, loadDemo, previewClear, clearDemo, clearStatus: clearJob.status, issueDemo, upload: load, previewPdf, publish: connector.publishRegister, listDrawings, chooseStep, turnOnProject, turnOffProject };
 }

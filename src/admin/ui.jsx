@@ -7,6 +7,7 @@ import { DemoTools } from './DemoTools.jsx';
 import { Drawings } from './Drawings.jsx';
 import { Setup } from './Setup.jsx';
 import { describe, Message } from './message.jsx';
+import { SpacesTab } from './Spaces.jsx';
 import { currentStep, finished, merged, STEPS } from './steps.js';
 
 const panel = xcss({ paddingBlockStart: 'space.200' });
@@ -39,7 +40,7 @@ const App = () => {
   const [tab, setTab] = useState(null);
   // A tab reads its data when it is first opened, and keeps what was typed there afterwards.
   const [seen, setSeen] = useState([]);
-  const openTab = (name) => { setTab(name); setSeen((all) => [...all, name]); };
+  const openTab = (name) => { setSeen((all) => [...all, shown, name]); setTab(name); };
 
   const patch = (next) => setOverview((old) => merged(old, next));
   const refresh = async () => {
@@ -66,8 +67,8 @@ const App = () => {
     if (reply.ok && name === 'setClock') patch({ demo: { ...overview.demo, ...reply.result } });
     else if (reply.ok) patch(reply.result.overview);
     const said = name === 'setClock' || !reply.ok ? reply : { ok: true, result: reply.result.result };
-    // The step itself shows that a choice was saved.
-    if (name !== 'chooseStep' || !reply.ok) setMessage({ name, ...describe(said) });
+    // For these the page itself shows what changed.
+    if (!['chooseStep', 'turnOnProject', 'turnOffProject'].includes(name) || !reply.ok) setMessage({ name, ...describe(said) });
     setBusy(false);
   };
   // Each message shows beside the buttons that caused it.
@@ -90,6 +91,7 @@ const App = () => {
     ...(current ? [['Setup', <Setup key="setup" current={current} {...shared} />]] : []),
     ['Drawings', <Drawings key="drawings" {...shared} />],
     ['Contractors', <Contractors key="contractors" {...shared} />],
+    ['Spaces', <SpacesTab key="spaces" {...shared} />],
     ...(overview.demo.demoMode ? [['Demo', <DemoTools key="demo" {...shared} />]] : []),
   ];
   const names = tabs.map(([name]) => name);

@@ -38,6 +38,24 @@ export async function siteUrl() {
   return new URL(baseUrl).origin;
 }
 
+const toProject = ({ id, key, name, simplified }) => ({ id: String(id), key, name, teamManaged: simplified === true });
+
+export async function serviceProjects() {
+  const response = await api.asUser().requestJira(route`/rest/api/3/project/search?typeKey=service_desk&orderBy=name&maxResults=100`);
+  if (!response.ok) throw new Refused(`Your service projects could not be read (status ${response.status})`);
+  const { values, isLast } = await response.json();
+  return { projects: values.map(toProject), more: isLast === false };
+}
+
+// Read from Jira by id, so neither the name nor the kind of project is taken from the browser.
+export async function readServiceProject(id) {
+  const response = await api.asUser().requestJira(route`/rest/api/3/project/${id}`);
+  if (!response.ok) throw new Refused(`The project could not be read (status ${response.status})`);
+  const project = await response.json();
+  if (project.projectTypeKey !== 'service_desk') throw new Refused('Catena works in service projects only');
+  return toProject(project);
+}
+
 export async function canEdit(issueKey) {
   const response = await api
     .asUser()

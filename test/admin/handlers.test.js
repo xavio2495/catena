@@ -39,7 +39,7 @@ function setup({ writeOk = true, noTable = false, clearing = false, clearedMeanw
   const queued = [];
   let looks = 0;
   const clearJob = { status: async () => ({ state: clearing ? 'running' : 'none', startedAt: clearedMeanwhile ? looks += 1 : 1 }), start: async () => ({ state: 'running' }) };
-  const admin = createAdmin({ demoMode, clearJob, readPages: async () => procedure, siteUrl, ...(now && { now }), store, connector, setupState, setUpDatabase: async () => queued.push(1) });
+  const admin = createAdmin({ demoMode, clearJob, readPages: async () => procedure, siteUrl, ...(now && { now }), store, connector, setupState, readServiceProject: async (id) => { if (id !== '7') throw new Refused('Catena works in service projects only'); return { id, key: 'WO', name: 'Work orders' }; }, setUpDatabase: async () => queued.push(1) });
   return { store, connector, setupState, admin, written, queued };
 }
 
@@ -148,8 +148,14 @@ test('a fresh site has every step to do, with the reason the procedure is missin
 
   await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' });
   await store.save('pack', '10', {}, 0);
-  const { steps } = await admin.overview();
+  assert.equal((await admin.overview()).steps.order, 'todo', 'nothing works until a project is on');
+  await assert.rejects(admin.turnOnProject({ id: '8' }, 'u1'), Refused);
+  await admin.turnOnProject({ id: '7' }, 'u1');
+  const { steps, projects } = await admin.overview();
+  assert.deepEqual(projects, [{ id: '7', key: 'WO', name: 'Work orders' }]);
   assert.deepEqual([steps.graph, steps.order], ['done', 'done']);
+  await admin.turnOffProject({ id: '7' });
+  assert.equal((await admin.overview()).steps.order, 'todo');
 });
 
 test('a graph write that failed opens the graph step again, skipped or not', async () => {

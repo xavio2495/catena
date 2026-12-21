@@ -3,6 +3,7 @@ import { Box, Button, Heading, Inline, LinkButton, Lozenge, Stack, Text, User, x
 import { siteTimes } from '../rules/time.js';
 import { AddDrawings } from './AddDrawings.jsx';
 import { Message } from './message.jsx';
+import { Spaces } from './Spaces.jsx';
 import { STEPS } from './steps.js';
 
 const page = xcss({ maxWidth: '720px' });
@@ -98,15 +99,27 @@ const Rule = ({ overview, run, busy, message }) => {
   );
 };
 
-const Order = ({ overview, openTab }) => (
-  <Stack space="space.150">
-    <Text>{`Open a work order in your service project, choose "Catena work pack" and enter ${overview.demo.demoMode ? 'asset CV-3' : 'its asset'}.`}</Text>
-    <Inline space="space.100">
-      <External href="/jira/projects" primary>Open projects</External>
-      {overview.people ? null : <Button appearance="subtle" onClick={() => openTab('Contractors')}>Add a contractor first</Button>}
-    </Inline>
-  </Stack>
-);
+const Order = (props) => {
+  const { overview, openTab } = props;
+  const [first] = overview.projects;
+  if (!first) {
+    return (
+      <Stack space="space.150">
+        <Text>Choose the service project that holds your work orders.</Text>
+        <Spaces {...props} />
+      </Stack>
+    );
+  }
+  return (
+    <Stack space="space.150">
+      <Text>{`Open a work order in ${first.name}, choose "Catena work pack" and enter ${overview.demo.demoMode ? 'asset CV-3' : 'its asset'}.`}</Text>
+      <Inline space="space.100">
+        <External href={`/browse/${first.key}`} primary>{`Open ${first.key}`}</External>
+        {overview.people ? null : <Button appearance="subtle" onClick={() => openTab('Contractors')}>Add a contractor first</Button>}
+      </Inline>
+    </Stack>
+  );
+};
 
 const BODY = { drawings: Drawings, graph: Graph, procedure: Procedure, rule: Rule, order: Order };
 
