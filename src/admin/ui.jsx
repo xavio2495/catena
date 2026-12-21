@@ -3,6 +3,7 @@ import ForgeReconciler, {
   Button, FilePicker, Heading, Inline, Label, Link, Lozenge, SectionMessage, Spinner, Stack, Text, Textfield,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { DemoBanner } from '../demo/Banner.jsx';
 
 const call = async (name, payload = {}) => {
   try {
@@ -24,6 +25,7 @@ function describe({ ok, error, result }) {
   if (graph && !graph.ok) return { appearance: 'warning', lines: [...lines, `Graph write failed: ${graph.error}. Use "Write register to graph" to retry.`] };
   if (graph) lines.push(`Written to the graph: ${graph.count} drawing(s).`);
   if (result.note) lines.push(result.note);
+  if (result.offsetMs !== undefined) lines.push(result.demoTime ? `Demo time is now ${result.demoTime}.` : 'The clock is back to real time.');
   return { appearance: 'success', lines };
 }
 
@@ -66,12 +68,17 @@ const App = () => {
   const [message, setMessage] = useState(null);
   const [drawingList, setDrawingList] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [clock, setClock] = useState({ demoMode: false, moves: 0 });
   const [issueKey, setIssueKey] = useState('');
   const [assetKey, setAssetKey] = useState('');
   const issue = issueKey.trim().toUpperCase();
 
   const refresh = async () => setOverview(await call('overview'));
-  useEffect(() => { refresh(); }, []);
+  const readClock = async () => {
+    const status = await call('demoStatus');
+    setClock((c) => ({ demoMode: Boolean(status.demoMode), moves: c.moves + 1 }));
+  };
+  useEffect(() => { refresh(); readClock(); }, []);
   // While the database is being created, look again until it is there.
   useEffect(() => {
     if (!overview?.result?.settingUp) return undefined;
@@ -83,6 +90,7 @@ const App = () => {
     setBusy(true);
     setMessage(describe(await call(name, payload)));
     await refresh();
+    if (name === 'setClock') await readClock();
     setBusy(false);
   };
 
@@ -106,6 +114,7 @@ const App = () => {
   if (!overview) return <Spinner label="Loading" />;
   return (
     <Stack space="space.200">
+      <DemoBanner key={clock.moves} simulated={['the demo site data (drawings, assets, people)', 'the clock, when moved']} />
       {overview.result?.settingUp ? <Message appearance="information" lines={['Setting up the database. This page checks again by itself.']} /> : null}
       {overview.ok ? <Status overview={overview.result} /> : <Message appearance="error" lines={[overview.error]} />}
       <Inline space="space.100">
@@ -118,6 +127,18 @@ const App = () => {
         onChange={upload}
       />
       {message ? <Message {...message} /> : null}
+
+      {clock.demoMode ? (
+        <Stack space="space.100">
+          <Heading size="medium">Demo clock</Heading>
+          <Inline space="space.100">
+            <Button isDisabled={busy} onClick={() => run('setClock', { hours: 8 })}>Forward 8 hours</Button>
+            <Button isDisabled={busy} onClick={() => run('setClock', { hours: 24 })}>Forward 1 day</Button>
+            <Button isDisabled={busy} onClick={() => run('setClock', { hours: 168 })}>Forward 7 days</Button>
+            <Button isDisabled={busy} onClick={() => run('setClock', { hours: 0 })}>Back to real time</Button>
+          </Inline>
+        </Stack>
+      ) : null}
 
       <Heading size="medium">Work order drawings</Heading>
       <Label labelFor="issue">Work item key</Label>

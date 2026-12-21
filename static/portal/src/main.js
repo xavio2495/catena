@@ -1,6 +1,8 @@
 import { invoke, view, objectStore } from '@forge/bridge';
 import { decodeQr, tagNonce } from './decode.js';
 import { tagPdf } from './tagPdf.js';
+import { samplePixels } from './sample.js';
+import reusedSample from './sample-reused.jpg?inline';
 
 const $ = (id) => document.getElementById(id);
 // Text only: nothing from a record, a file or a server error is ever parsed as HTML.
@@ -13,14 +15,17 @@ const el = (tag, props = {}, ...children) => {
 let data = null;
 let fields = []; // one per item still to be sent: { def, ready(), payload(files), file() }
 let timer = null;
+let demo = { demoMode: false, offsetMs: 0 };
 
 const when = (iso) => new Date(iso).toLocaleString(undefined, { timeZone: data.timeZone, timeZoneName: 'short' });
 const span = (ms) => `${Math.floor(ms / 3_600_000)} h ${Math.floor(ms / 60_000) % 60} min`;
 
 function countdown() {
-  const left = Date.parse(data.window.end) - Date.now();
-  const before = Date.parse(data.window.start) - Date.now();
-  $('countdown').textContent = before > 0 ? `Window opens in ${span(before)}` : left > 0 ? `Window closes in ${span(left)}` : 'The work window has closed';
+  const now = Date.now() + demo.offsetMs;
+  const left = Date.parse(data.window.end) - now;
+  const before = Date.parse(data.window.start) - now;
+  const text = before > 0 ? `Window opens in ${span(before)}` : left > 0 ? `Window closes in ${span(left)}` : 'The work window has closed';
+  $('countdown').textContent = demo.offsetMs ? `${text} (demo time)` : text;
 }
 
 async function nonceSeen(file) {
@@ -46,6 +51,21 @@ function fileInput(accept, capture) {
   return input;
 }
 
+// Demo only: stand-ins for a site photo, made from this record's own tag.
+async function sampleFile(kind) {
+  if (kind === 'reused') {
+    const bytes = Uint8Array.from(atob(reusedSample.split(',')[1]), (c) => c.charCodeAt(0));
+    return new File([bytes], 'sample-reused.jpg', { type: 'image/jpeg' });
+  }
+  const nonce = kind === 'good' ? (await invoke('printTag')).nonce : '0000000000';
+  data.tagPrinted = true;
+  const image = samplePixels(crypto.getRandomValues(new Uint32Array(1))[0], 1600, 1200, nonce);
+  const canvas = el('canvas', { width: image.width, height: image.height });
+  canvas.getContext('2d').putImageData(new ImageData(image.data, image.width, image.height), 0, 0);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+  return new File([blob], `sample-${kind}.jpg`, { type: 'image/jpeg' });
+}
+
 // Builds the inputs for one recipe item and says when it is complete.
 function fieldFor(def, box) {
   const value = (input) => input.value.trim();
@@ -53,9 +73,10 @@ function fieldFor(def, box) {
     const input = fileInput('image/*', true);
     const note = el('output');
     let ok = false;
-    input.addEventListener('change', async () => {
+    let chosen = null;
+    const use = async (file) => {
       ok = false;
-      const file = input.files[0];
+      chosen = file ?? null;
       note.textContent = file ? 'Looking for the tag…' : '';
       update();
       if (!file) return;
@@ -69,9 +90,24 @@ function fieldFor(def, box) {
         note.textContent = 'The photo could not be read, retake.';
       }
       update();
-    });
+    };
+    input.addEventListener('change', () => use(input.files[0]));
     box.append(labelled('Photo with the tag in frame', input), note);
-    return { ready: () => ok, file: () => input.files[0], payload: () => ({}) };
+    if (demo.demoMode) {
+      for (const [kind, label] of [['good', 'good'], ['reused', 'reused'], ['wrong', 'wrong tag']]) {
+        const button = el('button', { type: 'button' }, `Use sample: ${label}`);
+        button.addEventListener('click', async () => {
+          try {
+            await use(await sampleFile(kind));
+            note.textContent = `Simulated photo (${label}). ${note.textContent}`;
+          } catch (e) {
+            note.textContent = `No sample: ${e.message}`;
+          }
+        });
+        box.append(button);
+      }
+    }
+    return { ready: () => ok, file: () => chosen, payload: () => ({}) };
   }
   if (def.kind === 'reading') {
     const input = el('input', { type: 'number', step: 'any', inputMode: 'decimal' });
@@ -163,6 +199,12 @@ function render() {
 
 async function load() {
   try {
+    demo = await invoke('demoStatus');
+    $('demo').hidden = !demo.demoMode;
+    $('demo').textContent = [
+      demo.demoTime ? `Demo mode, demo time ${new Date(demo.demoTime).toLocaleString()}.` : 'Demo mode.',
+      'Simulated: sample photos, and the clock when it has been moved.',
+    ].join(' ');
     data = await invoke('load');
     render();
     if (data.state === 'checking') setTimeout(load, 3000);

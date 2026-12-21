@@ -5,6 +5,7 @@ import ForgeReconciler, {
 import { invoke } from '@forge/bridge';
 import { ReviewSection } from '../review/ui.jsx';
 import { NotifyList } from '../desk/NotifyList.jsx';
+import { DemoBanner } from '../demo/Banner.jsx';
 
 const STATE = { found: 'success', none: 'default', stale: 'moved', 'not-connected': 'removed' };
 const VERDICT = {
@@ -156,7 +157,7 @@ const App = () => {
   return (
     <Stack space="space.200">
       {error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : null}
-      {data.demoMode ? <SectionMessage appearance="discovery"><Text>Demo mode: the second person approving is simulated.</Text></SectionMessage> : null}
+      <DemoBanner simulated={['the second person who approves', 'a second reviewer, when you review your own evidence']} />
       <SectionMessage appearance={appearance} title={title}>
         {data.result.blocks.map((b) => <Text key={b.id}>{b.text}</Text>)}
         {data.result.warnings.map((w) => <Text key={w.id}>{`Check: ${w.text}`}</Text>)}

@@ -6,6 +6,7 @@ import { openRecord } from '../portal/evidence.js';
 import { store } from '../storage/app.js';
 import { loadPack } from '../rules/pack.js';
 import fireImpairment from '../packs/fire-impairment.json';
+import { clock, demoMode } from '../demo/app.js';
 import { createPackHandlers } from './handlers.js';
 import { createReviewHandlers } from '../review/handlers.js';
 import fos from '@forge/object-store';
@@ -14,23 +15,23 @@ import { createChecklistHandlers } from '../desk/handlers.js';
 const { pack, errors } = loadPack(fireImpairment);
 if (!pack) throw new Error(`The fire impairment pack is not valid: ${errors.join('; ')}`);
 
-// Demo mode is an app variable set by the developer, never something a request can ask for.
-const demoMode = process.env.CATENA_DEMO_MODE === 'true';
 const handlers = createPackHandlers({
-  api, route, pack, store, connector, demoMode,
+  api, route, pack, store, connector, demoMode, now: clock.now,
   readGraph: (query) => readLinkedDesigns({
     requestGraph: (q, variables) => api.asUser().requestTeamworkGraph(q, variables), ...query,
   }),
 });
-const review = createReviewHandlers({ api, route, fos, pack, store, demoMode, openRecord });
+const review = createReviewHandlers({ api, route, fos, pack, store, demoMode, openRecord, now: clock.now });
 
-const resolver = new Resolver();
+const base = new Resolver();
+const resolver = clock.resolver(base);
+resolver.define('demoStatus', () => clock.status());
 for (const name of ['load', 'saveDetails', 'swapDrawing', 'relinkProcedure', 'override', 'graph']) {
   resolver.define(name, handlers[name]);
 }
 
-const checklist = createChecklistHandlers({ api, route, pack, store });
+const checklist = createChecklistHandlers({ api, route, pack, store, now: clock.now });
 for (const [name, handler] of Object.entries({ ...review, ...checklist })) resolver.define(name, handler);
 
-export const packResolver = resolver.getDefinitions();
-export const validateRelease = handlers.validate;
+export const packResolver = base.getDefinitions();
+export const validateRelease = clock.wrap(handlers.validate);

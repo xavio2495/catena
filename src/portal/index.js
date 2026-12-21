@@ -8,6 +8,8 @@ import { loadPack } from '../rules/pack.js';
 import { store } from '../storage/app.js';
 import { createHandlers } from './handlers.js';
 import { createEvidence } from './evidence.js';
+import { clock, demoMode } from '../demo/app.js';
+import { historyFor } from '../demo/historicPhoto.js';
 
 const download = (url) => fetch(url);
 const { pack, errors } = loadPack(fire);
@@ -15,6 +17,8 @@ if (!pack) throw new Error(`invalid pack: ${errors.join('; ')}`);
 
 const evidence = createEvidence({
   api, route, fos, pack, fetch: download, store, queue: new Queue({ key: 'evidence-checks' }),
+  now: () => clock.now().toISOString(), clockMoved: () => clock.offset() > 0,
+  history: historyFor(demoMode),
 });
 const probe = createHandlers({ api, route, fos, kvs, fetch: download });
 
@@ -24,8 +28,10 @@ function resolverFor(handlers) {
   return resolver.getDefinitions();
 }
 
-export const portalResolver = resolverFor(evidence.handlers);
-export const evidenceConsumer = (event) => evidence.check(event?.body?.requestKey);
+const timed = Object.fromEntries(Object.entries({ ...evidence.handlers, demoStatus: () => clock.status() })
+  .map(([name, handler]) => [name, clock.wrap(handler)]));
+export const portalResolver = resolverFor(timed);
+export const evidenceConsumer = clock.wrap((event) => evidence.check(event?.body?.requestKey));
 
 export const probeResolver = resolverFor({
   load: probe.load, grantUpload: probe.grantUpload, verifyUpload: probe.verifyUpload, attachmentResult: probe.attachmentResult,

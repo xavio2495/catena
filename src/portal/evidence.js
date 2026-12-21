@@ -49,7 +49,8 @@ export async function openRecord(store, input) {
   await store.save('evidence', requestKey, body, 0);
 }
 
-export function createEvidence({ api, route, fos, store, queue, pack, fetch, now = () => new Date().toISOString() }) {
+export function createEvidence({ api, route, fos, store, queue, pack, fetch, now = () => new Date().toISOString(),
+  history = [], clockMoved = () => false }) {
   const { authorise, canSee } = createAccess({ api, route });
   const recipeFor = (record) => (Object.hasOwn(pack.recipes, record.outcome) ? pack.recipes[record.outcome] : []);
   const accepted = (record) => new Set(record.decisions.filter((d) => d.decision === 'accept').map((d) => d.itemId));
@@ -172,14 +173,19 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
       const locked = accepted(record);
       const claims = { ...record.claims };
       const sent = new Set();
+      // A file belongs to one item. Naming it for another would let a failed type check delete it.
+      const used = new Set(Object.values(record.claims).map((c) => c.objectKey).filter(Boolean));
       for (const item of items) {
         const def = recipe.find((r) => r.id === item?.itemId);
         if (!def || sent.has(def.id)) throw new Error('invalid submission');
         sent.add(def.id);
         if (locked.has(def.id)) throw new Error(`${def.label} was accepted and is locked.`);
-        const claim = { itemId: def.id, receivedAt: at };
+        const claim = { itemId: def.id, receivedAt: at, submittedBy: accountId, ...(clockMoved() ? { demoTime: true } : {}) };
         if (Object.hasOwn(FILE_KINDS, def.kind)) {
-          if (typeof item.objectKey !== 'string' || !keyPattern(key).test(item.objectKey)) throw new Error(REFUSED);
+          if (typeof item.objectKey !== 'string' || !keyPattern(key).test(item.objectKey) || used.has(item.objectKey)) {
+            throw new Error(REFUSED);
+          }
+          used.add(item.objectKey);
           claim.objectKey = item.objectKey;
         }
         if (def.kind === 'reading') {
@@ -239,7 +245,7 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
     const others = all.items.filter((r) => r.id !== requestKey).map((r) => r.body);
     return {
       // shortcut: two records checked at the same moment can both miss each other's photo.
-      photos: others.flatMap((r) => r.seenPhotos.map((p) => ({ recordId: r.recordId, ...p }))),
+      photos: [...history, ...others.flatMap((r) => r.seenPhotos.map((p) => ({ recordId: r.recordId, ...p })))],
       certificates: others.flatMap((r) => Object.values(r.claims).filter((c) => c.certificate)
         .map((c) => ({ number: c.certificate.number, personId: c.certificate.personId, assetKey: r.assetKey }))),
     };
@@ -269,7 +275,8 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
       tag: { ...record.tag, retired: record.retired },
       submitterId: record.submitterId,
       people: record.people,
-      items: Object.values(claims),
+      // A camera's real time cannot be compared with demo time, so it is left out then.
+      items: Object.values(claims).map(({ exifTime, ...c }) => (c.demoTime ? c : { ...c, exifTime })),
       previous: record.decisions,
       seen: await seenElsewhere(requestKey),
     }, pack);
