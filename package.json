@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",
-    "lint": "forge lint"
+    "lint": "forge lint",
+    "test:corpus": "node --test --test-concurrency=1 test/portal/reuse.corpus.js"
   },
   "dependencies": {
     "@forge/api": "^8.6.1",
