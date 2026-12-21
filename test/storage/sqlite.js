@@ -2,9 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { CREATE_DOCUMENTS } from '../../src/storage/documents.js';
 
 // Same call shape as @forge/sql, backed by SQLite so the queries really run.
-export function sqliteSql() {
+export function sqliteSql({ migrated = true } = {}) {
   const db = new DatabaseSync(':memory:');
-  db.exec(CREATE_DOCUMENTS);
+  if (migrated) db.exec(CREATE_DOCUMENTS);
   return {
     prepare: (query) => ({
       bindParams: (...params) => ({

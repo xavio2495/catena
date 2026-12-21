@@ -18,6 +18,14 @@ export class ConflictError extends Error {
   }
 }
 
+// Its message is written for users. The database's own error text is never shown, only its name and code are logged.
+export class StorageError extends Error {
+  constructor() {
+    super('The Catena database is not ready or did not answer. After installing it takes a few minutes. A Jira administrator can check it on the Catena setup page.');
+    this.name = 'StorageError';
+  }
+}
+
 function checkKey(kind, id) {
   if (!KINDS.has(kind)) throw new TypeError('Unknown document kind');
   if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(id)) throw new TypeError('Invalid document id');
@@ -26,7 +34,14 @@ function checkKey(kind, id) {
 // One row per document: Forge SQL runs one query per statement, so a change spread over rows could half-apply.
 // The version check stops two people from overwriting each other.
 export function createStore(sql) {
-  const run = async (query, ...params) => (await sql.prepare(query).bindParams(...params).execute()).rows;
+  async function run(query, ...params) {
+    try {
+      return (await sql.prepare(query).bindParams(...params).execute()).rows;
+    } catch (error) {
+      console.error('Database query failed', { name: error.name, code: error.code });
+      throw new StorageError();
+    }
+  }
 
   async function get(kind, id) {
     checkKey(kind, id);

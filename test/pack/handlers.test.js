@@ -14,7 +14,7 @@ const context = { accountId: 'priya', extension: { issue: { id: '10031', key: 'W
 const details = { assetKey: 'cv-3', start: '2026-12-22 10:00', end: '2026-12-22 16:00', timeZone: 'Europe/London', people: ['P-SAM', 'P-LEE'] };
 
 // One site: the real storage and register code, with Jira and Confluence faked.
-async function site({ demoMode = false, ...extra } = {}) {
+async function site({ demoMode = false, fresh = false, migrated = true, ...extra } = {}) {
   const jira = {
     permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'],
     approval: { finalDecision: 'approved', completedDate: { iso8601: '2026-12-22T08:30:00+0000' }, approvers: [{ approverDecision: 'approved', approver: { accountId: 'priya' } }] },
@@ -40,10 +40,12 @@ async function site({ demoMode = false, ...extra } = {}) {
     },
   });
   const api = { asUser: () => client('user'), asApp: () => client('app') };
-  const store = createStore(sqliteSql());
+  const store = createStore(sqliteSql({ migrated }));
   const clock = { at: '2026-12-22T08:30:00Z' };
-  await loadRegister(store, DEMO_REGISTER, '2026-12-22');
-  await loadDemoPeople(store);
+  if (!fresh) {
+    await loadRegister(store, DEMO_REGISTER, '2026-12-22');
+    await loadDemoPeople(store);
+  }
   const handlers = createPackHandlers({ api, route, store, pack: fire, demoMode, now: () => new Date(clock.at), ...extra });
   const open = () => handlers.load({ context });
   const assembled = () => handlers.saveDetails({ payload: details, context });
@@ -249,4 +251,23 @@ test('a missing Confluence space and refused access block release with different
   assert.match(await reason({ ok: true, json: async () => ({ results: [] }) }), /CATENA was not found or you cannot see it/);
   assert.match(await reason({ ok: false, status: 403 }), /Access to the Confluence space CATENA was refused/);
   assert.match(await reason({ ok: false, status: 500 }), /status 500/);
+});
+
+test('a fresh site with no register, people or Confluence opens the pack and says what is missing', async () => {
+  const s = await site({ fresh: true });
+  s.jira.confluenceStatus = 403;
+  const first = await s.open();
+  assert.equal(first.result.verdict, 'blocked');
+  assert.deepEqual(first.choices, []);
+  const view = await s.handlers.saveDetails({ payload: { ...details, people: [] }, context });
+  const states = Object.fromEntries(view.result.sources.map((x) => [x.link, x.state]));
+  assert.deepEqual(states, { drawings: 'not-connected', procedure: 'not-connected', people: 'not-connected', gaps: 'none' });
+  assert.match(texts(view), /installed in Confluence/);
+  assert.equal((await s.release()).result, false);
+});
+
+test('before the database exists the panel says so, without database text, and release is refused', async () => {
+  const s = await site({ fresh: true, migrated: false });
+  await assert.rejects(s.open(), (e) => e.name === 'StorageError' && /setup page/.test(e.message) && !/documents|SELECT|no such/.test(e.message));
+  assert.equal((await s.release()).result, false);
 });

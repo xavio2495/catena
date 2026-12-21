@@ -64,7 +64,7 @@ export async function readProcedure({ api, route, asApp, match }) {
   const source = 'Confluence (fallback)';
   const failed = (why) => unread(source, `${why}, so the procedure could not be checked.`);
   const refused = (res) => failed([401, 403].includes(res.status)
-    ? `Access to the Confluence space ${PROCEDURE_SPACE} was refused`
+    ? `Access to the Confluence space ${PROCEDURE_SPACE} was refused (Catena must be installed in Confluence as well as Jira)`
     : `Confluence did not answer (status ${res.status ?? 'unknown'})`);
   try {
     const client = asApp ? api.asApp() : api.asUser();

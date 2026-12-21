@@ -1,7 +1,10 @@
 import Resolver from '@forge/resolver';
+import api, { route } from '@forge/api';
 import { isAssetKey } from '../assets/index.js';
 import { connector } from '../graph/app.js';
 import { clock, demoMode } from '../demo/app.js';
+import { readProcedure } from '../pack/sources.js';
+import fireImpairment from '../packs/fire-impairment.json';
 import { store } from '../storage/app.js';
 import { enqueueMigration } from '../storage/migration.js';
 import { adminDefine, canEdit, readIssue, requestGraph } from './define.js';
@@ -15,7 +18,11 @@ const isCsv = (value) => typeof value === 'string' && value.length > 0 && value.
 const isPdf = (value) => typeof value === 'string' && value.length <= 460_000 && /^[A-Za-z0-9+/]+={0,2}$/.test(value);
 const isText = (value) => typeof value === 'string' && value.length > 0 && value.length <= 2000;
 
-const admin = createAdmin({ store, connector, requestGraph, readIssue, canEdit, setUpDatabase: enqueueMigration, demoMode, now: clock.now });
+const { match } = fireImpairment.documents.find((d) => d.kind === 'procedure');
+const admin = createAdmin({
+  store, connector, requestGraph, readIssue, canEdit, demoMode, setUpDatabase: enqueueMigration, now: clock.now,
+  readPages: () => readProcedure({ api, route, asApp: false, match }),
+});
 const resolver = new Resolver();
 const define = adminDefine(clock.resolver(resolver));
 

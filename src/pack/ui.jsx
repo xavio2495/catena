@@ -41,12 +41,14 @@ const Details = ({ data, run, busy }) => {
       <Field id="end" label="End (site time)" placeholder="YYYY-MM-DD HH:MM" value={form.end} onChange={set('end')} />
       <Field id="zone" label="Site time zone" placeholder="Europe/London" value={form.timeZone} onChange={set('timeZone')} />
       <Label labelFor="people">People</Label>
-      <CheckboxGroup
-        name="people"
-        options={data.choices.map((p) => ({ value: p.id, label: `${p.name} (${p.role})` }))}
-        value={form.people}
-        onChange={set('people')}
-      />
+      {data.choices.length ? (
+        <CheckboxGroup
+          name="people"
+          options={data.choices.map((p) => ({ value: p.id, label: `${p.name} (${p.role})` }))}
+          value={form.people}
+          onChange={set('people')}
+        />
+      ) : <Text>There are no contractor records yet. A Jira administrator can load the demo ones on the Catena setup page.</Text>}
       <Inline>
         <Button isDisabled={busy} onClick={() => run('saveDetails', form)}>Save and assemble</Button>
       </Inline>
