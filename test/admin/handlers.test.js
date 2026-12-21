@@ -7,7 +7,7 @@ import { DEMO_REV_D } from '../../src/demo/register.js';
 import { createConnector } from '../../src/graph/connector.js';
 import { pdf } from '../register/pdf.js';
 
-function setup({ writeOk = true, editable = true, noTable = false, clearing = false, demoMode = false, now, procedure = { state: 'found' }, siteUrl = async () => 'https://site.test' } = {}) {
+function setup({ writeOk = true, editable = true, noTable = false, clearing = false, clearedMeanwhile = false, demoMode = false, now, procedure = { state: 'found' }, siteUrl = async () => 'https://site.test' } = {}) {
   const docs = new Map();
   const store = {
     get: async (kind, id) => {
@@ -34,7 +34,8 @@ function setup({ writeOk = true, editable = true, noTable = false, clearing = fa
     kvs, graph, register: async () => (await store.get('register', 'main'))?.body.drawings ?? [],
   });
   const queued = [];
-  const clearJob = { status: async () => ({ state: clearing ? 'running' : 'none' }), start: async () => ({ state: 'running' }) };
+  let looks = 0;
+  const clearJob = { status: async () => ({ state: clearing ? 'running' : 'none', startedAt: clearedMeanwhile ? looks += 1 : 1 }), start: async () => ({ state: 'running' }) };
   const admin = createAdmin({ demoMode, clearJob, readPages: async () => procedure, siteUrl, ...(now && { now }), store, connector, canEdit: async () => editable, setUpDatabase: async () => queued.push(1) });
   return { store, connector, admin, written, queued };
 }
@@ -160,10 +161,13 @@ test('a demo register loaded by an earlier version can be loaded again', async (
 });
 
 test('clearing is refused outside demo mode, and nothing is loaded while it runs', async () => {
-  await assert.rejects(setup().admin.clearDemo(), Refused);
-  assert.equal((await setup({ demoMode: true }).admin.clearDemo()).state, 'running');
+  await assert.rejects(setup().admin.clearDemo({ workOrders: [] }), Refused);
+  assert.equal((await setup({ demoMode: true }).admin.clearDemo({ workOrders: [] })).state, 'running');
   const busy = setup({ demoMode: true, clearing: true });
   await assert.rejects(busy.admin.loadDemo(), /being cleared/);
   await assert.rejects(busy.admin.issueDemo({ revision: 'D' }), /being cleared/);
   assert.equal(await busy.store.get('register', 'main'), null);
+  await assert.rejects(setup().admin.previewClear(), Refused);
+  // Cleared between the first look and the end of loading.
+  await assert.rejects(setup({ demoMode: true, clearedMeanwhile: true }).admin.loadDemo(), /while it was being loaded/);
 });

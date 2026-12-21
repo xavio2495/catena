@@ -65,6 +65,7 @@ export async function openRecord(store, input) {
     decisions: [],
     result: null,
     seenPhotos: [],
+    files: [],
   };
   await store.save('evidence', requestKey, body, 0);
 }
@@ -215,7 +216,9 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
       const file = uploadRequest(payload);
       const objectKey = `evidence/${id}/${randomUUID()}`;
       // The store cannot list its files, so the record remembers each one it allowed.
-      await store.save('evidence', id, { ...record, grants: grants + 1, files: [...(record.files ?? []), objectKey] }, stored.version);
+      await store.save('evidence', id, { ...record, grants: grants + 1, files: [...(record.files ?? []), objectKey],
+        // A record from before the list existed may have files that nothing names.
+        ...(record.files ? {} : { filesUnlisted: true }) }, stored.version);
       // shortcut: files uploaded but never submitted stay stored; sweep them when storage use matters.
       const options = { ...file, overwrite: false };
       const { url } = await fos.createUploadUrl({ key: objectKey, ...options });

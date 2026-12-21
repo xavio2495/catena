@@ -1,10 +1,10 @@
 // Takes the demo data out again. What an administrator or a contractor added for the site's own work is never removed.
-import { holdsAsset, removeAsset } from '../assets/index.js';
+import { findAsset, removeAsset } from '../assets/index.js';
 import { designId } from '../graph/design.js';
 import { parseRegister } from '../register/register.js';
 import { belongs, keysOf } from '../workOrder.js';
 import { DEMO_ASSETS } from './assets.js';
-import { isDemoPerson } from './people.js';
+import { DEMO_PEOPLE, isDemoPerson } from './people.js';
 import { demoId, DEMO_REGISTER, DEMO_REV_D, demoRevE } from './register.js';
 
 const KINDS = ['pack', 'gap', 'update', 'evidence'];
@@ -27,17 +27,22 @@ export function createClear({ store, connector, fos, kvs, resetClock }) {
       rows[kind] = items;
     }
     const assets = [];
-    for (const asset of DEMO_ASSETS) if (await holdsAsset(store, asset)) assets.push(asset);
+    // Only loading the demo writes assets, so one with a demo key is demo data, whatever version of the app wrote it.
+    for (const { key } of DEMO_ASSETS) {
+      const { state } = await findAsset(store, key);
+      if (state === 'not-connected') throw new Error('An asset could not be read');
+      if (state === 'found') assets.push(key);
+    }
     const drawings = register?.body.drawings ?? [];
     const own = drawings.filter((d) => !demoId(d.url));
     const ownAssets = new Set(own.flatMap((d) => d.assetKeys.map(upper)));
     // An asset the site's own drawings also list is real, whoever loaded it first.
-    const demoAssets = new Set(assets.map((a) => a.key).filter((key) => !ownAssets.has(key)));
+    const demoAssets = new Set(assets.filter((key) => !ownAssets.has(key)));
     const onDemo = (key) => demoAssets.has(upper(key));
 
     // A work order is the site's own as soon as its pack or any of its records is about an asset that is not demo data.
     const records = ['gap', 'update', 'evidence'].flatMap((kind) => rows[kind].map((row) => ({ ...row, kind })));
-    const remove = [];
+    const groups = [];
     const keptPacks = [];
     const grouped = new Set();
     for (const pack of rows.pack) {
@@ -45,12 +50,11 @@ export function createClear({ store, connector, fos, kvs, resetClock }) {
       const mine = records.filter((r) => belongs({ ...r.body, workOrderKey: r.body.workOrderKey ?? r.id }, pack.id, keys));
       mine.forEach((r) => grouped.add(r));
       if (onDemo(pack.body.details?.assetKey) && mine.every((r) => onDemo(r.body.assetKey))) {
-        // The pack goes last: until then it ties the records to their work order.
-        remove.push(...mine, { ...pack, kind: 'pack' });
+        groups.push({ workOrder: pack.body.issueKey, rows: [{ ...pack, kind: 'pack' }, ...mine] });
       } else keptPacks.push({ pack, mine });
     }
     const loose = records.filter((r) => !grouped.has(r));
-    remove.push(...loose.filter((r) => onDemo(r.body.assetKey)));
+    for (const r of loose.filter((x) => onDemo(x.body.assetKey))) groups.push({ workOrder: r.body.workOrderKey ?? r.id, rows: [r] });
 
     const keptRecords = [...keptPacks.flatMap((k) => k.mine), ...loose.filter((r) => !onDemo(r.body.assetKey))];
     const names = (person) => keptPacks.some(({ pack }) => pack.body.details?.people?.includes(person.id))
@@ -60,13 +64,33 @@ export function createClear({ store, connector, fos, kvs, resetClock }) {
       .some((body) => upper(body?.assetKey) === a.key)) || demoPeople.some((p) => pack.body.details?.people?.includes(p.id)));
 
     return {
-      register, people, own, remove, mixed,
+      register, people, own, groups, mixed,
+      // Held by a run that stopped, but the site's own by now.
+      stuck: [...keptPacks.map(({ pack }) => ({ ...pack, kind: 'pack' })), ...keptRecords].filter((r) => r.version < 0),
       demo: drawings.filter((d) => demoId(d.url)),
+      editedPeople: (people?.body.people ?? []).filter((p) => DEMO_PEOPLE.some((d) => d.id === p.id) && !isDemoPerson(p)),
       namedPeople: demoPeople.filter(names),
       freePeople: demoPeople.filter((p) => !names(p)),
-      sharedAssets: assets.filter((a) => ownAssets.has(a.key)),
-      freeAssets: assets.filter((a) => demoAssets.has(a.key)),
+      sharedAssets: assets.filter((key) => ownAssets.has(key)),
+      freeAssets: [...demoAssets],
     };
+  }
+
+  // Holding every record of the work order first stops anyone from changing it, or adding a file, while it goes.
+  // If one was changed since it was read, the work order is left as it is and looked at again.
+  async function holdGroup(rows) {
+    const held = [];
+    try {
+      for (const row of rows) held.push(row.version < 0 ? row : { ...row, version: await store.hold(row.kind, row.id, row.version) });
+      return held;
+    } catch (error) {
+      await release(held);
+      throw error;
+    }
+  }
+
+  async function release(rows) {
+    for (const row of rows) await store.hold(row.kind, row.id, row.version);
   }
 
   // Files and drafts go before the record that names them, so a failure here can be tried again.
@@ -76,14 +100,17 @@ export function createClear({ store, connector, fos, kvs, resetClock }) {
       for (const key of files) await fos.delete(key);
       for (const person of row.body.people ?? []) await kvs.delete(`draft:${row.id}:${person.id}`);
       removed.files += files.size;
-      // Records from before uploads were listed name only the files that were submitted.
-      if (!row.body.files && row.body.tag) removed.unlisted += 1;
+      if (row.body.filesUnlisted || (row.body.grants ?? 0) > files.size || (!row.body.files && row.body.tag)) removed.unlisted += 1;
     }
     await store.remove(row.kind, row.id, row.version);
     removed[row.kind] += 1;
   }
 
-  return async function clear() {
+  const preview = async () => [...new Set((await plan()).groups.map((g) => g.workOrder))].sort();
+
+  // Only work orders the administrator saw before confirming are removed.
+  async function clear(confirmed) {
+    const agreed = new Set(confirmed);
     const removed = { drawings: 0, assets: 0, people: 0, pack: 0, gap: 0, update: 0, evidence: 0, files: 0, unlisted: 0 };
     const first = await plan();
 
@@ -91,32 +118,41 @@ export function createClear({ store, connector, fos, kvs, resetClock }) {
     // A drawing of the site's own can have the same number and revision, and with that the same place in the graph.
     const ownIds = new Set(first.own.map(designId));
     const inGraph = new Map([...DEMO_DRAWINGS, ...first.demo].map((d) => [designId(d), d]).filter(([id]) => !ownIds.has(id)));
-    const graph = await connector.remove([...inGraph.values()]);
+    const takeOut = () => connector.remove([...inGraph.values()]);
+    const graph = await takeOut();
     if (!graph.ok) return { ok: false, removed, notes: [], left: [`${graph.error}. Nothing was cleared.`] };
 
     if (first.demo.length) {
       await store.save('register', 'main', { ...first.register.body, drawings: first.own }, first.register.version);
       removed.drawings = first.demo.length;
     }
-    for (const row of first.remove) {
+    await release(first.stuck);
+    for (const { workOrder, rows } of first.groups) {
+      if (!agreed.has(workOrder)) continue;
       try {
-        await removeRecord(row, removed);
+        const held = await holdGroup(rows);
+        // The pack goes last: until then it ties the records to their work order.
+        for (const row of held.reverse()) await removeRecord(row, removed);
       } catch (error) {
-        console.error('Demo record not removed', { kind: row.kind, name: error.name });
+        console.error('Demo work order not removed', { name: error.name });
       }
     }
 
     // Read again: this finds what failed and what was added meanwhile. Assets go last, because they mark the rest as demo.
     const after = await plan();
     const left = [];
+    // A panel opened before the register was saved can have written the drawings again.
+    if (!(await takeOut()).ok) left.push('The graph did not confirm that the demo drawings are gone.');
     if (after.demo.length) left.push(`${after.demo.length} demo drawing(s) are still there.`);
-    if (after.remove.length) left.push(`${after.remove.length} record(s) of work orders on demo assets are still there.`);
+    const late = after.groups.filter((g) => !agreed.has(g.workOrder));
+    if (after.groups.length) left.push(`Work orders on demo assets with records still there: ${listed([...new Set(after.groups.map((g) => g.workOrder))])}.`);
+    if (late.length) left.push('Some of them were not on the list you confirmed.');
     if (after.freePeople.length) {
       const people = after.people.body.people.filter((p) => !after.freePeople.includes(p));
       await store.save('people', 'main', { ...after.people.body, people }, after.people.version);
       removed.people = after.freePeople.length;
     }
-    if (!left.length) for (const asset of after.freeAssets) if (await removeAsset(store, asset)) removed.assets += 1;
+    if (!left.length) for (const key of after.freeAssets) if (await removeAsset(store, key)) removed.assets += 1;
     await resetClock();
 
     const notes = [];
@@ -126,11 +162,13 @@ export function createClear({ store, connector, fos, kvs, resetClock }) {
       const published = await connector.publishRegister();
       if (!published.ok) notes.push('Your own drawings could not be written to the graph again. Use "Write to graph".');
     }
+    if (after.stuck.length) await release(after.stuck);
     if (after.mixed.length) {
       notes.push(`Kept because they are your own work, although they used demo data: ${listed(after.mixed.map(({ pack }) => pack.body.issueKey))}.`);
     }
-    if (after.sharedAssets.length) notes.push(`Kept because your own drawings list them: ${listed(after.sharedAssets.map((a) => a.key))}.`);
+    if (after.sharedAssets.length) notes.push(`Kept because your own drawings list them: ${listed(after.sharedAssets)}.`);
     if (after.namedPeople.length) notes.push(`Kept because your own work orders name them: ${listed(after.namedPeople.map((p) => p.name))}.`);
+    if (after.editedPeople.length) notes.push(`Kept because someone changed them after the demo was loaded: ${listed(after.editedPeople.map((p) => p.name))}.`);
     const replaced = after.own.filter((d) => first.demo.some((x) => x.status === 'issued' && upper(x.number) === upper(d.number))
       && !after.own.some((x) => x.status === 'issued' && upper(x.number) === upper(d.number)));
     if (replaced.length) {
@@ -138,7 +176,9 @@ export function createClear({ store, connector, fos, kvs, resetClock }) {
     }
     if (removed.unlisted) notes.push('Files uploaded with an earlier version but never submitted could not be found, so some may still be stored.');
     return { ok: !left.length, removed, notes, left };
-  };
+  }
+
+  return { clear, preview };
 }
 
 const KEY = 'demo-clear';
@@ -154,10 +194,10 @@ export function createClearJob({ kvs, queue, clear, now = Date.now }) {
     return job;
   }
 
-  async function start() {
+  async function start(workOrders) {
     const job = await status();
     if (job.state === 'running') return job;
-    const next = { state: 'running', startedAt: now() };
+    const next = { state: 'running', startedAt: now(), workOrders };
     await kvs.set(KEY, next);
     try {
       await queue.push({ body: { startedAt: next.startedAt } });
@@ -176,7 +216,7 @@ export function createClearJob({ kvs, queue, clear, now = Date.now }) {
     if (job.state !== 'running' || job.startedAt !== event?.body?.startedAt) return;
     let end;
     try {
-      const result = await clear();
+      const result = await clear(job.workOrders);
       end = { state: result.ok ? 'done' : 'failed', result };
     } catch (error) {
       console.error('Clearing demo data failed', { name: error.name });

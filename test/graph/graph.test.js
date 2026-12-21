@@ -41,6 +41,19 @@ test('connect publishes the register, links resend the whole set and leave the c
   assert.equal((await connector.linkedTo('WO-1')).length, 1);
 });
 
+test('while the demo is being cleared, only the drawings of the site itself are written', async () => {
+  const store = new Map([['graph:connection', { connectionId: 'c1' }]]);
+  const writes = [];
+  const connector = createConnector({
+    kvs: { get: async (k) => store.get(k), set: async (k, v) => void store.set(k, v) },
+    graph: { setObjects: async (r) => (writes.push(r), { success: true }) }, register: async () => [], clearing: async () => true,
+  });
+  const demo = { ...drawing, url: 'https://site.test/?catenaDemoDrawing=FP-201-C' };
+  for (const result of [await connector.publish([demo]), await connector.link([demo], 'WO-1')]) assert.match(result.error, /being cleared/);
+  assert.deepEqual([writes.length, store.size], [0, 1]);
+  assert.equal((await connector.publish([drawing])).ok, true);
+});
+
 test('refused: unknown events, writes before Connect, rejected objects, unreadable register', async () => {
   const { connector, writes } = setup({ success: true, results: { rejected: [{}] } });
   assert.equal((await connector.onConnectionChange({ action: 'OTHER', connectionId: 'c1' })).success, false);

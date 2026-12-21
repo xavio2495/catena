@@ -33,7 +33,7 @@ async function site() {
       },
     }),
   };
-  const store = createStore(sqliteSql());
+  const store = createStore(sqliteSql(), () => 1);
   const now = () => new Date('2026-12-22T09:00:00Z');
   const gaps = [];
   for (const [id, key] of [['1', 'WO-31'], ['2', 'HR-9']]) {

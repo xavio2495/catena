@@ -14,17 +14,11 @@ export async function saveAsset(store, asset) {
   await store.save('asset', assetId(asset.key), asset, stored?.version ?? 0);
 }
 
-// Whether the store holds exactly this asset, not one the site changed.
-export async function holdsAsset(store, asset) {
-  return JSON.stringify((await store.get('asset', assetId(asset.key)))?.body) === JSON.stringify(asset);
-}
-
-// Removes the asset only if it is still exactly this one. Returns whether it did.
-export async function removeAsset(store, asset) {
-  const stored = await store.get('asset', assetId(asset.key));
-  if (!stored || JSON.stringify(stored.body) !== JSON.stringify(asset)) return false;
-  await store.remove('asset', assetId(asset.key), stored.version);
-  return true;
+// Returns whether there was one to remove.
+export async function removeAsset(store, key) {
+  const stored = await store.get('asset', assetId(key));
+  if (stored) await store.remove('asset', assetId(key), stored.version);
+  return Boolean(stored);
 }
 
 export async function findAsset(store, key) {

@@ -24,6 +24,14 @@ export class ConflictError extends Error {
   }
 }
 
+// Clearing demo data holds a record before it deletes anything that belongs to it.
+export class HeldError extends ConflictError {
+  constructor() {
+    super();
+    this.message = 'This record is being cleared with the demo data.';
+  }
+}
+
 // Its message is written for users. The database's own error text is never shown, only its name and code are logged.
 export class StorageError extends Error {
   constructor() {
@@ -39,7 +47,9 @@ function checkKey(kind, id) {
 
 // One row per document: Forge SQL runs one query per statement, so a change spread over rows could half-apply.
 // The version check stops two people from overwriting each other.
-export function createStore(sql) {
+// A new document starts at the time in seconds, not at 1: a screen that still shows a removed record can then
+// never match the version of a new one with the same id. shortcut: fits the column until 2038.
+export function createStore(sql, firstVersion = () => Math.floor(Date.now() / 1000)) {
   async function run(query, ...params) {
     try {
       return (await sql.prepare(query).bindParams(...params).execute()).rows;
@@ -58,18 +68,20 @@ export function createStore(sql) {
   // expectedVersion is 0 for a new document, otherwise the version that was read.
   async function save(kind, id, body, expectedVersion) {
     checkKey(kind, id);
-    if (!Number.isInteger(expectedVersion) || expectedVersion < 0) throw new TypeError('Invalid document version');
+    if (!Number.isInteger(expectedVersion)) throw new TypeError('Invalid document version');
+    if (expectedVersion < 0) throw new HeldError();
     if (body === null || typeof body !== 'object') throw new TypeError('Invalid document body');
     const text = JSON.stringify(body);
     if (Buffer.byteLength(text) > MAX_BYTES) throw new RangeError('This record is too large to store');
     if (expectedVersion === 0) {
+      const first = firstVersion();
       try {
-        await run('INSERT INTO documents (kind, id, version, body) VALUES (?, ?, 1, ?)', kind, id, text);
+        await run('INSERT INTO documents (kind, id, version, body) VALUES (?, ?, ?, ?)', kind, id, first, text);
       } catch (error) {
         if (await get(kind, id)) throw new ConflictError();
         throw error;
       }
-      return 1;
+      return first;
     }
     const result = await run(
       'UPDATE documents SET body = ?, version = version + 1 WHERE kind = ? AND id = ? AND version = ?',
@@ -116,13 +128,23 @@ export function createStore(sql) {
     return { items, truncated: true };
   }
 
+  // A held document has a negative version, so nobody can save over it. Calling this again with that version
+  // releases it. Returns the new version.
+  async function hold(kind, id, version) {
+    checkKey(kind, id);
+    if (!Number.isInteger(version) || version === 0) throw new TypeError('Invalid document version');
+    const result = await run('UPDATE documents SET version = ? WHERE kind = ? AND id = ? AND version = ?', -version, kind, id, version);
+    if (result.affectedRows !== 1) throw new ConflictError();
+    return -version;
+  }
+
   // Only the version that was read is removed, so a change made since is never lost.
   async function remove(kind, id, version) {
     checkKey(kind, id);
-    if (!Number.isInteger(version) || version < 1) throw new TypeError('Invalid document version');
+    if (!Number.isInteger(version) || version === 0) throw new TypeError('Invalid document version');
     const result = await run('DELETE FROM documents WHERE kind = ? AND id = ? AND version = ?', kind, id, version);
     if (result.affectedRows !== 1) throw new ConflictError();
   }
 
-  return { get, save, list, remove };
+  return { get, save, list, hold, remove };
 }
