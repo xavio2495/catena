@@ -6,7 +6,7 @@ import {
 } from './sources.js';
 import { needsConsent } from '../errors.js';
 import { ConflictError } from '../storage/documents.js';
-import { keysOf } from '../workOrder.js';
+import { keysOf, moveWindow } from '../workOrder.js';
 import { createIssueAccess } from './access.js';
 
 const UNCHECKED = 'Catena could not check this pack, so release is refused. Open the pack panel and try again.';
@@ -179,6 +179,8 @@ export function createPackHandlers({
       const drawings = doc.details?.assetKey === details.assetKey ? doc.drawings : {};
       const next = { ...doc, drawings, details: { ...details, updatedAt: unchanged ? updatedAt : now().toISOString() }, snapshot: null };
       const saved = await store.save('pack', who.issueId, next, version);
+      // Also when nothing changed, so saving again repairs a record that was missed.
+      await moveWindow(store, who.issueId, who.issueKey, details);
       return assemble(who, next, saved);
     },
 

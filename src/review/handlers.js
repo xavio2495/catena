@@ -6,7 +6,7 @@ import { CLOSURES, GAP_TYPES, escalate, evaluate, openGap } from '../gaps/gaps.j
 import { ConflictError } from '../storage/documents.js';
 import { openAsBuilt } from '../updates/asBuilt.js';
 import { localDate } from '../rules/time.js';
-import { accept, decide, decisionFor, returnForRevision } from './review.js';
+import { accept, allowUploads, decide, decisionFor, returnForRevision, uploadsUsedUp } from './review.js';
 import { retireTag } from './retire.js';
 import { createNotifier } from '../gaps/notify.js';
 
@@ -90,6 +90,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       }
       record = {
         version: found.version, status: body.status, outcome: body.outcome, revision: body.revision ?? 1,
+        uploadsUsedUp: uploadsUsedUp(body),
         items, checks: (body.result?.checks ?? []).filter((c) => c.itemId === null),
       };
     }
@@ -255,7 +256,9 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     decide: change((p, who) => onRecord(who, p.version, (record) =>
       decide(record, recipeFor(record), p, { accountId: who.accountId, at: at(), demoMode }))),
 
-    returnRevision: change((p, who) => onRecord(who, p.version, (record) => returnForRevision(record, at()))),
+    returnRevision: change((p, who) => onRecord(who, p.version, (record) => returnForRevision(record, at(), who.accountId))),
+
+    allowUploads: change((p, who) => onRecord(who, p.version, (record) => allowUploads(record, who.accountId))),
 
     // Safe to repeat: if closing a gap failed the first time, pressing it again finishes the job.
     close: change(async (p, who) => {

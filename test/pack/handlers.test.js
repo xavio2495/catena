@@ -403,3 +403,27 @@ test('two people opening a pack at once both get it, and an edit is never retrie
   assert.equal(saves, 3);
   s.store.save = save;
 });
+
+test('a changed window reaches the open field record, survives a save made at the same time, and leaves an accepted one alone', async () => {
+  const s = await site();
+  await s.assembled();
+  const longer = { ...details, end: '2026-12-22 18:00' };
+  const window = { start: '2026-12-22T10:00:00.000Z', end: '2026-12-22T16:00:00.000Z' };
+  await s.store.save('evidence', 'WO-31', { issueId: '10031', status: 'checking', window, timeZone: 'Europe/London', claims: {} }, 0);
+  const save = s.store.save;
+  let raced = false;
+  s.store.save = async (kind, id, body, version) => {
+    if (kind === 'evidence' && !raced) {
+      raced = true;
+      const found = await s.store.get(kind, id);
+      await save(kind, id, { ...found.body, status: 'submitted', claims: { attest: { text: 'kept' } } }, found.version);
+    }
+    return save(kind, id, body, version);
+  };
+  await s.handlers.saveDetails({ payload: longer, context });
+  let { body, version } = await s.store.get('evidence', 'WO-31');
+  assert.deepEqual([body.window.end, body.status, body.claims.attest.text], ['2026-12-22T18:00:00.000Z', 'submitted', 'kept']);
+  await save('evidence', 'WO-31', { ...body, status: 'accepted' }, version);
+  await s.assembled();
+  assert.equal((await s.store.get('evidence', 'WO-31')).body.window.end, '2026-12-22T18:00:00.000Z');
+});

@@ -93,7 +93,7 @@ export const Contractors = ({ call, overview, refresh }) => {
   return (
     <Stack space="space.100">
       <Heading size="medium">Contractors</Heading>
-      <Text>Kept in this app only, never in the Teamwork Graph. A field record that is already open keeps the details it was opened with.</Text>
+      <Text>Kept in this app only, never in the Teamwork Graph. Each evidence check uses the certificates as they are here now. The people and accounts on a field record that is already open stay as they were.</Text>
       {form ? null : problem}
       {data && !data.people.length ? <Text>None recorded.</Text> : null}
       {data?.people.map((p) => (

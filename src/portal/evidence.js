@@ -2,7 +2,8 @@
 // depends on (bytes, hashes, tag, times, who) is taken or recomputed here.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { UserError } from '../errors.js';
-import { FILE_KINDS, MAX_BYTES, isRequestKey, sha256, uploadRequest } from './checks.js';
+import { ConflictError } from '../storage/documents.js';
+import { FILE_KINDS, MAX_BYTES, MAX_UPLOADS, isRequestKey, sha256, uploadRequest } from './checks.js';
 import { REFUSED, createAccess } from './access.js';
 import { readPhoto } from './image.js';
 import { findRecord } from '../workOrder.js';
@@ -16,8 +17,6 @@ const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 export const newNonce = () => Array.from(randomBytes(10), (b) => ALPHABET[b & 31]).join('');
 
 const STUCK_AFTER_MS = 15 * 60_000;
-// Far above what retakes need, and still a ceiling on what one record can store.
-export const MAX_UPLOADS = 50;
 
 // What a person may type for each kind of item, and the longest value kept while they are still typing.
 const TYPED = {
@@ -28,6 +27,10 @@ const TYPED = {
 };
 // Both parts come from the signed-in context, so a draft can only reach the person who typed it.
 const draftKey = (recordId, accountId) => `draft:${recordId}:${accountId}`;
+
+// The contractor behind an account, as fixed on this record. Older claims hold the account id itself. It is
+// never looked up in today's links: that account may belong to someone else by now.
+const personOf = (record, id) => record.people.find((p) => p.id === id)?.personId ?? id;
 
 const text = (v, max, what) => {
   if (typeof v !== 'string' || !v.trim() || v.length > max) throw new UserError(`${what} is missing or too long`);
@@ -135,7 +138,9 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
         window: record.window,
         timeZone: record.timeZone,
         limit: limitFor(record, gap),
+        // Check texts and decisions can name people and certificates, so only the people on the record get them.
         items: recipeFor(record).map((def) => {
+          if (!named) return { id: def.id, kind: def.kind, label: def.label, required: def.required !== false, problems: [] };
           const problems = checks.filter((c) => c.itemId === def.id);
           return {
             ...def,
@@ -145,7 +150,7 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
             problems,
           };
         }),
-        problems: checks.filter((c) => c.itemId === null),
+        problems: named ? checks.filter((c) => c.itemId === null) : [],
       };
     },
 
@@ -204,7 +209,7 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
       }
       const grants = record.grants ?? 0;
       if (grants >= MAX_UPLOADS) {
-        throw new UserError(`This work order has reached its limit of ${MAX_UPLOADS} uploads. Ask the coordinator.`);
+        throw new UserError(`This work order has used its ${MAX_UPLOADS} uploads. Ask the reviewer to choose "Allow more uploads" on the work order, then try again.`);
       }
       const file = uploadRequest(payload);
       await store.save('evidence', id, { ...record, grants: grants + 1 }, stored.version);
@@ -258,7 +263,7 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
             number: text(item.certificate.number, 64, 'certificate number'),
             issuer: text(item.certificate.issuer, 100, 'certificate issuer'),
             expires: item.certificate.expires,
-            personId: accountId,
+            personId: personOf(record, accountId),
           };
         } else if (def.kind === 'marked-up-drawing') {
           claim.drawingNumber = text(item.drawingNumber, 50, 'drawing number');
@@ -303,18 +308,33 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
     const all = await store.list('evidence');
     if (all.truncated) throw new Error('too many records to check reuse');
     const others = all.items.filter((r) => r.id !== requestKey).map((r) => r.body);
+    // A drawing shows no tag, so it counts while its claim stands: not once a check or a reviewer rejected it,
+    // or a wrong upload would block the record the drawing belongs to.
+    const drawings = others.flatMap((r) => Object.values(r.claims)
+      .filter((c) => c.sha256 && recipeFor(r).find((d) => d.id === c.itemId)?.kind === 'marked-up-drawing'
+        && !r.result?.checks?.some((x) => x.itemId === c.itemId && x.level === 'reject'))
+      .map((c) => ({ recordId: r.recordId, sha256: c.sha256 })));
     return {
-      // shortcut: two records checked at the same moment can both miss each other's photo.
-      photos: [...history, ...others.flatMap((r) => r.seenPhotos.map((p) => ({ recordId: r.recordId, ...p })))],
+      // shortcut: two records checked at the same moment can both miss each other's file.
+      photos: [...history, ...drawings, ...others.flatMap((r) => r.seenPhotos.map((p) => ({ recordId: r.recordId, ...p })))],
       certificates: others.flatMap((r) => Object.values(r.claims).filter((c) => c.certificate)
         .map((c) => ({
-          number: c.certificate.number, personId: c.certificate.personId, assetKey: r.assetKey,
+          number: c.certificate.number, personId: personOf(r, c.certificate.personId), assetKey: r.assetKey,
           accepted: r.decisions.some((d) => d.itemId === c.itemId && d.decision === 'accept'),
         }))),
     };
   }
 
-  async function run(requestKey, record) {
+  // Certificates are read as they are now; who is on the record, and with which account, was fixed when it was opened.
+  async function peopleNow(record) {
+    const catalogue = (await store.get('people', 'main'))?.body.people ?? [];
+    return record.people.map((p) => {
+      const now = catalogue.find((c) => (p.personId ? c.id === p.personId : c.accountId === p.id));
+      return { ...p, certificates: now?.certificates ?? [], removed: !now };
+    });
+  }
+
+  async function readClaims(record) {
     const recipe = recipeFor(record);
     const claims = {};
     const problems = [];
@@ -328,7 +348,13 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
         }
         claims[itemId] = { ...claim, ...facts };
       } else claims[itemId] = claim;
+      const { certificate } = claims[itemId];
+      if (certificate) claims[itemId] = { ...claims[itemId], certificate: { ...certificate, personId: personOf(record, certificate.personId) } };
     }
+    return { claims, problems };
+  }
+
+  async function judge(requestKey, record, { claims, problems }) {
     const result = checkProof({
       recordId: record.recordId,
       assetKey: record.assetKey,
@@ -337,7 +363,7 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
       timeZone: record.timeZone,
       tag: { ...record.tag, retired: record.retired },
       submitterId: record.submitterId,
-      people: record.people,
+      people: await peopleNow(record),
       // A camera's real time cannot be compared with demo time, so it is left out then.
       items: Object.values(claims).map(({ exifTime, ...c }) => (c.demoTime ? c : { ...c, exifTime })),
       previous: record.decisions,
@@ -362,19 +388,30 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
   // The async consumer. A failure is recorded so the person can send again.
   async function check(requestKey) {
     if (!isRequestKey(requestKey)) return;
-    const stored = await store.get('evidence', requestKey);
-    if (stored?.body.status !== 'checking') return;
-    let outcome;
-    try {
-      outcome = await run(requestKey, stored.body);
-    } catch (error) {
-      console.error('evidence check failed', error?.name);
-      outcome = {
-        status: 'rejected',
-        result: { verdict: 'reject', at: now(), checks: [{ code: 'C1', level: 'reject', itemId: null, text: 'The check could not run. Send it again.' }] },
-      };
+    let stored = await store.get('evidence', requestKey);
+    const sentAt = stored?.body.checkingAt;
+    let read;
+    // The work window can change while this runs. Then the same files are judged again on the new window.
+    for (let tries = 5; stored?.body.status === 'checking' && stored.body.checkingAt === sentAt; tries--) {
+      let outcome;
+      try {
+        read ??= await readClaims(stored.body);
+        outcome = await judge(requestKey, stored.body, read);
+      } catch (error) {
+        console.error('evidence check failed', error?.name);
+        outcome = {
+          status: 'rejected',
+          result: { verdict: 'reject', at: now(), checks: [{ code: 'C1', level: 'reject', itemId: null, text: 'The check could not run. Send it again.' }] },
+        };
+      }
+      try {
+        await store.save('evidence', requestKey, { ...stored.body, ...outcome }, stored.version);
+        return;
+      } catch (error) {
+        if (!(error instanceof ConflictError) || tries <= 1) throw error;
+      }
+      stored = await store.get('evidence', requestKey);
     }
-    await store.save('evidence', requestKey, { ...stored.body, ...outcome }, stored.version);
   }
 
   return { handlers, check };
