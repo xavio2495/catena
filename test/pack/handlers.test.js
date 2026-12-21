@@ -102,6 +102,14 @@ test('a gap, a lapsed certificate or a new procedure version after assembly is r
   assert.equal(relinked.result.verdict, 'pass', texts(relinked));
 });
 
+test('a named person whose record is gone blocks release', async () => {
+  const s = await site();
+  await s.assembled();
+  const { version, body } = await s.store.get('people', 'main');
+  await s.store.save('people', 'main', { people: [body.people[0]] }, version);
+  assert.match((await s.release()).errorMessage, /P-LEE \(record missing\)/);
+});
+
 test('the validator refuses when it cannot read, and when there is no pack', async () => {
   const s = await site();
   assert.equal((await s.release()).result, false);
