@@ -56,7 +56,7 @@ const fill = async (store, n) => {
 };
 
 test('a list reads every page, in order and once each', async () => {
-  for (const n of [0, 199, 200, 201, 501]) {
+  for (const n of [0, 99, 100, 101, 200, 501]) {
     const store = fresh();
     await fill(store, n);
     const { items, truncated } = await store.list('gap');
@@ -112,6 +112,17 @@ test('a row changed after its page was read is read again', async () => {
   assert.equal((await watched.list('gap')).items[0].body.late, true);
 });
 
+test('a row removed and another added between pages is noticed, although the count is the same', async () => {
+  const { store, watched } = changing(async (s, page) => {
+    if (page !== 1) return;
+    await s.remove('gap', 'g00000', 1);
+    await s.save('gap', 'a-new', {}, 0);
+  });
+  await fill(store, 201);
+  const { items, truncated } = await watched.list('gap');
+  assert.deepEqual([items.length, items[0].id, items[1].id, truncated], [201, 'a-new', 'g00001', false]);
+});
+
 test('a list that keeps changing is reported as cut short, never as complete', async () => {
   const { store, watched } = changing(async (s, page) => { await s.save('gap', `a${page}`, {}, 0); });
   await fill(store, 201);
@@ -150,4 +161,16 @@ test('a register too large to store is refused with the limit, and the stored on
   assert.match(result.errors[0], /3012 revisions.*700 KB, about 3,000 revisions/);
   assert.equal(result.loaded, 0);
   assert.deepEqual(await store.get('register', 'main'), before);
+});
+
+test('only the version that was read is removed', async () => {
+  const store = fresh();
+  await store.save('gap', 'g1', { a: 1 }, 0);
+  await store.save('gap', 'g1', { a: 2 }, 1);
+  await assert.rejects(store.remove('gap', 'g1', 1), ConflictError);
+  assert.equal((await store.get('gap', 'g1')).body.a, 2);
+  await assert.rejects(store.remove('gap', 'g1', undefined), TypeError);
+  await store.remove('gap', 'g1', 2);
+  assert.equal(await store.get('gap', 'g1'), null);
+  await assert.rejects(store.remove('gap', 'g1', 2), ConflictError);
 });

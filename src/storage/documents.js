@@ -9,9 +9,9 @@ export const CREATE_DOCUMENTS = `CREATE TABLE IF NOT EXISTS documents (
 const KINDS = new Set(['register', 'asset', 'pack', 'gap', 'update', 'evidence', 'people']);
 // Forge SQL accepts requests up to 1 MiB; this leaves room for the statement and JSON escaping.
 export const MAX_BYTES = 700_000;
-// A query response may hold 4 MiB, so a page has room for 20 KB a row; a full field record is about 4 KB.
-const PAGE = 200;
-// 25 queries at most for one read of a list, inside the 25 seconds a screen or the release check has.
+// A query response may hold 4 MiB, so a page has room for 40 KB a row. A gap open for 30 days with three shifts a day is about 18 KB.
+const PAGE = 100;
+// 51 queries at most for one read of a list, inside the 25 seconds a screen or the release check has.
 const MAX_ROWS = 5000;
 // Keeps the lists a screen reads together well inside the function's memory, whatever the rows hold.
 const MAX_LIST_CHARS = 32_000_000;
@@ -94,11 +94,11 @@ export function createStore(sql) {
     }
   }
 
-  // Rows are never deleted and a version only goes up, so an equal count and version total mean that
-  // nothing was added or changed while the pages were read.
+  // One query for every id and version sees a single moment. If it matches what the pages held, nothing was
+  // added, changed or removed while they were read.
   async function unchanged(kind, items) {
-    const [total] = await run('SELECT COUNT(*) AS n, SUM(version) AS versions FROM documents WHERE kind = ?', kind);
-    return Number(total.n) === items.length && Number(total.versions) === items.reduce((sum, r) => sum + r.version, 0);
+    const rows = await run('SELECT id, version FROM documents WHERE kind = ? ORDER BY id', kind);
+    return rows.length === items.length && rows.every((r, i) => r.id === items[i].id && r.version === items[i].version);
   }
 
   // truncated must be shown to the user or treated as a failure, never ignored. It also covers a list that
@@ -116,5 +116,13 @@ export function createStore(sql) {
     return { items, truncated: true };
   }
 
-  return { get, save, list };
+  // Only the version that was read is removed, so a change made since is never lost.
+  async function remove(kind, id, version) {
+    checkKey(kind, id);
+    if (!Number.isInteger(version) || version < 1) throw new TypeError('Invalid document version');
+    const result = await run('DELETE FROM documents WHERE kind = ? AND id = ? AND version = ?', kind, id, version);
+    if (result.affectedRows !== 1) throw new ConflictError();
+  }
+
+  return { get, save, list, remove };
 }

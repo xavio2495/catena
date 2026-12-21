@@ -68,6 +68,33 @@ export function createConnector({ kvs, graph, register, now = () => new Date() }
     return publish(drawings);
   }
 
+  // Takes drawings out of the graph, then forgets their links. Without a connection the graph holds nothing of ours:
+  // Atlassian removes it when an administrator disconnects.
+  async function remove(drawings) {
+    const connection = await status();
+    const ids = drawings.map(designId);
+    if (connection) {
+      for (let i = 0; i < ids.length; i += BATCH) {
+        const response = await graph.deleteObjectsByExternalId({
+          connectionId: connection.connectionId, objectType: 'atlassian:design', externalIds: ids.slice(i, i + BATCH),
+        });
+        if (!response.success) {
+          console.error('Design delete failed', { error: response.error });
+          return { ok: false, error: 'The graph did not remove the drawings' };
+        }
+      }
+    }
+    for (const id of ids) {
+      for (const issueKey of (await kvs.get(linksKey(id))) ?? []) {
+        const rest = (await linkedTo(issueKey)).filter((other) => other !== id);
+        if (rest.length) await kvs.set(issueKeyOf(issueKey), rest);
+        else await kvs.delete(issueKeyOf(issueKey));
+      }
+      await kvs.delete(linksKey(id));
+    }
+    return { ok: true, connected: Boolean(connection) };
+  }
+
   async function onConnectionChange(request) {
     const { action, connectionId } = request ?? {};
     if (!['CREATED', 'UPDATED', 'DELETED'].includes(action) || !CONNECTION_ID.test(connectionId ?? '')) {
@@ -82,5 +109,5 @@ export function createConnector({ kvs, graph, register, now = () => new Date() }
     return result.ok ? { success: true } : { success: false, message: result.error };
   }
 
-  return { status, linkedTo, publish, publishRegister, link, onConnectionChange };
+  return { status, linkedTo, publish, publishRegister, link, remove, onConnectionChange };
 }

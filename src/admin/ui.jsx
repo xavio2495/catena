@@ -5,6 +5,7 @@ import ForgeReconciler, {
 import { invoke } from '@forge/bridge';
 import { DemoBanner } from '../demo/Banner.jsx';
 import { DrawingLink } from '../demo/DrawingLink.jsx';
+import { ClearDemo } from './ClearDemo.jsx';
 import { Contractors } from './Contractors.jsx';
 import { siteTimes } from '../rules/time.js';
 
@@ -209,6 +210,8 @@ const App = () => {
             <Button isDisabled={busy} onClick={() => run('setClock', { hours: 0 })}>Back to real time</Button>
           </Inline>
           {messageFor('issueDemo', 'setClock')}
+          <Heading size="medium">Clear demo data</Heading>
+          <ClearDemo call={call} isDisabled={notReady} onDone={async () => { await refresh(); await readClock(); }} />
         </Stack>
       ) : null}
 

@@ -102,6 +102,9 @@ modules:
     - key: evidence-consumer
       queue: evidence-checks
       function: evidence-check
+    - key: demo-clear-consumer
+      queue: demo-clear
+      function: demo-clear
   objectStore:
     - key: fos
       storageClass: standard
@@ -127,6 +130,9 @@ modules:
       handler: index.validateRelease
     - key: admin-resolver
       handler: index.admin
+    - key: demo-clear
+      handler: index.clearDemoData
+      timeoutSeconds: 900
     - key: migration-enqueue
       handler: index.enqueueMigration
     - key: migration-run
