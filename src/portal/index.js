@@ -2,14 +2,33 @@ import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import fos from '@forge/object-store';
 import { kvs } from '@forge/kvs';
+import { sql } from '@forge/sql';
+import { Queue } from '@forge/events';
+import fire from '../packs/fire-impairment.json';
+import { loadPack } from '../rules/pack.js';
+import { createStore } from '../storage/documents.js';
 import { createHandlers } from './handlers.js';
+import { createEvidence } from './evidence.js';
 
-const handlers = createHandlers({ api, route, fos, kvs, fetch: (url) => fetch(url) });
+const download = (url) => fetch(url);
+const { pack, errors } = loadPack(fire);
+if (!pack) throw new Error(`invalid pack: ${errors.join('; ')}`);
 
-const resolver = new Resolver();
-for (const name of ['load', 'grantUpload', 'verifyUpload', 'attachmentResult']) {
-  resolver.define(name, handlers[name]);
+const evidence = createEvidence({
+  api, route, fos, pack, fetch: download, store: createStore(sql), queue: new Queue({ key: 'evidence-checks' }),
+});
+const probe = createHandlers({ api, route, fos, kvs, fetch: download });
+
+function resolverFor(handlers) {
+  const resolver = new Resolver();
+  for (const [name, handler] of Object.entries(handlers)) resolver.define(name, handler);
+  return resolver.getDefinitions();
 }
 
-export const portalResolver = resolver.getDefinitions();
-export const onAttachment = handlers.onAttachment;
+export const portalResolver = resolverFor(evidence.handlers);
+export const evidenceConsumer = (event) => evidence.check(event?.body?.requestKey);
+
+export const probeResolver = resolverFor({
+  load: probe.load, grantUpload: probe.grantUpload, verifyUpload: probe.verifyUpload, attachmentResult: probe.attachmentResult,
+});
+export const onAttachment = probe.onAttachment;

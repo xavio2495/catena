@@ -25,3 +25,12 @@ export function uploadRequest(payload) {
   if (checksumType !== 'SHA256' || !/^[A-Za-z0-9+/]{43}=$/.test(checksum ?? '')) throw new Error('bad checksum');
   return { length, checksum, checksumType };
 }
+
+const isPdf = (b) => b.length >= 5 && b.subarray(0, 5).toString('latin1') === '%PDF-';
+
+// What each recipe item kind may upload, judged by the leading bytes.
+export const FILE_KINDS = {
+  'photo-with-tag': (b) => imageType(b),
+  certificate: (b) => (isPdf(b) ? 'application/pdf' : null),
+  'marked-up-drawing': (b) => (isPdf(b) ? 'application/pdf' : imageType(b)),
+};

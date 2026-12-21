@@ -1,0 +1,311 @@
+// Tag and phone evidence. The browser supplies files and typed values; every fact a verdict
+// depends on (bytes, hashes, tag, times, who) is taken or recomputed here.
+import { randomBytes, randomUUID } from 'node:crypto';
+import { FILE_KINDS, MAX_BYTES, isRequestKey, sha256, uploadRequest } from './checks.js';
+import { REFUSED, createAccess } from './access.js';
+import { readPhoto } from './image.js';
+import { checkProof } from '../rules/proof.js';
+import { evaluateGap } from '../rules/limits.js';
+import { instant, isDate, isTimeZone } from '../rules/time.js';
+
+// Crockford base32: 32 symbols, so the low five bits of a random byte pick one without bias.
+const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+export const newNonce = () => Array.from(randomBytes(10), (b) => ALPHABET[b & 31]).join('');
+
+const STUCK_AFTER_MS = 15 * 60_000;
+
+const text = (v, max, what) => {
+  if (typeof v !== 'string' || !v.trim() || v.length > max) throw new Error(`${what} is missing or too long`);
+  return v.trim();
+};
+
+// Called by whatever creates the work order, after it has checked that the user may do so.
+export async function openRecord(store, input) {
+  const { requestKey, assetKey, assetName, outcome, window, timeZone, coordinator, limitText, gapId, people } = input;
+  if (!isRequestKey(requestKey)) throw new Error('invalid request key');
+  if (!(instant(window?.start) < instant(window?.end)) || !isTimeZone(timeZone)) throw new Error('invalid window or time zone');
+  if (!Array.isArray(people) || !people.length || people.some((p) => !p?.id || !p.name || !p.role)) {
+    throw new Error('name at least one person, each with id, name and role');
+  }
+  const body = {
+    recordId: requestKey,
+    assetKey: text(assetKey, 64, 'asset'),
+    assetName: text(assetName ?? assetKey, 200, 'asset name'),
+    outcome: text(outcome, 40, 'outcome'),
+    window: { start: window.start, end: window.end },
+    timeZone,
+    coordinator: text(coordinator, 100, 'coordinator'),
+    limitText: limitText ? text(limitText, 200, 'limit') : null,
+    gapId: gapId ?? null,
+    people,
+    tag: null,
+    retired: [],
+    status: 'open',
+    claims: {},
+    decisions: [],
+    result: null,
+    seenPhotos: [],
+  };
+  await store.save('evidence', requestKey, body, 0);
+}
+
+export function createEvidence({ api, route, fos, store, queue, pack, fetch, now = () => new Date().toISOString() }) {
+  const { authorise, canSee } = createAccess({ api, route });
+  const recipeFor = (record) => (Object.hasOwn(pack.recipes, record.outcome) ? pack.recipes[record.outcome] : []);
+  const accepted = (record) => new Set(record.decisions.filter((d) => d.decision === 'accept').map((d) => d.itemId));
+  const keyPattern = (requestKey) => new RegExp(`^evidence/${requestKey}/[0-9a-f-]{36}$`);
+
+  async function mine(context) {
+    const who = await authorise(context);
+    const stored = await store.get('evidence', who.key);
+    return { ...who, stored };
+  }
+
+  function limitFor(record, gap) {
+    if (!gap) return { text: record.limitText, dueAt: null, state: null };
+    const r = evaluateGap(gap.body, now());
+    const by = r.decidedBy ?? r.next;
+    return { text: r.decidedBy?.text ?? r.limits.find((l) => l.id === by?.id)?.text ?? record.limitText, dueAt: r.next?.dueAt ?? null, state: r.state };
+  }
+
+  // A check may name another record. Show its key only to someone who can open that record.
+  async function redact(checks, accountId, ownKey) {
+    const out = [];
+    for (const c of checks) {
+      const other = /\bon ([A-Z][A-Z0-9_]+-\d+)\./.exec(c.text)?.[1];
+      const hide = (c.code === 'C2' || c.code === 'C3') && other && other !== ownKey && !(await canSee(accountId, other));
+      out.push({ ...c, text: hide ? c.text.replace(other, 'another record') : c.text });
+    }
+    return out;
+  }
+
+  // Review closes a record for good: an accepted one, or one whose tag has been retired.
+  const assertOpen = (record) => {
+    if (record.status === 'accepted' || (record.tag && record.retired.includes(record.tag.nonce))) {
+      throw new Error('This record is closed.');
+    }
+  };
+
+  const stuck = (record) => record.status === 'checking' && instant(now()) - instant(record.checkingAt) > STUCK_AFTER_MS;
+
+  const handlers = {
+    async load({ context }) {
+      const { key, accountId, request, stored } = await mine(context);
+      if (!stored) return { requestKey: key, state: 'none' };
+      const record = stored.body;
+      const gap = record.gapId ? await store.get('gap', record.gapId) : null;
+      const checks = record.status === 'checking' ? [] : await redact(record.result?.checks ?? [], accountId, key);
+      const locked = accepted(record);
+      return {
+        requestKey: key,
+        serviceDeskId: request.serviceDeskId,
+        state: stuck(record) ? 'open' : record.status,
+        named: record.people.some((p) => p.id === accountId),
+        tagPrinted: Boolean(record.tag),
+        assetKey: record.assetKey,
+        assetName: record.assetName,
+        coordinator: record.coordinator,
+        window: record.window,
+        timeZone: record.timeZone,
+        limit: limitFor(record, gap),
+        items: recipeFor(record).map((def) => {
+          const problems = checks.filter((c) => c.itemId === def.id);
+          return {
+            ...def,
+            required: def.required !== false,
+            locked: locked.has(def.id),
+            kept: Boolean(record.claims[def.id]) && !problems.some((c) => c.level === 'reject'),
+            problems,
+          };
+        }),
+        problems: checks.filter((c) => c.itemId === null),
+      };
+    },
+
+    // The nonce is made once; reprinting a tag keeps it, so photos already taken stay valid.
+    async printTag({ context }) {
+      const { key, request, stored } = await mine(context);
+      if (!stored) throw new Error('No work pack is open for this request.');
+      let record = stored.body;
+      assertOpen(record);
+      if (!record.tag) {
+        record = { ...record, tag: { nonce: newNonce(), printedAt: now() } };
+        await store.save('evidence', key, record, stored.version);
+      }
+      const gap = record.gapId ? await store.get('gap', record.gapId) : null;
+      return {
+        nonce: record.tag.nonce,
+        requestKey: key,
+        serviceDeskId: request.serviceDeskId,
+        assetKey: record.assetKey,
+        assetName: record.assetName,
+        coordinator: record.coordinator,
+        limit: limitFor(record, gap).text,
+      };
+    },
+
+    async grantUpload({ payload, context }) {
+      const { key, accountId, stored } = await mine(context);
+      if (!stored?.body.people.some((p) => p.id === accountId)) throw new Error(REFUSED);
+      assertOpen(stored.body);
+      const file = uploadRequest(payload);
+      const objectKey = `evidence/${key}/${randomUUID()}`;
+      // shortcut: files uploaded but never submitted stay stored; sweep them when storage use matters.
+      const options = { ...file, overwrite: false };
+      const { url } = await fos.createUploadUrl({ key: objectKey, ...options });
+      return { [url]: { key: objectKey, ...options } };
+    },
+
+    async submit({ payload, context }) {
+      const { key, accountId, stored } = await mine(context);
+      if (!stored?.body.people.some((p) => p.id === accountId)) throw new Error(REFUSED);
+      const record = stored.body;
+      assertOpen(record);
+      if (!record.tag) throw new Error('Print the tag first.');
+      if (record.status === 'submitted') throw new Error('Already submitted and waiting for review.');
+      if (record.status === 'checking' && !stuck(record)) throw new Error('The last submission is still being checked.');
+
+      const recipe = recipeFor(record);
+      const items = payload?.items;
+      if (!Array.isArray(items) || !items.length || items.length > recipe.length) throw new Error('invalid submission');
+      const at = now();
+      const locked = accepted(record);
+      const claims = { ...record.claims };
+      const sent = new Set();
+      for (const item of items) {
+        const def = recipe.find((r) => r.id === item?.itemId);
+        if (!def || sent.has(def.id)) throw new Error('invalid submission');
+        sent.add(def.id);
+        if (locked.has(def.id)) throw new Error(`${def.label} was accepted and is locked.`);
+        const claim = { itemId: def.id, receivedAt: at };
+        if (Object.hasOwn(FILE_KINDS, def.kind)) {
+          if (typeof item.objectKey !== 'string' || !keyPattern(key).test(item.objectKey)) throw new Error(REFUSED);
+          claim.objectKey = item.objectKey;
+        }
+        if (def.kind === 'reading') {
+          claim.value = text(String(item.value ?? ''), 20, def.label);
+          claim.unit = text(item.unit, 20, 'unit');
+        } else if (def.kind === 'attestation') {
+          Object.assign(claim, { text: text(item.text, 500, def.label), by: accountId, at });
+        } else if (def.kind === 'certificate') {
+          if (!isDate(item.certificate?.expires)) throw new Error('certificate expiry date is missing');
+          claim.certificate = {
+            number: text(item.certificate.number, 64, 'certificate number'),
+            issuer: text(item.certificate.issuer, 100, 'certificate issuer'),
+            expires: item.certificate.expires,
+            personId: accountId,
+          };
+        } else if (def.kind === 'marked-up-drawing') {
+          claim.drawingNumber = text(item.drawingNumber, 50, 'drawing number');
+          claim.revision = text(item.revision, 20, 'revision');
+        }
+        claims[def.id] = claim;
+      }
+      await store.save('evidence', key, { ...record, claims, submitterId: accountId, status: 'checking', checkingAt: at }, stored.version);
+      await queue.push({ body: { requestKey: key } });
+      return { state: 'checking' };
+    },
+  };
+
+  // Downloads one file at a time and keeps only what was derived from it.
+  async function inspect(claim, kind) {
+    const meta = await fos.get(claim.objectKey);
+    if (!meta) return { problem: 'The file did not arrive. Upload it again.' };
+    if (meta.size > MAX_BYTES) {
+      await fos.delete(claim.objectKey);
+      return { problem: 'The file is too large.' };
+    }
+    const { url } = await fos.createDownloadUrl(claim.objectKey);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`download failed with ${res.status}`);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (!FILE_KINDS[kind](bytes)) {
+      await fos.delete(claim.objectKey);
+      return { problem: kind === 'certificate' ? 'The certificate must be a PDF.' : 'The file must be a JPEG or PNG photo.' };
+    }
+    const facts = { sha256: Buffer.from(sha256(bytes), 'base64').toString('hex') };
+    if (kind !== 'photo-with-tag') return facts;
+    try {
+      return { ...facts, ...readPhoto(bytes) };
+    } catch {
+      return { problem: 'The photo could not be read. Take it again.' };
+    }
+  }
+
+  // What other records have already used. A partial list would let a reuse through, so it fails instead.
+  async function seenElsewhere(requestKey) {
+    const all = await store.list('evidence');
+    if (all.truncated) throw new Error('too many records to check reuse');
+    const others = all.items.filter((r) => r.id !== requestKey).map((r) => r.body);
+    return {
+      // shortcut: two records checked at the same moment can both miss each other's photo.
+      photos: others.flatMap((r) => r.seenPhotos.map((p) => ({ recordId: r.recordId, ...p }))),
+      certificates: others.flatMap((r) => Object.values(r.claims).filter((c) => c.certificate)
+        .map((c) => ({ number: c.certificate.number, personId: c.certificate.personId, assetKey: r.assetKey }))),
+    };
+  }
+
+  async function run(requestKey, record) {
+    const recipe = recipeFor(record);
+    const claims = {};
+    const problems = [];
+    for (const [itemId, claim] of Object.entries(record.claims)) {
+      const kind = recipe.find((r) => r.id === itemId)?.kind;
+      if (claim.objectKey && !claim.sha256) {
+        const { problem, ...facts } = await inspect(claim, kind);
+        if (problem) {
+          problems.push({ code: 'C1', level: 'reject', itemId, text: problem });
+          continue;
+        }
+        claims[itemId] = { ...claim, ...facts };
+      } else claims[itemId] = claim;
+    }
+    const result = checkProof({
+      recordId: record.recordId,
+      assetKey: record.assetKey,
+      outcome: record.outcome,
+      window: record.window,
+      timeZone: record.timeZone,
+      tag: { ...record.tag, retired: record.retired },
+      submitterId: record.submitterId,
+      people: record.people,
+      items: Object.values(claims),
+      previous: record.decisions,
+      seen: await seenElsewhere(requestKey),
+    }, pack);
+    const checks = [...problems, ...result.checks];
+    const verdict = checks.some((c) => c.level === 'reject') ? 'reject' : result.verdict;
+    // Only a photo showing this record's own tag counts as used here, so a wrong upload
+    // does not later block the record the photo belongs to.
+    const known = new Set(record.seenPhotos.map((p) => p.sha256));
+    const used = Object.values(claims)
+      .filter((c) => c.tagNonce && c.tagNonce === record.tag.nonce && !known.has(c.sha256))
+      .map((c) => ({ sha256: c.sha256, dhash: c.dhash }));
+    return {
+      claims,
+      seenPhotos: [...record.seenPhotos, ...used],
+      status: result.canSubmit && verdict !== 'reject' ? 'submitted' : 'rejected',
+      result: { verdict, checks, at: now() },
+    };
+  }
+
+  // The async consumer. A failure is recorded so the person can send again.
+  async function check(requestKey) {
+    if (!isRequestKey(requestKey)) return;
+    const stored = await store.get('evidence', requestKey);
+    if (stored?.body.status !== 'checking') return;
+    let outcome;
+    try {
+      outcome = await run(requestKey, stored.body);
+    } catch (error) {
+      console.error('evidence check failed', error?.name);
+      outcome = {
+        status: 'rejected',
+        result: { verdict: 'reject', at: now(), checks: [{ code: 'C1', level: 'reject', itemId: null, text: 'The check could not run. Send it again.' }] },
+      };
+    }
+    await store.save('evidence', requestKey, { ...stored.body, ...outcome }, stored.version);
+  }
+
+  return { handlers, check };
+}

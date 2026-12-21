@@ -1,35 +1,16 @@
-// Resolver and trigger logic with the Forge clients passed in, so refusals can be tested.
+// The phone probe: resolver and trigger logic with the Forge clients passed in, so refusals can be tested.
 import { randomUUID } from 'node:crypto';
-import { MAX_BYTES, imageType, isRequestKey, sha256, uploadRequest } from './checks.js';
-
-const REFUSED = 'not your request';
+import { MAX_BYTES, imageType, sha256, uploadRequest } from './checks.js';
+import { REFUSED, createAccess } from './access.js';
 
 export function createHandlers({ api, route, fos, kvs, fetch }) {
-  const requestPath = (key) => route`/rest/servicedeskapi/request/${key}`;
-
-  // Every resolver starts here. The account comes from the signed Forge context; the request key
-  // is only trusted after the product confirms this account may see that request.
-  async function authorise(context) {
-    const accountId = context?.accountId;
-    const key = context?.extension?.request?.key;
-    if (!accountId || !isRequestKey(key)) throw new Error(REFUSED);
-
-    let res = await api.asUser().requestJira(requestPath(key));
-    let viaApp = false;
-    if (res.status === 401) {
-      // Unverified portal accounts cannot act as themselves; fall back to "is the reporter".
-      res = await api.asApp().requestJira(requestPath(key));
-      viaApp = true;
-    }
-    if (!res.ok) throw new Error(REFUSED);
-    const request = await res.json();
-    if (viaApp && request.reporter?.accountId !== accountId) throw new Error(REFUSED);
-    return { accountId, key, request, viaApp };
-  }
+  const { authorise } = createAccess({ api, route });
 
   return {
     async load({ context }) {
       const { key, request, viaApp } = await authorise(context);
+      // The attachment trigger only ever reads attachments of requests marked as ours.
+      await kvs.set(`own:${request.issueId}`, true);
       return {
         requestKey: key,
         serviceDeskId: request.serviceDeskId,
@@ -83,6 +64,7 @@ export function createHandlers({ api, route, fos, kvs, fetch }) {
     async onAttachment(event) {
       const { id, issueId, size, author } = event?.attachment ?? {};
       if (!/^\d+$/.test(id ?? '') || !/^\d+$/.test(issueId ?? '') || !author?.accountId) return;
+      if (!(await kvs.get(`own:${issueId}`))) return;
       const record = { attachmentId: id, at: new Date().toISOString() };
       if (!(Number(size) <= MAX_BYTES)) {
         record.error = 'too large, not read';
