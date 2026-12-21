@@ -5,6 +5,7 @@ import { createAdmin } from '../../src/admin/handlers.js';
 import { findAsset } from '../../src/assets/index.js';
 import { DEMO_REV_D } from '../../src/demo/register.js';
 import { createConnector } from '../../src/graph/connector.js';
+import { pdf } from '../register/pdf.js';
 
 function setup({ writeOk = true, editable = true, noTable = false } = {}) {
   const docs = new Map();
@@ -87,4 +88,18 @@ test('a missing table queues the setup and is never shown as ready', async () =>
   const ready = setup();
   assert.equal((await ready.admin.overview()).settingUp, false);
   assert.equal(ready.queued.length, 0);
+});
+
+test('a PDF is shown for checking, saved only when confirmed', async () => {
+  const { admin } = setup();
+  const file = pdf([[[300, 100, 'DRAWING NO: FP-201'], [300, 80, 'TITLE: Zone 3'], [300, 60, 'REV: E'], [300, 40, 'DATE: 4 Mar 2026']]]);
+  const typed = { url: 'https://example.com/d/e', assetKeys: 'CV-3' };
+  const preview = await admin.previewPdf({ pdf: file.toString('base64'), ...typed });
+  assert.equal(preview.drawing.number, 'FP-201');
+  assert.equal((await admin.overview()).drawings, 0);
+  await admin.upload(preview.csv);
+  assert.equal((await admin.overview()).drawings, 1);
+  const refused = await admin.previewPdf({ pdf: Buffer.from('<html>').toString('base64'), ...typed });
+  assert.equal(refused.drawing, null);
+  assert.equal(refused.csv, null);
 });

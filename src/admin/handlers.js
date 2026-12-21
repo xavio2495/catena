@@ -4,6 +4,7 @@ import { loadDemoPeople } from '../demo/people.js';
 import { DEMO_REGISTER } from '../demo/register.js';
 import { readLinkedDesigns } from '../graph/links.js';
 import { loadRegister } from '../register/loadRegister.js';
+import { readTitleBlock } from '../register/titleBlock.js';
 import { Refused } from './guards.js';
 
 // Every handler here runs only after the caller was confirmed as a Jira administrator.
@@ -56,6 +57,12 @@ export function createAdmin({ store, connector, requestGraph, readIssue, canEdit
     };
   }
 
+  // Reads and saves nothing. The admin confirms by sending the returned CSV through upload, which checks it again.
+  async function previewPdf({ pdf, url, assetKeys }) {
+    const { drawings: read, errors, csv } = await readTitleBlock(Buffer.from(pdf, 'base64'), { url, assetKeys }, today());
+    return { drawing: errors.length ? null : read[0], errors, csv };
+  }
+
   async function loadDemo() {
     // Every demo drawing links to example.com; anything else is a real register and is left untouched.
     if ((await drawings()).some((d) => !d.url.startsWith('https://example.com/'))) {
@@ -86,5 +93,5 @@ export function createAdmin({ store, connector, requestGraph, readIssue, canEdit
     });
   }
 
-  return { overview, loadDemo, upload: load, publish: connector.publishRegister, linkWorkOrder, readWorkOrder };
+  return { overview, loadDemo, upload: load, previewPdf, publish: connector.publishRegister, linkWorkOrder, readWorkOrder };
 }
