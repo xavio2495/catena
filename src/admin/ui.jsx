@@ -21,7 +21,7 @@ function describe({ ok, error, result }) {
   const lines = [];
   if (result.loaded !== undefined) lines.push(`Register saved: ${result.loaded} drawing(s) read.`);
   for (const d of result.superseded ?? []) lines.push(`${d.number} Rev ${d.revision} superseded by Rev ${d.by}.`);
-  for (const item of result.closed ?? []) lines.push(`As-built item closed: ${item.title} (${item.by.number} Rev ${item.by.revision}).`);
+  for (const item of result.closed ?? []) lines.push(`As-built item closed: ${item.title}, by Rev ${item.by.revision}.`);
   if (graph && !graph.ok) return { appearance: 'warning', lines: [...lines, `Graph write failed: ${graph.error}. Use "Write register to graph" to retry.`] };
   if (graph) lines.push(`Written to the graph: ${graph.count} drawing(s).`);
   if (result.note) lines.push(result.note);
