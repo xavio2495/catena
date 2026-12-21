@@ -63,6 +63,52 @@ const Status = ({ overview }) => {
   );
 };
 
+// Pick a PDF, check what was read from it, then save.
+const PdfUpload = ({ busy, setBusy, save }) => {
+  const [url, setUrl] = useState('');
+  const [assetKeys, setAssetKeys] = useState('');
+  const [preview, setPreview] = useState(null);
+  // A changed field makes the shown values out of date.
+  const edit = (set) => (e) => { set(e.target.value); setPreview(null); };
+
+  const read = async (files) => {
+    const file = files?.[0];
+    setPreview(null);
+    if (!file) return;
+    if (file.size > 340_000) return setPreview({ errors: ['The PDF is larger than 340 KB. Add the drawing by CSV instead.'] });
+    if (!url.trim() || !assetKeys.trim()) return setPreview({ errors: ['Enter the URL and asset keys first, then choose the file.'] });
+    setBusy(true);
+    const reply = await call('previewPdf', { pdf: file.data, url: url.trim(), assetKeys: assetKeys.trim() });
+    setPreview(reply.ok ? reply.result : { errors: [reply.error] });
+    setBusy(false);
+  };
+
+  return (
+    <Stack space="space.100">
+      <Heading size="medium">Add one drawing from a PDF</Heading>
+      <Label labelFor="pdf-url">Drawing URL (https)</Label>
+      <Textfield id="pdf-url" value={url} onChange={edit(setUrl)} />
+      <Label labelFor="pdf-assets">Asset keys, separated with ;</Label>
+      <Textfield id="pdf-assets" value={assetKeys} onChange={edit(setAssetKeys)} />
+      <FilePicker label="Drawing PDF" description="One sheet with a text layer, up to 340 KB" onChange={read} />
+      {preview?.errors.length ? <Message appearance="error" lines={['Nothing was saved.', ...preview.errors]} /> : null}
+      {preview?.drawing ? (
+        <Stack space="space.100">
+          <Text>Read from the PDF. Check it before saving:</Text>
+          {[
+            `Number: ${preview.drawing.number}`, `Title: ${preview.drawing.title}`, `Revision: ${preview.drawing.revision}`,
+            `Issued: ${preview.drawing.issuedDate}`, `URL: ${preview.drawing.url}`, `Asset keys: ${preview.drawing.assetKeys.join(', ')}`,
+          ].map((line) => <Text key={line}>{line}</Text>)}
+          <Inline space="space.100">
+            <Button appearance="primary" isDisabled={busy} onClick={() => { save(preview.csv); setPreview(null); }}>Save this drawing</Button>
+            <Button isDisabled={busy} onClick={() => setPreview(null)}>Cancel</Button>
+          </Inline>
+        </Stack>
+      ) : null}
+    </Stack>
+  );
+};
+
 const App = () => {
   const [overview, setOverview] = useState(null);
   const [message, setMessage] = useState(null);
@@ -126,6 +172,7 @@ const App = () => {
         description="Columns: number, title, revision, status, issued date, url, asset keys"
         onChange={upload}
       />
+      <PdfUpload busy={busy} setBusy={setBusy} save={(csv) => run('upload', { csv })} />
       {message ? <Message {...message} /> : null}
 
       {clock.demoMode ? (

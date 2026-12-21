@@ -11,6 +11,10 @@ import { createAdmin } from './handlers.js';
 // The bridge limits a request to 500 KB.
 const isCsv = (value) => typeof value === 'string' && value.length > 0 && value.length <= 400_000;
 
+// Base64 of the PDF; what is left of the 500 KB is for the URL and asset keys.
+const isPdf = (value) => typeof value === 'string' && value.length <= 460_000 && /^[A-Za-z0-9+/]+={0,2}$/.test(value);
+const isText = (value) => typeof value === 'string' && value.length > 0 && value.length <= 2000;
+
 const admin = createAdmin({ store, connector, requestGraph, readIssue, canEdit, setUpDatabase: enqueueMigration, now: clock.now });
 const resolver = new Resolver();
 const define = adminDefine(clock.resolver(resolver));
@@ -23,6 +27,7 @@ define('setClock', { hours: Number.isInteger }, ({ hours }) => clock.move(hours)
 define('overview', {}, () => admin.overview());
 define('loadDemo', {}, () => admin.loadDemo());
 define('upload', { csv: isCsv }, ({ csv }) => admin.upload(csv));
+define('previewPdf', { pdf: isPdf, url: isText, assetKeys: isText }, (payload) => admin.previewPdf(payload));
 define('publish', {}, () => admin.publish());
 define('linkWorkOrder', { issueKey: isIssueKey, assetKey: isAssetKey }, (payload) => admin.linkWorkOrder(payload));
 define('readWorkOrder', { issueKey: isIssueKey }, async (payload, context) => {

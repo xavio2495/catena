@@ -21,7 +21,11 @@ async function site({ demoMode = false, openRecord } = {}) {
   const who = { accountId: 'priya', permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'] };
   const api = {
     asUser: () => ({
-      requestJira: async () => ({ ok: true, json: async () => ({ permissions: Object.fromEntries(who.permissions.map((p) => [p, { havePermission: true }])) }) }),
+      requestJira: async (path) => {
+        // HR-9 is a work order this person cannot browse.
+        const granted = path.includes('issueKey=HR-9') ? [] : who.permissions;
+        return { ok: true, json: async () => ({ permissions: Object.fromEntries(granted.map((p) => [p, { havePermission: true }])) }) };
+      },
     }),
   };
   const store = createStore(sqliteSql());
@@ -177,4 +181,14 @@ test('a person cannot review an item they sent, even after someone else sent a l
   await s.store.save('evidence', 'WO-31', { ...body, claims: claimsNow }, version);
   assert.match((await s.decide('drain-pressure', 'accept')).error, /someone else/);
   assert.equal((await s.decide('valve-photo', 'accept')).error, undefined);
+});
+
+test('a gap from a work order the viewer cannot browse shows only its type, and takes no entries', async () => {
+  const s = await site();
+  await s.openGap();
+  const { id, version, body } = await s.gap();
+  await s.store.save('gap', id, { ...body, workOrderKey: 'HR-9' }, version);
+  const view = await s.call('reviewLoad');
+  assert.deepEqual(view.gaps, [{ type: 'impairment', hidden: true }]);
+  assert.match((await s.call('attest', { gapId: id, limitId: 'fire-watch', answer: 'yes' })).error, /not open/);
 });
