@@ -1,6 +1,8 @@
 import { invoke, view, objectStore } from '@forge/bridge';
 import { decodeQr, tagNonce } from './decode.js';
-import { tagPdf } from './tagPdf.js';
+import { siteTimes } from '../../../src/rules/time.js';
+import { SAMPLE_CERTIFICATE } from '../../../src/demo/people.js';
+import { tagPdf, textPdf } from './tagPdf.js';
 import { samplePixels } from './sample.js';
 import reusedSample from './sample-reused.jpg?inline';
 
@@ -17,7 +19,7 @@ let fields = []; // one per item still to be sent: { def, ready(), payload(files
 let timer = null;
 let demo = { demoMode: false, offsetMs: 0 };
 
-const when = (iso) => new Date(iso).toLocaleString(undefined, { timeZone: data.timeZone, timeZoneName: 'short' });
+const when = (iso) => siteTimes(iso, data.timeZone);
 const span = (ms) => `${Math.floor(ms / 3_600_000)} h ${Math.floor(ms / 60_000) % 60} min`;
 
 function countdown() {
@@ -132,9 +134,28 @@ function fieldFor(def, box) {
   const labels = { number: 'Certificate number', issuer: 'Issuer', expires: 'Expiry date', drawingNumber: 'Drawing number', revision: 'Revision' };
   box.append(labelled(isCert ? 'Certificate (PDF)' : 'Marked-up drawing', file));
   for (const [name, input] of Object.entries(parts)) box.append(labelled(labels[name], input));
+  let sample = null;
+  file.addEventListener('change', () => { sample = null; });
+  if (isCert && demo.demoMode) {
+    const note = el('output');
+    const button = el('button', { type: 'button' }, 'Use sample certificate');
+    button.addEventListener('click', () => {
+      const { type, holder, ...typed } = SAMPLE_CERTIFICATE;
+      const lines = ['SAMPLE certificate, for the demo only', `Holder: ${holder}`, `Type: ${type}`, `Number: ${typed.number}`,
+        `Issuer: ${typed.issuer}`, `Expires: ${typed.expires}`, `Made: ${new Date().toISOString()}`];
+      file.value = '';
+      sample = new File([textPdf(lines)], 'sample-certificate.pdf', { type: 'application/pdf' });
+      for (const [name, input] of Object.entries(parts)) input.value = typed[name];
+      note.textContent = 'Simulated certificate attached.';
+      update();
+    });
+    file.addEventListener('change', () => { note.textContent = ''; });
+    box.append(button, note);
+  }
+  const chosen = () => sample ?? file.files[0];
   return {
-    ready: () => Boolean(file.files[0]) && Object.values(parts).every((i) => value(i) !== ''),
-    file: () => file.files[0],
+    ready: () => Boolean(chosen()) && Object.values(parts).every((i) => value(i) !== ''),
+    file: chosen,
     payload: () => {
       const typed = Object.fromEntries(Object.entries(parts).map(([k, i]) => [k, value(i)]));
       return isCert ? { certificate: typed } : typed;
@@ -148,6 +169,8 @@ function update() {
   const complete = fields.every((f) => f.ready() || f.def.kept || !f.def.required);
   $('submit').disabled = !(complete && filled.length && data.tagPrinted);
 }
+
+const assetLabel = ({ assetName, assetKey }) => (assetName && assetName !== assetKey ? `${assetName} (${assetKey})` : assetKey);
 
 function fact(term, text) {
   if (text) $('facts').append(el('dt', {}, term), el('dd', {}, text));
@@ -170,11 +193,12 @@ function render() {
   if (data.state === 'none') return;
 
   $('facts').replaceChildren();
-  fact('Asset', `${data.assetName} (${data.assetKey})`);
+  fact('Asset', assetLabel(data));
   fact('Owner', data.coordinator);
   fact('Window', `${when(data.window.start)} to ${when(data.window.end)}`);
-  fact('Limit', [data.limit.text, data.limit.dueAt && `due ${when(data.limit.dueAt)}`].filter(Boolean).join(', '));
-  if (data.problems.length) fact('Problems', data.problems.map((p) => p.text).join(' '));
+  const { text: limit, dueAt } = data.limit;
+  fact('Limit', siteTimes(dueAt && !limit?.includes(dueAt) ? [limit, `due ${dueAt}`].filter(Boolean).join(', ') : limit, data.timeZone));
+  if (data.problems.length) fact('Problems', siteTimes(data.problems.map((p) => p.text).join(' '), data.timeZone));
   countdown();
   clearInterval(timer);
   timer = setInterval(countdown, 30_000);
@@ -182,7 +206,7 @@ function render() {
   fields = [];
   $('items').replaceChildren(...data.items.map((def) => {
     const box = el('fieldset', {}, el('legend', {}, `${def.label}${def.required ? '' : ' (optional)'}`));
-    for (const p of def.problems) box.append(el('p', {}, `${p.level === 'reject' ? 'Rejected' : 'Flagged'}: ${p.text}`));
+    for (const p of def.problems) box.append(el('p', { className: p.level }, `${p.level === 'reject' ? 'Rejected' : 'Flagged'}: ${siteTimes(p.text, data.timeZone)}`));
     if (def.locked) box.append(el('p', {}, 'Accepted and locked.'));
     else {
       if (def.kept) box.append(el('p', {}, 'Already sent. Add it again only to replace it.'));
@@ -203,7 +227,7 @@ async function load() {
     $('demo').hidden = !demo.demoMode;
     $('demo').textContent = [
       demo.demoTime ? `Demo mode, demo time ${new Date(demo.demoTime).toLocaleString()}.` : 'Demo mode.',
-      'Simulated: sample photos, and the clock when it has been moved.',
+      'Simulated: sample photos and certificate, and the clock when it has been moved.',
     ].join(' ');
     data = await invoke('load');
     render();
@@ -222,7 +246,7 @@ async function printTag(size) {
     data.tagPrinted = true;
     $('sendMessage').textContent = '';
     update();
-    const pdf = tagPdf(url, [`${tag.assetName} (${tag.assetKey})`, `Work order ${tag.requestKey}`, tag.limit ?? '', `Coordinator: ${tag.coordinator}`], size);
+    const pdf = tagPdf(url, [assetLabel(tag), `Work order ${tag.requestKey}`, siteTimes(tag.limit, data.timeZone), `Coordinator: ${tag.coordinator}`], size);
     const href = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
     el('a', { href, download: `tag-${tag.requestKey}-${size}.pdf` }).click();
     setTimeout(() => URL.revokeObjectURL(href), 60_000);
@@ -255,6 +279,7 @@ async function sendFile(file) {
   return result.key;
 }
 
+$('form').addEventListener('input', update);
 $('form').addEventListener('submit', async (event) => {
   event.preventDefault();
   $('submit').disabled = true;
@@ -281,4 +306,6 @@ $('form').addEventListener('submit', async (event) => {
 
 $('print-a6').addEventListener('click', () => printTag('a6'));
 $('print-a7').addEventListener('click', () => printTag('a7'));
+// Loads the host's design tokens; without them the stylesheet's own colours are used.
+view.theme.enable().catch(() => {});
 load();

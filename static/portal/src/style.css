@@ -1,12 +1,73 @@
-body { font: 16px/1.4 system-ui, sans-serif; margin: 8px; overflow-wrap: anywhere; }
-h1 { font-size: 20px; }
-h2 { font-size: 16px; margin: 16px 0 4px; }
-input, button { font: inherit; min-height: 44px; max-width: 100%; margin: 4px 0; }
-label { display: block; }
+/* Atlassian design tokens, with light-theme fallbacks for when the host theme is not loaded. */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  padding: var(--ds-space-050, 4px);
+  color: var(--ds-text, #292a2e);
+  font: var(--ds-font-body, 400 14px/20px "Atlassian Sans", ui-sans-serif, system-ui, sans-serif);
+  overflow-wrap: anywhere;
+}
+h1, h2 { margin: var(--ds-space-200, 16px) 0 var(--ds-space-100, 8px); font: var(--ds-font-heading-small, 600 16px/20px ui-sans-serif, system-ui, sans-serif); }
+p { margin: 0 0 var(--ds-space-100, 8px); }
 output { display: block; white-space: pre-wrap; }
-#demo { border: 2px dashed; padding: 8px; margin-bottom: 8px; }
-#demo[hidden] { display: none; }
-fieldset { margin: 12px 0; }
-textarea, input[type=text], input[type=number] { font: inherit; width: 100%; box-sizing: border-box; min-height: 44px; }
-dt { font-weight: 600; }
-dd { margin: 0 0 4px; }
+label { display: block; margin-top: var(--ds-space-100, 8px); font-weight: 600; }
+
+dl { margin: var(--ds-space-100, 8px) 0; }
+dt { color: var(--ds-text-subtle, #505258); font: var(--ds-font-body-small, 400 12px/16px ui-sans-serif, system-ui, sans-serif); }
+dd { margin: 0 0 var(--ds-space-100, 8px); }
+
+/* A fieldset is never narrower than its content unless told otherwise. */
+fieldset {
+  min-width: 0;
+  margin: 0 0 var(--ds-space-200, 16px);
+  padding: var(--ds-space-100, 8px);
+  border: 1px solid var(--ds-border, #0b120e24);
+  border-radius: var(--ds-radius-medium, 6px);
+}
+legend { max-width: 100%; padding: 0 var(--ds-space-050, 4px); font-weight: 600; white-space: normal; }
+
+/* 16px text in inputs stops iOS from zooming the page on focus. */
+input, textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin-top: var(--ds-space-050, 4px);
+  padding: var(--ds-space-100, 8px);
+  color: var(--ds-text, #292a2e);
+  background: var(--ds-background-input, #fff);
+  border: 1px solid var(--ds-border-input, #8c8f97);
+  border-radius: var(--ds-radius-small, 4px);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+}
+textarea { min-height: 88px; resize: vertical; }
+input[type=file] { overflow: hidden; font-size: 14px; }
+
+button, input::file-selector-button {
+  color: var(--ds-text, #292a2e);
+  background: var(--ds-background-neutral, #0515240f);
+  border: 0;
+  border-radius: var(--ds-radius-small, 4px);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+input::file-selector-button { margin-right: var(--ds-space-100, 8px); padding: var(--ds-space-050, 4px) var(--ds-space-100, 8px); }
+button { width: 100%; min-height: 44px; margin-top: var(--ds-space-100, 8px); padding: var(--ds-space-100, 8px) var(--ds-space-150, 12px); }
+button:hover { background: var(--ds-background-neutral-hovered, #0b120e24); }
+button[type=submit] { color: var(--ds-text-inverse, #fff); background: var(--ds-background-brand-bold, #1868db); }
+button[type=submit]:hover { background: var(--ds-background-brand-bold-hovered, #1558bc); }
+button:disabled, button:disabled:hover { color: var(--ds-text-disabled, #080f214a); background: var(--ds-background-disabled, #17171708); cursor: not-allowed; }
+:is(button, input, textarea):focus-visible { outline: 2px solid var(--ds-border-focused, #4688ec); outline-offset: 2px; }
+
+.reject { color: var(--ds-text-danger, #ae2e24); }
+.flag { color: var(--ds-text-warning, #9e4c00); }
+#status { font-weight: 600; }
+#demo { margin-bottom: var(--ds-space-100, 8px); padding: var(--ds-space-100, 8px); background: var(--ds-background-discovery, #f8eefe); border-radius: var(--ds-radius-small, 4px); }
+
+@media (min-width: 340px) {
+  button { width: auto; margin-right: var(--ds-space-100, 8px); }
+}

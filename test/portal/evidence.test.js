@@ -7,6 +7,10 @@ import { createStore } from '../../src/storage/documents.js';
 import { loadPack } from '../../src/rules/pack.js';
 import { sqliteSql } from '../storage/sqlite.js';
 import { scene, toJpeg } from './images.js';
+import { DEMO_ASSETS } from '../../src/demo/assets.js';
+import { SAMPLE_CERTIFICATE } from '../../src/demo/people.js';
+import { saveAsset } from '../../src/assets/index.js';
+import { textPdf } from '../../static/portal/src/tagPdf.js';
 import { historyFor } from '../../src/demo/historicPhoto.js';
 
 const { pack } = loadPack(JSON.parse(readFileSync(new URL('../../src/packs/fire-impairment.json', import.meta.url))));
@@ -260,4 +264,27 @@ test('the sample history counts only in demo mode', async () => {
     const view = await w.submit('ana', 'ABC-1', items(w.put('ABC-1', sample)));
     assert.equal(codes(view, 'valve-photo').includes('C2'), demoMode);
   }
+});
+
+test('the panel and the tag show the asset name from the index, or the key when there is none', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana', { assetKey: 'CV-3' });
+  assert.equal((await w.call('load', 'ana', 'ABC-1')).assetName, 'CV-3');
+  await saveAsset(w.store, DEMO_ASSETS.find((a) => a.key === 'CV-3'));
+  assert.equal((await w.call('load', 'ana', 'ABC-1')).assetName, 'Zone 3 control valve');
+  assert.equal((await w.call('printTag', 'ana', 'ABC-1')).assetName, 'Zone 3 control valve');
+});
+
+test('the sample certificate goes through the real upload checks', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana', { outcome: 'replaced' });
+  const { nonce } = await w.call('printTag', 'ana', 'ABC-1');
+  const { number, issuer, expires } = SAMPLE_CERTIFICATE;
+  assert.equal(number, 'SF-20418');
+  const certificate = { itemId: 'valve-certificate', certificate: { number, issuer, expires } };
+  const pdf = Buffer.from(textPdf(['SAMPLE certificate', `Number: ${number}`]));
+  const view = await w.submit('ana', 'ABC-1', [
+    ...items(w.put('ABC-1', toJpeg(scene(1, 1600, 1200, nonce)))), { ...certificate, objectKey: w.put('ABC-1', pdf) },
+  ]);
+  assert.equal(view.state, 'submitted', JSON.stringify(view.items.flatMap((i) => i.problems)));
 });
