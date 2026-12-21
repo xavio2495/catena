@@ -241,7 +241,7 @@ function fact(term, text) {
 }
 
 const STATES = {
-  none: 'No work pack is open for this request.',
+  none: 'No work pack is open for this request yet. Reload this page once the coordinator has opened a field record.',
   open: 'Evidence needed.',
   checking: 'Checking your evidence…',
   submitted: 'Submitted. A reviewer now checks each item.',
@@ -253,7 +253,9 @@ const STATES = {
 function render() {
   $('status').textContent = STATES[data.state] ?? data.state;
   $('header').hidden = data.state === 'none';
-  $('form').hidden = !(data.named && ['open', 'rejected', 'returned'].includes(data.state));
+  const wanted = ['open', 'rejected', 'returned'].includes(data.state);
+  if (wanted && !data.named) $('status').textContent += ' Only the people named on the field record can send it, and you are not one of them.';
+  $('form').hidden = !(data.named && wanted);
   if (data.state === 'none') return;
 
   $('facts').replaceChildren();

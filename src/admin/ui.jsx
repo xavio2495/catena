@@ -25,10 +25,13 @@ function describe({ ok, error, result }) {
   if (result.loaded !== undefined) lines.push(`Register saved: ${result.loaded} drawing(s) read.`);
   for (const d of result.superseded ?? []) lines.push(`${d.number} Rev ${d.revision} superseded by Rev ${d.by}.`);
   for (const item of result.closed ?? []) lines.push(`As-built item closed: ${item.title}, by Rev ${item.by.revision}.`);
+  if (result.note) lines.push(result.note);
   if (graph && !graph.ok) return { appearance: 'warning', lines: [...lines, `Graph write failed: ${graph.error}. Use "Write register to graph" to retry.`] };
   if (graph) lines.push(`Written to the graph: ${graph.count} drawing(s).`);
-  if (result.note) lines.push(result.note);
-  if (result.offsetMs !== undefined) lines.push(result.demoTime ? siteTimes(`Demo time is now ${result.demoTime}.`) : 'The clock is back to real time.');
+  if (result.offsetMs !== undefined) {
+    lines.push(result.demoTime ? siteTimes(`Demo time is now ${result.demoTime}.`) : 'The clock is back to real time.');
+    lines.push('Reload any work order that is already open.');
+  }
   return { appearance: 'success', lines };
 }
 
@@ -45,8 +48,8 @@ const Status = ({ overview }) => {
       <Heading size="medium">Connector status</Heading>
       {connection ? (
         <Stack>
-          <Text>Connected since {connection.connectedAt}</Text>
-          <Text>Last sync: {connection.lastSyncAt ?? 'never'}. Drawings in the graph: {connection.count ?? 0}</Text>
+          <Text>{siteTimes(`Connected since ${connection.connectedAt}`)}</Text>
+          <Text>{siteTimes(`Last sync: ${connection.lastSyncAt ?? 'never'}. Drawings in the graph: ${connection.count ?? 0}`)}</Text>
           {connection.error ? <Text>Last error: {connection.error}</Text> : null}
         </Stack>
       ) : (
@@ -137,7 +140,8 @@ const App = () => {
 
   const run = async (name, payload) => {
     setBusy(true);
-    setMessage(describe(await call(name, payload)));
+    setMessage({ name, appearance: 'information', lines: ['Working...'] });
+    setMessage({ name, ...describe(await call(name, payload)) });
     await refresh();
     if (name === 'setClock') await readClock();
     setBusy(false);
@@ -147,7 +151,7 @@ const App = () => {
     const file = files?.[0];
     if (!file) return;
     if (file.size > 400_000) {
-      setMessage({ appearance: 'error', lines: ['The file is larger than 400 KB.'] });
+      setMessage({ name: 'upload', appearance: 'error', lines: ['The file is larger than 400 KB.'] });
       return;
     }
     const csv = new TextDecoder().decode(Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0)));
@@ -160,6 +164,15 @@ const App = () => {
     setBusy(false);
   };
 
+  const checkAgain = async () => {
+    setBusy(true);
+    await refresh();
+    setBusy(false);
+  };
+  // Each message shows beside the buttons that caused it: the page is too long for one place.
+  const messageFor = (...names) => (names.includes(message?.name) ? <Message {...message} /> : null);
+  const notReady = busy || Boolean(overview?.result?.settingUp);
+
   if (!overview) return <Spinner label="Loading" />;
   return (
     <Stack space="space.200">
@@ -167,16 +180,18 @@ const App = () => {
       {overview.result?.settingUp ? <Message appearance="information" lines={['Setting up the database. This page checks again by itself.']} /> : null}
       {overview.ok ? <Status overview={overview.result} /> : <Message appearance="error" lines={[overview.error]} />}
       <Inline space="space.100">
-        <Button appearance="primary" isDisabled={busy} onClick={() => run('loadDemo')}>Load demo site</Button>
-        <Button isDisabled={busy} onClick={() => run('publish')}>Write register to graph</Button>
+        <Button appearance="primary" isDisabled={notReady} onClick={() => run('loadDemo')}>Load demo site</Button>
+        <Button isDisabled={notReady} onClick={() => run('publish')}>Write register to graph</Button>
+        <Button isDisabled={busy} onClick={checkAgain}>Check again</Button>
       </Inline>
+      {messageFor('loadDemo', 'publish')}
       <FilePicker
         label="Upload a drawing register (CSV)"
         description="Columns: number, title, revision, status, issued date, url, asset keys"
         onChange={upload}
       />
       <PdfUpload busy={busy} setBusy={setBusy} save={(csv) => run('upload', { csv })} />
-      {message ? <Message {...message} /> : null}
+      {messageFor('upload')}
 
       {clock.demoMode ? (
         <Stack space="space.100">
@@ -193,6 +208,7 @@ const App = () => {
             <Button isDisabled={busy} onClick={() => run('setClock', { hours: 168 })}>Forward 7 days</Button>
             <Button isDisabled={busy} onClick={() => run('setClock', { hours: 0 })}>Back to real time</Button>
           </Inline>
+          {messageFor('issueDemo', 'setClock')}
         </Stack>
       ) : null}
 
@@ -207,6 +223,7 @@ const App = () => {
         <Button isDisabled={busy} onClick={() => run('linkWorkOrder', { issueKey: issue, assetKey: assetKey.trim().toUpperCase() })}>Link drawings</Button>
         <Button isDisabled={busy} onClick={readDrawings}>Show linked drawings</Button>
       </Inline>
+      {messageFor('linkWorkOrder')}
       {drawingList && !drawingList.ok ? <Message appearance="error" lines={[drawingList.error]} /> : null}
       {drawingList?.ok ? (
         <Stack space="space.100">

@@ -18,9 +18,11 @@
     "@forge/sql": "^4.0.13",
     "@forge/teamwork-graph": "^5.5.0",
     "jpeg-js": "^0.4.4",
-    "jsqr": "^1.4.0",
     "pngjs": "^7.0.0",
     "react": "^18.3.1",
     "unpdf": "3.1.0"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0"
   }
 }

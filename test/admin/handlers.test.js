@@ -43,6 +43,7 @@ test('demo load, link to CV-3, then Rev D republishes Rev C as superseded', asyn
   await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' });
   const loaded = await admin.loadDemo();
   assert.equal(loaded.published.count, 12);
+  assert.match(loaded.note, /CV-3/);
   assert.equal((await findAsset(store, 'cv-3')).state, 'found');
   assert.equal((await admin.linkWorkOrder({ issueKey: 'WO-31', assetKey: 'cv-3' })).count, 2);
   await admin.upload(DEMO_REV_D);
@@ -129,8 +130,8 @@ test('a fresh site shows what is missing, with the reason for each', async () =>
   const lines = async (options) => Object.fromEntries((await setup(options).admin.overview()).checklist.map((c) => [c.label, c]));
   const refused = await lines({ procedure: { state: 'not-connected', reason: 'Access was refused' } });
   assert.equal(refused['Procedure page found in Confluence'].ok, false);
-  assert.equal(refused['Procedure page found in Confluence'].fix, 'Access was refused');
-  assert.match((await lines({ procedure: { state: 'none' } }))['Procedure page found in Confluence'].fix, /space CATENA/);
+  assert.match(refused['Procedure page found in Confluence'].fix, /^Access was refused .*key CATENA/);
+  assert.match((await lines({ procedure: { state: 'none' } }))['Procedure page found in Confluence'].fix, /space with the key CATENA/);
   assert.equal(refused['Contractor records loaded'].ok, false);
   assert.equal((await lines({ noTable: true }))['Contractor records loaded'].ok, false);
   assert.equal(refused['Workflow validator added'].ok, null);
