@@ -3,6 +3,7 @@ import { isAssetKey } from '../assets/index.js';
 import { connector } from '../graph/app.js';
 import { clock } from '../demo/app.js';
 import { store } from '../storage/app.js';
+import { enqueueMigration } from '../storage/migration.js';
 import { adminDefine, canEdit, readIssue, requestGraph } from './define.js';
 import { isIssueKey } from './guards.js';
 import { createAdmin } from './handlers.js';
@@ -10,7 +11,7 @@ import { createAdmin } from './handlers.js';
 // The bridge limits a request to 500 KB.
 const isCsv = (value) => typeof value === 'string' && value.length > 0 && value.length <= 400_000;
 
-const admin = createAdmin({ store, connector, requestGraph, readIssue, canEdit, now: clock.now });
+const admin = createAdmin({ store, connector, requestGraph, readIssue, canEdit, setUpDatabase: enqueueMigration, now: clock.now });
 const resolver = new Resolver();
 const define = adminDefine(clock.resolver(resolver));
 

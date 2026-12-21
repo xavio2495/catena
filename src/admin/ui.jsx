@@ -53,7 +53,9 @@ const Status = ({ overview }) => {
       <Heading size="medium">Setup checklist</Heading>
       {checklist.map((line) => (
         <Inline key={line.label} space="space.100">
-          <Lozenge appearance={line.ok ? 'success' : 'removed'}>{line.ok ? 'done' : 'to do'}</Lozenge>
+          <Lozenge appearance={line.ok === null ? 'moved' : line.ok ? 'success' : 'removed'}>
+            {line.ok === null ? 'check by hand' : line.ok ? 'done' : 'to do'}
+          </Lozenge>
           <Text>{line.label}{line.fix ? `. ${line.fix}` : ''}</Text>
         </Inline>
       ))}
@@ -77,6 +79,12 @@ const App = () => {
     setClock((c) => ({ demoMode: Boolean(status.demoMode), moves: c.moves + 1 }));
   };
   useEffect(() => { refresh(); readClock(); }, []);
+  // While the database is being created, look again until it is there.
+  useEffect(() => {
+    if (!overview?.result?.settingUp) return undefined;
+    const timer = setTimeout(refresh, 15000);
+    return () => clearTimeout(timer);
+  }, [overview]);
 
   const run = async (name, payload) => {
     setBusy(true);
@@ -107,6 +115,7 @@ const App = () => {
   return (
     <Stack space="space.200">
       <DemoBanner key={clock.moves} simulated={['the demo site data (drawings, assets, people)', 'the clock, when moved']} />
+      {overview.result?.settingUp ? <Message appearance="information" lines={['Setting up the database. This page checks again by itself.']} /> : null}
       {overview.ok ? <Status overview={overview.result} /> : <Message appearance="error" lines={[overview.error]} />}
       <Inline space="space.100">
         <Button appearance="primary" isDisabled={busy} onClick={() => run('loadDemo')}>Load demo site</Button>
