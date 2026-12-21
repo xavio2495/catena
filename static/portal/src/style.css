@@ -5,16 +5,17 @@ body {
   margin: 0;
   padding: var(--ds-space-050, 4px);
   color: var(--ds-text, #292a2e);
-  font: var(--ds-font-body, 400 14px/20px "Atlassian Sans", ui-sans-serif, system-ui, sans-serif);
+  background: var(--ds-surface, #fff);
+  font: var(--ds-font-body, 400 0.875rem/1.25rem "Atlassian Sans", ui-sans-serif, system-ui, sans-serif);
   overflow-wrap: anywhere;
 }
-h1, h2 { margin: var(--ds-space-200, 16px) 0 var(--ds-space-100, 8px); font: var(--ds-font-heading-small, 600 16px/20px ui-sans-serif, system-ui, sans-serif); }
+h1, h2 { margin: var(--ds-space-200, 16px) 0 var(--ds-space-100, 8px); font: var(--ds-font-heading-small, 600 1rem/1.25rem ui-sans-serif, system-ui, sans-serif); }
 p { margin: 0 0 var(--ds-space-100, 8px); }
 output { display: block; white-space: pre-wrap; }
 label { display: block; margin-top: var(--ds-space-100, 8px); font-weight: 600; }
 
 dl { margin: var(--ds-space-100, 8px) 0; }
-dt { color: var(--ds-text-subtle, #505258); font: var(--ds-font-body-small, 400 12px/16px ui-sans-serif, system-ui, sans-serif); }
+dt { color: var(--ds-text-subtle, #505258); font: var(--ds-font-body-small, 400 0.75rem/1rem ui-sans-serif, system-ui, sans-serif); }
 dd { margin: 0 0 var(--ds-space-100, 8px); }
 
 /* A fieldset is never narrower than its content unless told otherwise. */
@@ -27,7 +28,7 @@ fieldset {
 }
 legend { max-width: 100%; padding: 0 var(--ds-space-050, 4px); font-weight: 600; white-space: normal; }
 
-/* 16px text in inputs stops iOS from zooming the page on focus. */
+/* Text of at least 16px in inputs stops iOS from zooming the page on focus. */
 input, textarea {
   display: block;
   width: 100%;
@@ -40,11 +41,11 @@ input, textarea {
   border: 1px solid var(--ds-border-input, #8c8f97);
   border-radius: var(--ds-radius-small, 4px);
   font: inherit;
-  font-size: 16px;
+  font-size: max(16px, 1rem);
   font-weight: 400;
 }
 textarea { min-height: 88px; resize: vertical; }
-input[type=file] { overflow: hidden; font-size: 14px; }
+input[type=file] { overflow: hidden; font-size: 0.875rem; }
 
 button, input::file-selector-button {
   color: var(--ds-text, #292a2e);
@@ -61,7 +62,7 @@ button:hover { background: var(--ds-background-neutral-hovered, #0b120e24); }
 button[type=submit] { color: var(--ds-text-inverse, #fff); background: var(--ds-background-brand-bold, #1868db); }
 button[type=submit]:hover { background: var(--ds-background-brand-bold-hovered, #1558bc); }
 button:disabled, button:disabled:hover { color: var(--ds-text-disabled, #080f214a); background: var(--ds-background-disabled, #17171708); cursor: not-allowed; }
-:is(button, input, textarea):focus-visible { outline: 2px solid var(--ds-border-focused, #4688ec); outline-offset: 2px; }
+:is(button, input, textarea, #status):focus-visible { outline: 2px solid var(--ds-border-focused, #4688ec); outline-offset: 2px; }
 
 .reject { color: var(--ds-text-danger, #ae2e24); }
 .flag { color: var(--ds-text-warning, #9e4c00); }
