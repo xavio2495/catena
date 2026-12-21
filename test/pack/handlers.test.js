@@ -19,6 +19,7 @@ async function site({ demoMode = false, fresh = false, migrated = true, ...extra
     permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'],
     approval: { finalDecision: 'approved', completedDate: { iso8601: '2026-12-22T08:30:00+0000' }, approvers: [{ approverDecision: 'approved', approver: { accountId: 'priya' } }] },
     pageVersion: 4,
+    fail: null, // part of a Jira path that answers 500
     pages: null, // replaces the page list; a function is given who asks
     more: false,
     confluenceStatus: 200,
@@ -27,6 +28,7 @@ async function site({ demoMode = false, fresh = false, migrated = true, ...extra
   const client = (who) => ({
     requestJira: async (path) => {
       asked.push(`${who} ${path}`);
+      if (jira.fail && path.includes(jira.fail)) return reply({}, 500);
       if (path.includes('mypermissions')) {
         return reply({ permissions: Object.fromEntries(jira.permissions.map((p) => [p, { havePermission: true }])) });
       }
@@ -54,8 +56,12 @@ async function site({ demoMode = false, fresh = false, migrated = true, ...extra
   const handlers = createPackHandlers({ api, route, store, pack: fire, demoMode, now: () => new Date(clock.at), checkEvidence: async (id) => { queued.push(id); }, ...extra });
   const open = () => handlers.load({ context });
   const assembled = () => handlers.saveDetails({ payload: details, context });
+  // Saves from a form opened just now.
+  const change = async (payload) => handlers.saveDetails({
+    payload: { ...payload, updatedAt: (await store.get('pack', '10031'))?.body.details?.updatedAt }, context,
+  });
   const release = () => handlers.validate({ issue: { id: '10031', key: 'WO-31' }, user: { accountId: 'priya' } });
-  return { queued, api, jira, store, clock, handlers, open, assembled, release, asked };
+  return { queued, api, jira, store, clock, handlers, open, assembled, change, release, asked };
 }
 
 const texts = (view) => view.result.blocks.map((b) => b.text).join(' | ');
@@ -183,7 +189,7 @@ test('an admin override is recorded, covers only what was shown, and lapses when
   assert.deepEqual(await s.release(), { result: true });
 
   s.clock.at = '2026-12-22T08:45:00Z';
-  await s.handlers.saveDetails({ payload: { ...details, end: '2026-12-22 17:00' }, context });
+  await s.change({ ...details, end: '2026-12-22 17:00' });
   assert.equal((await s.release()).result, false);
 });
 
@@ -421,7 +427,7 @@ test('a changed window reaches the open field record, survives a save made at th
     }
     return save(kind, id, body, version);
   };
-  await s.handlers.saveDetails({ payload: longer, context });
+  await s.change(longer);
   let { body, version } = await s.store.get('evidence', 'WO-31');
   assert.deepEqual([body.window.end, body.status, body.claims.attest.text], ['2026-12-22T18:00:00.000Z', 'checking', 'kept']);
   assert.deepEqual(s.queued, ['WO-31'], 'it was already waiting for review, so it is checked again');
@@ -443,8 +449,81 @@ test('saving the details checks evidence again when the window moved during revi
     await s.assembled();
     const window = { start: '2026-12-22T10:00:00.000Z', end: '2026-12-22T16:00:00.000Z' };
     await s.store.save('evidence', 'WO-31', { issueId: '10031', status, outcome: 'restored', window, timeZone: 'Europe/London', claims: sent }, 0);
-    await s.handlers.saveDetails({ payload, context });
+    await s.change(payload);
     assert.equal((await s.store.get('evidence', 'WO-31')).body.status, after, `${status} ${payload.end}`);
     assert.deepEqual(s.queued, after === 'checking' ? ['WO-31'] : [], `${status} ${payload.end}`);
   }
+});
+
+test('opening the pack makes one permission check, tells whether evidence waits, and shows the verdict when that cannot be read', async () => {
+  const s = await site({ demoStatus: () => ({ demoMode: false }) });
+  assert.equal((await s.open()).evidence, null);
+  await s.assembled();
+  await s.store.save('evidence', 'WO-31', { issueId: '10031', status: 'submitted', claims: {} }, 0);
+  s.asked.length = 0;
+  const view = await s.open();
+  assert.deepEqual([view.evidence, view.demo, view.result.verdict], ['submitted', { demoMode: false }, 'pass']);
+  assert.equal(s.asked.filter((a) => a.includes('mypermissions')).length, 1);
+  assert.equal(s.asked.length, 3, 'permission, reporter and approval');
+
+  const { get } = s.store;
+  s.store.get = async (kind, id) => { if (kind === 'evidence') throw new Error('down'); return get(kind, id); };
+  const partial = await s.open();
+  assert.deepEqual([partial.evidence, partial.result.verdict], ['unknown', 'pass']);
+});
+
+test('nothing is read or written on opening before the permission check has passed', async () => {
+  const s = await site();
+  await s.assembled();
+  s.jira.permissions = [];
+  s.asked.length = 0;
+  const touched = [];
+  for (const name of ['get', 'list', 'save']) s.store[name] = async () => { touched.push(name); };
+  await assert.rejects(s.open(), /permission/);
+  assert.deepEqual([touched, s.asked.length], [[], 1]);
+});
+
+test('a failed read of the approval or the reporter keeps the last snapshot and is never taken for "not approved"', async () => {
+  for (const fail of ['/approval', 'fields=reporter']) {
+    const s = await site();
+    await s.assembled();
+    const before = await s.store.get('pack', '10031');
+    s.jira.fail = fail;
+    const view = await s.open();
+    assert.deepEqual([view.approvalUnread, view.result.verdict], [true, 'pass']);
+    assert.deepEqual(await s.store.get('pack', '10031'), before);
+    assert.deepEqual(await s.release(), { result: true });
+    // Saving the same details again must not lose the approval either.
+    await s.assembled();
+    assert.deepEqual(await s.release(), { result: true });
+  }
+});
+
+test('with no snapshot to fall back on, an unread approval blocks, also in demo mode', async () => {
+  const s = await site({ demoMode: true });
+  s.jira.fail = '/approval';
+  const view = await s.assembled();
+  assert.deepEqual([view.approvalUnread, view.result.verdict], [true, 'blocked']);
+  assert.equal((await s.release()).result, false);
+  s.jira.fail = null;
+  assert.equal((await s.open()).result.verdict, 'pass');
+  assert.deepEqual(await s.release(), { result: true });
+});
+
+test('details changed since the form was opened are not overwritten', async () => {
+  const s = await site();
+  const opened = (await s.assembled()).details.updatedAt;
+  s.clock.at = '2026-12-22T08:31:00Z';
+  const save = (end, updatedAt) => s.handlers.saveDetails({ payload: { ...details, end, updatedAt }, context });
+  assert.equal((await save('2026-12-22 17:00', opened)).details.local.end, '2026-12-22 17:00');
+  assert.match((await save('2026-12-22 18:00', opened)).error, /Someone else saved these details/);
+  assert.match((await save('2026-12-22 18:00', undefined)).error, /Someone else saved these details/);
+  assert.equal((await s.open()).details.local.end, '2026-12-22 17:00');
+});
+
+test('someone who may only look does not get the contractor list', async () => {
+  const s = await site();
+  assert.ok((await s.assembled()).choices.length);
+  s.jira.permissions = ['BROWSE_PROJECTS'];
+  assert.deepEqual((await s.open()).choices, []);
 });
