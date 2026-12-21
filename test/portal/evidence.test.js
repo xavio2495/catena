@@ -272,6 +272,9 @@ test('upload grants stop at the cap with a message', async () => {
   await w.open('ABC-1', 'ana');
   const payload = { allObjectMetadata: [{ length: 10, checksum: `${'a'.repeat(43)}=`, checksumType: 'SHA256' }] };
   for (let i = 0; i < 50; i++) await w.call('grantUpload', 'ana', 'ABC-1', payload);
+  const { files } = (await w.store.get('evidence', 'ABC-1')).body;
+  assert.equal(new Set(files).size, 50, 'the record knows every file it allowed, so clearing can remove them');
+  assert.match(files[0], /^evidence\/ABC-1\//);
   await assert.rejects(w.call('grantUpload', 'ana', 'ABC-1', payload), /used its 50 uploads.*Allow more uploads/);
 });
 
