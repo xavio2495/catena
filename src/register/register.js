@@ -1,3 +1,5 @@
+import { isDate } from '../rules/time.js';
+
 const MAX_CHARS = 1_000_000;
 const MAX_ROWS = 5000;
 const MAX_ERRORS = 50;
@@ -56,11 +58,6 @@ function splitCsv(text) {
   return { records };
 }
 
-export function isDate(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const date = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
-}
 
 function isSafeUrl(value) {
   if (value.length > 2000 || !URL.canParse(value)) return false;

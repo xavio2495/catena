@@ -1,4 +1,4 @@
-import { isDate } from '../register/register.js';
+import { isDate } from '../rules/time.js';
 
 const sameDrawing = (a, b) => a.toUpperCase() === b.toUpperCase();
 
