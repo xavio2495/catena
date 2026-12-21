@@ -7,20 +7,36 @@
   <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
+  <div id="skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
   <p id="demo" hidden></p>
-  <output id="status" aria-live="polite" tabindex="-1">Loading…</output>
-  <section id="header" hidden>
+  <header id="header" hidden>
+    <div class="top">
+      <h1 id="asset" tabindex="-1"></h1>
+      <span id="time"></span>
+    </div>
+    <ol id="steps"></ol>
+  </header>
+  <output id="status" aria-live="polite" tabindex="-1"><span class="quiet">Loading</span></output>
+  <button id="retry" type="button" hidden>Try again</button>
+  <div id="problems"></div>
+  <div id="first">
+    <div id="printing" hidden>
+      <button id="print" type="button">Print tag</button>
+      <label>Size <select id="size"><option value="a6">A6</option><option value="a7">A7</option></select></label>
+    </div>
+  </div>
+  <output id="tagMessage" aria-live="polite"></output>
+  <details id="more" hidden>
+    <summary>Details</summary>
     <dl id="facts"></dl>
-    <p id="countdown"></p>
-    <button id="print-a6" type="button">Print tag (A6)</button>
-    <button id="print-a7" type="button">Print tag (A7)</button>
-    <p id="tagMessage" aria-live="polite"></p>
-  </section>
-  <form id="form" hidden novalidate>
-    <h2>Add evidence</h2>
+  </details>
+  <form id="form" novalidate>
     <div id="items"></div>
-    <button id="submit" type="submit" disabled>Submit</button>
-    <output id="sendMessage" aria-live="polite"></output>
+    <div id="send" hidden>
+      <p id="needed"></p>
+      <button id="submit" type="submit" aria-describedby="needed" disabled>Submit</button>
+      <output id="sendMessage" aria-live="polite"></output>
+    </div>
   </form>
   <script type="module" src="./src/main.js"></script>
 </body>

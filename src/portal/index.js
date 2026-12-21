@@ -29,7 +29,9 @@ function resolverFor(handlers) {
   return resolver.getDefinitions();
 }
 
-const timed = Object.fromEntries(Object.entries({ ...evidence.handlers, demoStatus: () => clock.status() })
+// One call opens the panel: the record and the demo clock together.
+const load = async (request) => ({ ...(await evidence.handlers.load(request)), demo: await clock.status() });
+const timed = Object.fromEntries(Object.entries({ ...evidence.handlers, load })
   .map(([name, handler]) => [name, safely(name, clock.wrap(handler))]));
 export const portalResolver = resolverFor(timed);
 export const evidenceConsumer = clock.wrap((event) => evidence.check(event?.body?.requestKey));
