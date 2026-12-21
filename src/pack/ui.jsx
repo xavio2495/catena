@@ -7,6 +7,7 @@ import { ReviewSection } from '../review/ui.jsx';
 import { NotifyList } from '../desk/NotifyList.jsx';
 import { DemoBanner } from '../demo/Banner.jsx';
 import { DrawingLink } from '../demo/DrawingLink.jsx';
+import { demoDetails } from '../demo/details.js';
 import { labelOf } from '../rules/label.js';
 import { STATE_LABEL } from '../rules/release.js';
 import { siteTimes } from '../rules/time.js';
@@ -34,17 +35,33 @@ const Details = ({ data, run, busy }) => {
     timeZone: saved?.timeZone ?? '',
     people: saved?.people ?? [],
   });
+  // The text fields keep their own text, so filling them in means drawing them again.
+  const [fills, setFills] = useState(0);
+  const [fillError, setFillError] = useState(null);
   const set = (key) => (value) => setForm((f) => ({ ...f, [key]: value }));
+  const fill = async () => {
+    try {
+      const { demoTime } = await invoke('demoStatus');
+      setForm(demoDetails(data.choices, demoTime ? Date.parse(demoTime) : Date.now()));
+      setFills((n) => n + 1);
+      setFillError(null);
+    } catch {
+      setFillError('The app clock could not be read, so nothing was filled in. Try again.');
+    }
+  };
   return (
     <Stack space="space.100">
       <Heading size="small">Work order details</Heading>
-      {data.demoMode && !saved ? (
-        <Text>Demo: use asset CV-3, tick one technician and one fire watch, and choose a window that includes the present time.</Text>
+      {data.demoMode ? (
+        <Stack space="space.050">
+          <Inline><Button isDisabled={busy} onClick={fill}>Fill in demo details</Button></Inline>
+          <Text>{fillError ?? 'Demo: fills in asset CV-3, one technician, one fire watch and a 24 hour window from now. Nothing is saved until you press Save.'}</Text>
+        </Stack>
       ) : null}
-      <Field id="asset" label="Asset key" placeholder="CV-3" value={form.assetKey} onChange={set('assetKey')} />
-      <Field id="start" label="Start (site time)" placeholder="YYYY-MM-DD HH:MM" value={form.start} onChange={set('start')} />
-      <Field id="end" label="End (site time)" placeholder="YYYY-MM-DD HH:MM" value={form.end} onChange={set('end')} />
-      <Field id="zone" label="Site time zone" placeholder="Europe/London" value={form.timeZone} onChange={set('timeZone')} />
+      <Field key={`asset-${fills}`} id="asset" label="Asset key" placeholder="CV-3" value={form.assetKey} onChange={set('assetKey')} />
+      <Field key={`start-${fills}`} id="start" label="Start (site time)" placeholder="YYYY-MM-DD HH:MM" value={form.start} onChange={set('start')} />
+      <Field key={`end-${fills}`} id="end" label="End (site time)" placeholder="YYYY-MM-DD HH:MM" value={form.end} onChange={set('end')} />
+      <Field key={`zone-${fills}`} id="zone" label="Site time zone" placeholder="Europe/London" value={form.timeZone} onChange={set('timeZone')} />
       <Label labelFor="people">People</Label>
       {data.choices.length ? (
         <CheckboxGroup
