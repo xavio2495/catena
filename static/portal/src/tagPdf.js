@@ -38,6 +38,17 @@ export function tagPdf(url, lines, size = 'a6') {
     at -= fontSize * 1.3;
   }
 
+  return pdfFile(page, w, h);
+}
+
+// A one-page A6 PDF holding only lines of text.
+export function textPdf(lines) {
+  const [w, h] = SIZES.a6;
+  const page = lines.map((line, i) => `BT /F1 11 Tf 24 ${h - 40 - i * 18} Td (${escape(line)}) Tj ET\n`).join('');
+  return pdfFile(page, w, h);
+}
+
+function pdfFile(page, w, h) {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',

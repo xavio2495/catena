@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { FILE_KINDS, MAX_BYTES, isRequestKey, sha256, uploadRequest } from './checks.js';
 import { REFUSED, createAccess } from './access.js';
 import { readPhoto } from './image.js';
+import { findAsset } from '../assets/index.js';
 import { checkProof } from '../rules/proof.js';
 import { evaluateGap } from '../rules/limits.js';
 import { instant, isDate, isTimeZone } from '../rules/time.js';
@@ -71,6 +72,8 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
     return { text: r.decidedBy?.text ?? r.limits.find((l) => l.id === by?.id)?.text ?? record.limitText, dueAt: r.next?.dueAt ?? null, state: r.state };
   }
 
+  const nameOf = async (record) => (await findAsset(store, record.assetKey)).asset?.name ?? record.assetName;
+
   // A check may name another record. Show its key only to someone who can open that record.
   async function redact(checks, accountId, ownKey) {
     const out = [];
@@ -106,7 +109,7 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
         named: record.people.some((p) => p.id === accountId),
         tagPrinted: Boolean(record.tag),
         assetKey: record.assetKey,
-        assetName: record.assetName,
+        assetName: await nameOf(record),
         coordinator: record.coordinator,
         window: record.window,
         timeZone: record.timeZone,
@@ -141,7 +144,7 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
         requestKey: key,
         serviceDeskId: request.serviceDeskId,
         assetKey: record.assetKey,
-        assetName: record.assetName,
+        assetName: await nameOf(record),
         coordinator: record.coordinator,
         limit: limitFor(record, gap).text,
       };

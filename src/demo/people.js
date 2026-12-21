@@ -8,6 +8,9 @@ export const DEMO_PEOPLE = [
     certificates: [cert('fire-watch', 'FW-7731', 'Demo Safety Council')] },
 ];
 
+// What the portal's "Use sample certificate" fills in: Sam's own certificate.
+export const SAMPLE_CERTIFICATE = { ...DEMO_PEOPLE[0].certificates[0], holder: DEMO_PEOPLE[0].name };
+
 // Returns without writing when people are already stored, so real records are never replaced.
 export async function loadDemoPeople(store) {
   if (await store.get('people', 'main')) return false;
