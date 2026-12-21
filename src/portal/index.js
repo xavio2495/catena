@@ -2,11 +2,10 @@ import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import fos from '@forge/object-store';
 import { kvs } from '@forge/kvs';
-import { sql } from '@forge/sql';
 import { Queue } from '@forge/events';
 import fire from '../packs/fire-impairment.json';
 import { loadPack } from '../rules/pack.js';
-import { createStore } from '../storage/documents.js';
+import { store } from '../storage/app.js';
 import { createHandlers } from './handlers.js';
 import { createEvidence } from './evidence.js';
 
@@ -15,7 +14,7 @@ const { pack, errors } = loadPack(fire);
 if (!pack) throw new Error(`invalid pack: ${errors.join('; ')}`);
 
 const evidence = createEvidence({
-  api, route, fos, pack, fetch: download, store: createStore(sql), queue: new Queue({ key: 'evidence-checks' }),
+  api, route, fos, pack, fetch: download, store, queue: new Queue({ key: 'evidence-checks' }),
 });
 const probe = createHandlers({ api, route, fos, kvs, fetch: download });
 

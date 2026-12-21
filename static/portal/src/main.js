@@ -190,9 +190,25 @@ async function printTag(size) {
   }
 }
 
+// The server refuses very large photos, so a 24 or 48 MP one is scaled to about 12 MP here.
+// shortcut: this drops the camera's EXIF time; the server's time checks do not depend on it.
+async function fit(file) {
+  if (!file.type.startsWith('image/')) return file;
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.sqrt(12_000_000 / (bitmap.width * bitmap.height));
+  if (bitmap.width * bitmap.height <= 16_000_000) {
+    bitmap.close();
+    return file;
+  }
+  const canvas = el('canvas', { width: Math.floor(bitmap.width * scale), height: Math.floor(bitmap.height * scale) });
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('could not resize the photo'))), 'image/jpeg', 0.92));
+}
+
 // The one place a file leaves the phone. Change this to change the upload path.
 async function sendFile(file) {
-  const [result] = await objectStore.upload({ functionKey: 'grantUpload', objects: [file] });
+  const [result] = await objectStore.upload({ functionKey: 'grantUpload', objects: [await fit(file)] });
   if (!result?.success) throw new Error(`upload failed: ${result?.error ?? 'no result'}`);
   return result.key;
 }

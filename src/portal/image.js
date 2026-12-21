@@ -4,8 +4,9 @@ import { PNG } from 'pngjs';
 import { imageType } from './checks.js';
 import { decodeQr, tagNonce } from '../../static/portal/src/decode.js';
 
-// 25 MP is about 100 MB decoded; bigger photos are refused before any memory is spent on them.
-export const MAX_PIXELS = 25_000_000;
+// Decoding and reading a 12 MP JPEG peaks near 650 MB, and a function has at most 1024 MB.
+// Bigger photos are refused before any memory is spent; the panel scales them down first.
+export const MAX_PIXELS = 17_000_000;
 
 // Width and height from the header alone, so a tiny file cannot expand to fill memory.
 export function dimensions(bytes) {
@@ -65,7 +66,7 @@ export function pixels(bytes) {
   if (!size || !size.width || !size.height) throw new Error('unreadable image');
   if (size.width * size.height > MAX_PIXELS) throw new Error('image has too many pixels');
   if (size.type === 'image/png') return PNG.sync.read(bytes);
-  return jpeg.decode(bytes, { useTArray: true, maxResolutionInMP: MAX_PIXELS / 1e6, maxMemoryUsageInMB: 700 });
+  return jpeg.decode(bytes, { useTArray: true, maxResolutionInMP: MAX_PIXELS / 1e6, maxMemoryUsageInMB: 800 });
 }
 
 // Average colour of each cell of a w x h grid: a box filter, used for both scaling and hashing.
