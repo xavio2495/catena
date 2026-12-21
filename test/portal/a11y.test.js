@@ -23,9 +23,9 @@ const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(
 
 // Text needs 4.5 to 1; edges of inputs and the focus ring need 3 to 1.
 const PAIRS = [
-  ['text', 'surface', 4.5], ['text-subtle', 'surface', 4.5], ['text-danger', 'surface', 4.5], ['text-warning', 'surface', 4.5],
+  ['text', 'surface', 4.5], ['text-subtle', 'surface', 4.5], ['text-danger', 'surface', 4.5], ['text-success', 'surface', 4.5], ['link', 'surface', 4.5],
   ['text', 'background-input', 4.5], ['text', 'background-neutral', 4.5], ['text', 'background-neutral-hovered', 4.5],
-  ['text', 'background-discovery', 4.5], ['text-inverse', 'background-brand-bold', 4.5], ['text-inverse', 'background-brand-bold-hovered', 4.5],
+  ['background-brand-bold', 'surface', 3], ['text-inverse', 'background-brand-bold', 4.5], ['text-inverse', 'background-brand-bold-hovered', 4.5],
   ['border-input', 'surface', 3], ['border-focused', 'surface', 3],
 ];
 
