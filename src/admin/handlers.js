@@ -10,7 +10,7 @@ import { Refused } from './guards.js';
 
 // Every handler here runs only after the caller was confirmed as a Jira administrator.
 export function createAdmin({
-  store, connector, requestGraph, readIssue, canEdit, siteUrl, readPages, setUpDatabase, demoMode, now = () => new Date(),
+  store, connector, requestGraph, readIssue, canEdit, siteUrl, readPages, setUpDatabase, demoMode, clearJob, now = () => new Date(),
 }) {
   // shortcut: dates are UTC, so a site ahead of UTC cannot load a drawing issued "today" for a few hours
   const today = () => now().toISOString().slice(0, 10);
@@ -85,11 +85,23 @@ export function createAdmin({
   // Stands in for the drawing office in a demo. Rev E is dated today on the app clock.
   async function issueDemo({ revision }) {
     if (!demoMode) throw new Refused('Demo revisions can only be issued in demo mode');
+    await refuseWhileClearing();
     await refuseRealRegister();
     return load(atSite(revision === 'D' ? DEMO_REV_D : demoRevE(today()), await siteUrl()));
   }
 
+  // Loading while the demo is being cleared would lose part of what was loaded.
+  async function refuseWhileClearing() {
+    if ((await clearJob.status()).state === 'running') throw new Refused('Demo data is being cleared. Wait until that has finished');
+  }
+
+  async function clearDemo() {
+    if (!demoMode) throw new Refused('Demo data can only be cleared in demo mode');
+    return clearJob.start();
+  }
+
   async function loadDemo() {
+    await refuseWhileClearing();
     await refuseRealRegister();
     const site = await siteUrl();
     await loadDemoPeople(store);
@@ -120,5 +132,5 @@ export function createAdmin({
     });
   }
 
-  return { overview, loadDemo, issueDemo, upload: load, previewPdf, publish: connector.publishRegister, linkWorkOrder, readWorkOrder };
+  return { overview, loadDemo, clearDemo, clearStatus: clearJob.status, issueDemo, upload: load, previewPdf, publish: connector.publishRegister, linkWorkOrder, readWorkOrder };
 }

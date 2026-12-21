@@ -12,6 +12,7 @@ import { SAMPLE_CERTIFICATE } from '../../src/demo/people.js';
 import { saveAsset } from '../../src/assets/index.js';
 import { textPdf } from '../../static/portal/src/tagPdf.js';
 import { moveWindow } from '../../src/workOrder.js';
+import { accept, decide } from '../../src/review/review.js';
 import { historyFor } from '../../src/demo/historicPhoto.js';
 
 const { pack } = loadPack(JSON.parse(readFileSync(new URL('../../src/packs/fire-impairment.json', import.meta.url))));
@@ -271,6 +272,9 @@ test('upload grants stop at the cap with a message', async () => {
   await w.open('ABC-1', 'ana');
   const payload = { allObjectMetadata: [{ length: 10, checksum: `${'a'.repeat(43)}=`, checksumType: 'SHA256' }] };
   for (let i = 0; i < 50; i++) await w.call('grantUpload', 'ana', 'ABC-1', payload);
+  const { files } = (await w.store.get('evidence', 'ABC-1')).body;
+  assert.equal(new Set(files).size, 50, 'the record knows every file it allowed, so clearing can remove them');
+  assert.match(files[0], /^evidence\/ABC-1\//);
   await assert.rejects(w.call('grantUpload', 'ana', 'ABC-1', payload), /used its 50 uploads.*Allow more uploads/);
 });
 
@@ -449,7 +453,7 @@ test('a window changed while a check runs keeps both the change and the result',
   w.store.list = async (kind) => {
     if (!changed) {
       changed = true;
-      await moveWindow(w.store, '10', 'ABC-1', { window: { start: '2026-12-22T10:00:00Z', end: '2026-12-22T18:00:00Z' }, timeZone: 'Europe/London' });
+      await moveWindow(w.store, '10', 'ABC-1', { window: { start: '2026-12-22T10:00:00Z', end: '2026-12-22T18:00:00Z' }, timeZone: 'Europe/London' }, { recipes: pack.recipes, at: w.clock.at });
     }
     return list(kind);
   };
@@ -526,4 +530,53 @@ test('someone not named on the record sees its state, but no names, numbers, rea
   assert.deepEqual([view.state, view.named, view.coordinator, view.problems], ['rejected', false, 'Priya', []]);
   assert.ok(view.items.every((i) => i.label && !i.problems.length && !('locked' in i) && !('kept' in i)));
   assert.doesNotMatch(JSON.stringify(view), /Sam|Okafor|SF-20418|4711|sam-account/);
+});
+
+test('checked again during review: decisions stay, and a window past the certificate sends it back', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana', { issueId: '10' });
+  const { nonce } = await w.call('printTag', 'ana', 'ABC-1');
+  await w.submit('ana', 'ABC-1', items(w.put('ABC-1', toJpeg(scene(1, 1600, 1200, nonce)))));
+  const recipe = pack.recipes.restored;
+  const move = async (end) => {
+    const id = await moveWindow(w.store, '10', 'ABC-1', { window: { start: '2026-12-22T10:00:00Z', end }, timeZone: 'Europe/London' }, { recipes: pack.recipes, at: w.clock.at });
+    if (id) await w.evidence.check(id);
+    return (await w.store.get('evidence', 'ABC-1')).body;
+  };
+  let { body, version } = await w.store.get('evidence', 'ABC-1');
+  for (const [itemId, decision, reason] of [['drain-pressure', 'accept'], ['valve-photo', 'reject', 'unclear']]) {
+    body = decide(body, recipe, { itemId, decision, reason }, { accountId: 'priya', at: w.clock.at }).record;
+  }
+  await w.store.save('evidence', 'ABC-1', body, version);
+
+  const longer = await move('2026-12-22T18:00:00Z');
+  assert.equal(longer.status, 'submitted', JSON.stringify(longer.result.checks));
+  assert.deepEqual(longer.decisions, JSON.parse(JSON.stringify(body.decisions)));
+  assert.deepEqual(longer.result.checks, []);
+
+  const past = await move('2027-07-02T18:00:00Z');
+  assert.deepEqual([past.status, past.revision], ['rejected', 2]);
+  assert.ok(past.result.checks.some((c) => c.code === 'C9' && /expires 2027-06-30/.test(c.text)));
+  assert.deepEqual(past.result.checks.filter((c) => c.code === 'R2').map((c) => c.itemId), ['valve-photo']);
+  assert.deepEqual(Object.keys(past.claims).sort(), ['attest', 'drain-pressure'], 'the rejected photo has to be sent again');
+  assert.equal(past.decisions.find((d) => d.itemId === 'drain-pressure').decision, 'accept');
+});
+
+test('fully accepted evidence that a longer window sent back is not stuck once the certificate is renewed', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana', { issueId: '10' });
+  const { nonce } = await w.call('printTag', 'ana', 'ABC-1');
+  await w.submit('ana', 'ABC-1', items(w.put('ABC-1', toJpeg(scene(1, 1600, 1200, nonce)))));
+  let { body, version } = await w.store.get('evidence', 'ABC-1');
+  for (const { id } of pack.recipes.restored) body = decide(body, pack.recipes.restored, { itemId: id, decision: 'accept' }, { accountId: 'priya', at: w.clock.at }).record;
+  await w.store.save('evidence', 'ABC-1', body, version);
+  const save = async () => {
+    await w.evidence.check(await moveWindow(w.store, '10', 'ABC-1', { window: { start: '2026-12-22T10:00:00Z', end: '2027-07-02T18:00:00Z' }, timeZone: 'Europe/London' }, { recipes: pack.recipes, at: w.clock.at }));
+    return (await w.store.get('evidence', 'ABC-1')).body;
+  };
+  assert.equal((await save()).status, 'rejected');
+  await w.contractors((all) => all.map((p) => ({ ...p, certificates: [{ ...cert, expires: '2028-01-01' }] })));
+  const again = await save();
+  assert.equal(again.status, 'submitted', JSON.stringify(again.result.checks));
+  assert.ok(accept(again, pack.recipes.restored, { accountId: 'priya', at: w.clock.at }).record);
 });

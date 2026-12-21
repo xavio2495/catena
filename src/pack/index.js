@@ -1,5 +1,6 @@
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
+import { Queue } from '@forge/events';
 import { connector } from '../graph/app.js';
 import { readLinkedDesigns } from '../graph/links.js';
 import { openRecord } from '../portal/evidence.js';
@@ -16,7 +17,9 @@ import { createChecklistHandlers } from '../desk/handlers.js';
 const { pack, errors } = loadPack(fireImpairment);
 if (!pack) throw new Error(`The fire impairment pack is not valid: ${errors.join('; ')}`);
 
+const checks = new Queue({ key: 'evidence-checks' });
 const handlers = createPackHandlers({
+  checkEvidence: (requestKey) => checks.push({ body: { requestKey } }),
   api, route, pack, store, connector, demoMode, now: clock.now, demoStatus: clock.status,
   readGraph: (query) => readLinkedDesigns({
     requestGraph: (q, variables) => api.asUser().requestTeamworkGraph(q, variables), ...query,
