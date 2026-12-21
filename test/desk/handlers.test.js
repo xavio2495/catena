@@ -146,3 +146,11 @@ test('every list says when it is empty, unreadable or cut short', async () => {
   s.store.list = async (kind) => { if (kind === 'pack') throw new Error('down'); return list(kind); };
   await assert.rejects(s.desk.deskLoad({ context }));
 });
+
+test('a handover is refused, not half recorded, when the gaps cannot be read', async () => {
+  const s = await site();
+  const list = s.store.list;
+  s.store.list = async (kind) => { if (kind === 'gap') throw new Error('down'); return list(kind); };
+  await assert.rejects(s.desk.acknowledge({ payload: { gapIds: s.gaps }, context }), /nothing was acknowledged/);
+  assert.equal((await s.store.get('gap', s.gaps[0])).body.handovers, undefined);
+});

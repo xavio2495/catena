@@ -1,4 +1,6 @@
 // What the pack is built from. Each reader returns { state, source, at, items }.
+import { needsConsent } from '../errors.js';
+
 export const PROCEDURE_SPACE = 'CATENA';
 
 const unread = (source, reason) => ({ state: 'not-connected', source, at: null, items: [], reason });
@@ -84,6 +86,7 @@ export async function readProcedure({ api, route, asApp, match }) {
     const result = listed(source, null, items);
     return body._links?.next ? { ...result, state: 'stale' } : result;
   } catch (error) {
+    if (needsConsent(error)) throw error;
     console.error('Procedure read failed', { name: error.name });
     return failed('Confluence could not be read');
   }

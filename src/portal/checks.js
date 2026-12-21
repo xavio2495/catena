@@ -1,5 +1,6 @@
 // Pure trust-boundary checks for the portal panel. No Forge imports, so they run under node --test.
 import { createHash } from 'node:crypto';
+import { UserError } from '../errors.js';
 import { imageType } from '../../static/portal/src/photo.js';
 
 export const MAX_BYTES = 15 * 1024 * 1024; // a 12 MP phone JPEG is well under this
@@ -14,10 +15,10 @@ export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('base
 // Returns the one upload the browser may ask for, or throws.
 export function uploadRequest(payload) {
   const list = payload?.allObjectMetadata;
-  if (!Array.isArray(list) || list.length !== 1) throw new Error('send exactly one file');
+  if (!Array.isArray(list) || list.length !== 1) throw new UserError('send exactly one file');
   const { length, checksum, checksumType } = list[0] ?? {};
-  if (!Number.isInteger(length) || length <= 0 || length > MAX_BYTES) throw new Error('file is empty or too large');
-  if (checksumType !== 'SHA256' || !/^[A-Za-z0-9+/]{43}=$/.test(checksum ?? '')) throw new Error('bad checksum');
+  if (!Number.isInteger(length) || length <= 0 || length > MAX_BYTES) throw new UserError('file is empty or too large');
+  if (checksumType !== 'SHA256' || !/^[A-Za-z0-9+/]{43}=$/.test(checksum ?? '')) throw new UserError('bad checksum');
   return { length, checksum, checksumType };
 }
 

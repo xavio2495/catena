@@ -50,7 +50,7 @@ async function site({ demoMode = false, fresh = false, migrated = true, ...extra
   const open = () => handlers.load({ context });
   const assembled = () => handlers.saveDetails({ payload: details, context });
   const release = () => handlers.validate({ issue: { id: '10031', key: 'WO-31' }, user: { accountId: 'priya' } });
-  return { jira, store, clock, handlers, open, assembled, release, asked };
+  return { api, jira, store, clock, handlers, open, assembled, release, asked };
 }
 
 const texts = (view) => view.result.blocks.map((b) => b.text).join(' | ');
@@ -270,4 +270,15 @@ test('before the database exists the panel says so, without database text, and r
   const s = await site({ fresh: true, migrated: false });
   await assert.rejects(s.open(), (e) => e.name === 'StorageError' && /setup page/.test(e.message) && !/documents|SELECT|no such/.test(e.message));
   assert.equal((await s.release()).result, false);
+});
+
+test('an approval simulated in demo mode does not release once demo mode is off', async () => {
+  const s = await site({ demoMode: true });
+  s.jira.approval = { ...s.jira.approval, finalDecision: 'pending' };
+  await s.assembled();
+  assert.deepEqual(await s.release(), { result: true });
+  const real = createPackHandlers({ api: s.api, route, store: s.store, pack: fire, demoMode: false, now: () => new Date(s.clock.at) });
+  const out = await real.validate({ issue: { id: '10031', key: 'WO-31' } });
+  assert.equal(out.result, false);
+  assert.equal(out.errorMessage, 'The window must be approved by someone other than the requester.');
 });

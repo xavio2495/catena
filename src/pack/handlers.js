@@ -4,6 +4,7 @@ import { fromWallClock, instant, isTimeZone, siteTimes } from '../rules/time.js'
 import {
   certificateRegister, drawingsSource, gapsSource, linkDrawings, peopleSource, procedureSource, readProcedure, readStored,
 } from './sources.js';
+import { needsConsent } from '../errors.js';
 import { createIssueAccess } from './access.js';
 
 const UNCHECKED = 'Catena could not check this pack, so release is refused. Open the pack panel and try again.';
@@ -231,6 +232,7 @@ export function createPackHandlers({
         }));
         return { ...result, writeError };
       } catch (error) {
+        if (needsConsent(error)) throw error;
         console.error('Graph read-back failed', { name: error.name });
         return { ...failed('The graph read failed or timed out'), writeError };
       }

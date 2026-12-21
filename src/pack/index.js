@@ -7,6 +7,7 @@ import { store } from '../storage/app.js';
 import { loadPack } from '../rules/pack.js';
 import fireImpairment from '../packs/fire-impairment.json';
 import { clock, demoMode } from '../demo/app.js';
+import { safely } from '../errors.js';
 import { createPackHandlers } from './handlers.js';
 import { createReviewHandlers } from '../review/handlers.js';
 import fos from '@forge/object-store';
@@ -27,11 +28,11 @@ const base = new Resolver();
 const resolver = clock.resolver(base);
 resolver.define('demoStatus', () => clock.status());
 for (const name of ['load', 'saveDetails', 'swapDrawing', 'relinkProcedure', 'override', 'graph']) {
-  resolver.define(name, handlers[name]);
+  resolver.define(name, safely(name, handlers[name]));
 }
 
 const checklist = createChecklistHandlers({ api, route, pack, store, now: clock.now });
-for (const [name, handler] of Object.entries({ ...review, ...checklist })) resolver.define(name, handler);
+for (const [name, handler] of Object.entries({ ...review, ...checklist })) resolver.define(name, safely(name, handler));
 
 export const packResolver = base.getDefinitions();
 export const validateRelease = clock.wrap(handlers.validate);

@@ -22,6 +22,9 @@ const revisionOf = (record) => record.revision ?? 1;
 export const decisionFor = (record, itemId) =>
   record.decisions.find((d) => d.itemId === itemId && (d.decision === 'accept' || d.rev === revisionOf(record))) ?? null;
 
+// Work done in demo mode counts for nothing once demo mode is off.
+const fromDemo = (decision, claim, demoMode) => !demoMode && Boolean(decision?.simulated || claim?.demoTime);
+
 export function decide(record, recipe, { itemId, decision, reason }, { accountId, at, demoMode }) {
   if (record.status !== 'submitted') return { error: 'There is nothing waiting for review.' };
   const def = recipe.find((r) => r.id === itemId);
@@ -29,8 +32,12 @@ export function decide(record, recipe, { itemId, decision, reason }, { accountId
   const own = accountId === record.submitterId || accountId === claim?.submittedBy;
   if (own && !demoMode) return { error: 'You submitted this evidence, so someone else has to review it.' };
   if (!def || !claim) return { error: 'That item has not been submitted.' };
-  if (decisionFor(record, itemId)?.decision === 'accept') return { error: 'That item is already accepted and locked.' };
+  const earlier = decisionFor(record, itemId);
+  if (earlier?.decision === 'accept' && !fromDemo(earlier, claim, demoMode)) return { error: 'That item is already accepted and locked.' };
   if (decision !== 'accept' && decision !== 'reject') return { error: 'Choose accept or reject.' };
+  if (decision === 'accept' && fromDemo(null, claim, demoMode)) {
+    return { error: 'This was sent on the demo clock, so it cannot be accepted. Reject it to have it sent again.' };
+  }
   if (decision === 'reject' && !REASONS_FOR[def.kind]?.includes(reason)) return { error: 'Choose a reason that fits this item.' };
 
   const { sha256, value, unit, text, by } = claim;
@@ -66,7 +73,7 @@ export function accept(record, recipe, { accountId, at, demoMode }) {
   const needed = [...new Set([...recipe.filter((r) => r.required !== false).map((r) => r.id), ...Object.keys(record.claims)])];
   const open = needed.filter((id) => {
     const d = decisionFor(record, id);
-    return d?.decision !== 'accept' || !record.claims[id] || fingerprint(record.claims[id]) !== fingerprint(d);
+    return d?.decision !== 'accept' || fromDemo(d, record.claims[id], demoMode) || !record.claims[id] || fingerprint(record.claims[id]) !== fingerprint(d);
   });
   if (!recipe.length || open.length) return { error: 'Every item must be accepted before this can be closed.' };
   return { record: { ...record, status: 'accepted', acceptedBy: accountId, acceptedAt: at } };

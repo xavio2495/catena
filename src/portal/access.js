@@ -1,3 +1,4 @@
+import { UserError } from '../errors.js';
 import { isRequestKey } from './checks.js';
 
 export const REFUSED = 'not your request';
@@ -25,7 +26,7 @@ export function createAccess({ api, route }) {
     const accountId = context?.accountId;
     const key = context?.extension?.request?.key;
     const seen = await canSee(accountId, key);
-    if (!seen) throw new Error(REFUSED);
+    if (!seen) throw new UserError(REFUSED);
     return { accountId, key, ...seen };
   }
 

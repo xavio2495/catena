@@ -1,5 +1,6 @@
 // The site register, shift handover and notify checklist, with the Forge clients passed in so refusals can be tested.
 import { findAsset } from '../assets/index.js';
+import { UserError } from '../errors.js';
 import { evaluate } from '../gaps/gaps.js';
 import { createIssueAccess } from '../pack/access.js';
 import { ConflictError } from '../storage/documents.js';
@@ -16,14 +17,14 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ accountId, projectPermissions: [{ permissions: [permission], issues: ids.map(Number) }] }),
     });
-    if (!res.ok) throw new Error(REFUSED);
+    if (!res.ok) throw new UserError(REFUSED);
     const granted = (await res.json()).projectPermissions?.find((p) => p.permission === permission)?.issues ?? [];
     return new Set(granted.map(String));
   }
 
   async function read(context, permission = 'BROWSE_PROJECTS') {
     const accountId = context?.accountId;
-    if (!accountId) throw new Error(REFUSED);
+    if (!accountId) throw new UserError(REFUSED);
     // One list that cannot be read is named on the page; the others still show.
     const unread = [];
     const list = (kind, name) => store.list(kind).catch((error) => {
@@ -89,6 +90,7 @@ export function createDeskHandlers({ api, route, store, now = () => new Date() }
     // One press acknowledges the gaps the person was shown, and only those they may edit.
     async acknowledge({ payload, context }) {
       const data = await read(context, 'EDIT_ISSUES');
+      if (data.unread.includes('gaps')) throw new UserError('The gaps could not be read, so nothing was acknowledged. Reload the page.');
       const shown = new Set(Array.isArray(payload?.gapIds) ? payload.gapIds : []);
       const mine = data.gaps.items.filter((g) => shown.has(g.id) && g.body.status !== 'closed' && data.keys.has(g.body.workOrderKey));
       const entry = { by: data.accountId, at: now().toISOString() };
