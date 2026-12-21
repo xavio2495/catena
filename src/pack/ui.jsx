@@ -214,7 +214,8 @@ const App = () => {
       <Sources data={data} run={run} busy={busy} time={time} />
       <GraphReadBack pack={data} time={time} />
       {data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} /> : null}
-      <ReviewSection drawings={data.drawings} timeZone={data.details?.timeZone} />
+      {/* Loaded again when the details change: its gaps and people depend on them. */}
+      <ReviewSection key={data.details?.updatedAt} drawings={data.drawings} timeZone={data.details?.timeZone} />
       <NotifyList timeZone={data.details?.timeZone} />
       {data.details ? details : null}
     </Stack>
