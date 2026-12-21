@@ -6,3 +6,5 @@ node_modules/
 # repo rule: no .md committed except README.md
 *.md
 !/README.md
+
+.worktrees/
