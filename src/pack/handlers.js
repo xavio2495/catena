@@ -5,6 +5,7 @@ import {
   certificateRegister, drawingsSource, gapsSource, linkDrawings, peopleSource, procedureSource, readProcedure, readStored,
 } from './sources.js';
 import { needsConsent } from '../errors.js';
+import { ConflictError } from '../storage/documents.js';
 import { keysOf } from '../workOrder.js';
 import { createIssueAccess } from './access.js';
 
@@ -116,6 +117,7 @@ export function createPackHandlers({
       details: doc.details,
       choices: (stored.people ?? []).map(({ id, name, role }) => ({ id, name, role })),
       override: doc.overrides.at(-1) ?? null,
+      dropped: doc.dropped ?? [],
       assembledAt: doc.assembledAt ?? null,
       assembledBy: doc.assembledBy ?? null,
       canEdit: who.canEdit,
@@ -154,8 +156,15 @@ export function createPackHandlers({
   return {
     async load({ context }) {
       const who = await authorise(context, 'BROWSE_PROJECTS');
-      const { doc, version } = await read(who.issueId, who.issueKey);
-      return assemble(who, doc, version);
+      const open = async () => {
+        const { doc, version } = await read(who.issueId, who.issueKey);
+        return assemble(who, doc, version);
+      };
+      // Two people opening the pack at once both save a snapshot. Nobody's edit is in this save, so it can be done again.
+      return open().catch((error) => {
+        if (error instanceof ConflictError) return open();
+        throw error;
+      });
     },
 
     async saveDetails({ payload, context }) {
@@ -197,15 +206,46 @@ export function createPackHandlers({
       return assemble(who, next, saved);
     },
 
+    // Drops the link to a page or drawing that is gone, which nothing else could ever make current again.
+    // The minimum number of documents still applies, and one that comes back is linked again.
+    async dropLink({ payload, context }) {
+      const who = await authorise(context, 'EDIT_ISSUES');
+      const kind = payload?.kind;
+      const id = String(payload?.id ?? '');
+      if (kind !== 'procedure' && kind !== 'drawings') return { error: 'Choose a link from this pack.' };
+      const { doc, version } = await read(who.issueId, who.issueKey);
+      if (!doc.details || !Object.hasOwn(doc[kind], id)) return { error: 'That link is not in this pack.' };
+      const UNSURE = 'The source could not be read completely, so the link stays. Try again later.';
+      if (kind === 'procedure') {
+        // Read as the app too: a page this person may not see is not gone.
+        for (const pages of [await readPages(false), await readPages(true)]) {
+          if (!['found', 'none'].includes(pages.state)) return { error: UNSURE };
+          if (pages.items.some((p) => p.id === id)) return { error: 'That page still exists, so its link stays.' };
+        }
+      } else {
+        const source = drawingsSource((await store.get('register', 'main'))?.body, doc.details.assetKey, doc.drawings);
+        if (source.state !== 'found') return { error: UNSURE };
+        if (source.items.find((d) => upper(d.number) === id)?.currentRevision !== null) return { error: 'That drawing has an issued revision, so its link stays.' };
+      }
+      const { [id]: link, ...links } = doc[kind];
+      const entry = {
+        kind, id, by: who.accountId, at: now().toISOString(),
+        label: kind === 'procedure' ? `${link.name}, version ${link.version}` : `${id} Rev ${link}`,
+      };
+      const next = { ...doc, [kind]: links, dropped: [...(doc.dropped ?? []), entry] };
+      const saved = await store.save('pack', who.issueId, next, version);
+      return assemble(who, next, saved);
+    },
+
     async override({ payload, context }) {
       const who = await authorise(context, 'ADMINISTER_PROJECTS');
       const reason = typeof payload?.reason === 'string' ? payload.reason.trim() : '';
       if (!reason || reason.length > 500) return { error: 'Give a reason of 1 to 500 characters.' };
       const { doc, version } = await read(who.issueId, who.issueKey);
       const at = now().toISOString();
-      const blocking = judge(who.issueId, doc, await readStored(store), await readPages(false), at).blocks.map((b) => b.id);
+      const blocking = judge(who.issueId, doc, await readStored(store), await readPages(false), at).blocks.map((b) => b.key);
       // Only problems the admin was shown and that still exist are covered.
-      const covers = blocking.filter((id) => Array.isArray(payload.covers) && payload.covers.includes(id));
+      const covers = blocking.filter((key) => Array.isArray(payload.covers) && payload.covers.includes(key));
       if (!covers.length) return { error: 'There is nothing to override. Reload the pack.' };
       const entry = { by: who.accountId, at, reason, isAdmin: true, covers };
       const next = { ...doc, overrides: [...doc.overrides, entry] };

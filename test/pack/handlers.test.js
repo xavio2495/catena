@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPackHandlers } from '../../src/pack/handlers.js';
-import { createStore } from '../../src/storage/documents.js';
+import { ConflictError, createStore } from '../../src/storage/documents.js';
 import { loadRegister } from '../../src/register/loadRegister.js';
-import { DEMO_REGISTER, DEMO_REV_D } from '../../src/demo/register.js';
+import { DEMO_REGISTER, DEMO_REV_D, demoRevE } from '../../src/demo/register.js';
 import { loadDemoPeople } from '../../src/demo/people.js';
 import { sqliteSql } from '../storage/sqlite.js';
 import { fire } from '../rules/fixtures.js';
@@ -19,6 +19,8 @@ async function site({ demoMode = false, fresh = false, migrated = true, ...extra
     permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'],
     approval: { finalDecision: 'approved', completedDate: { iso8601: '2026-12-22T08:30:00+0000' }, approvers: [{ approverDecision: 'approved', approver: { accountId: 'priya' } }] },
     pageVersion: 4,
+    pages: null, // replaces the page list; a function is given who asks
+    more: false,
     confluenceStatus: 200,
   };
   const asked = [];
@@ -34,7 +36,9 @@ async function site({ demoMode = false, fresh = false, migrated = true, ...extra
     requestConfluence: async (path) => {
       if (jira.confluenceStatus !== 200) return reply({}, jira.confluenceStatus);
       if (path.includes('/pages')) {
-        return reply({ results: [{ id: '77', title: 'Sprinkler impairment procedure', version: { number: jira.pageVersion } }, { id: '78', title: 'Canteen menu' }] });
+        const next = jira.more ? { _links: { next: '/more' } } : {};
+        if (jira.pages) return reply({ results: jira.pages(who), ...next });
+        return reply({ ...next, results: [{ id: '77', title: 'Sprinkler impairment procedure', version: { number: jira.pageVersion } }, { id: '78', title: 'Canteen menu' }] });
       }
       return reply({ results: [{ id: '5' }] });
     },
@@ -150,7 +154,7 @@ test('every action checks the permission it needs', async () => {
   const call = (name, payload = {}) => s.handlers[name]({ payload, context });
   await assert.rejects(call('override', { reason: 'x', covers: [], isAdmin: true }), /permission/);
   s.jira.permissions = ['BROWSE_PROJECTS'];
-  for (const name of ['saveDetails', 'swapDrawing', 'relinkProcedure', 'override']) await assert.rejects(call(name), /permission/);
+  for (const name of ['saveDetails', 'swapDrawing', 'relinkProcedure', 'dropLink', 'override']) await assert.rejects(call(name), /permission/);
   s.jira.permissions = [];
   await assert.rejects(call('load'), /permission/);
   await assert.rejects(s.handlers.load({ context: { accountId: 'priya', extension: {} } }), /permission/);
@@ -170,7 +174,7 @@ test('an admin override is recorded, covers only what was shown, and lapses when
   s.jira.permissions.push('ADMINISTER_PROJECTS');
   await s.assembled();
   await loadRegister(s.store, DEMO_REV_D, '2026-12-22');
-  const covers = (await s.open()).result.blocks.map((b) => b.id);
+  const covers = (await s.open()).result.blocks.map((b) => b.key);
   const done = await s.handlers.override({ payload: { reason: 'Insurer agreed', covers }, context });
   assert.equal(done.result.verdict, 'overridden');
   assert.match(done.result.message, /superseded/);
@@ -302,4 +306,100 @@ test('after a move the pack remembers its old key and its own gap does not block
   assert.deepEqual(await s.release(), { result: true });
   await s.store.save('gap', 'GAP-2', { type: 'impairment', assetKey: 'CV-3', issueId: '9', workOrderKey: 'WO-31', status: 'open' }, 0);
   assert.equal((await s.release()).result, false);
+});
+
+test('an override holds in the panel and the validator for the problem shown, and not for the next one', async () => {
+  const s = await site();
+  s.jira.permissions.push('ADMINISTER_PROJECTS');
+  await s.assembled();
+  const override = async () => s.handlers.override({ payload: { reason: 'ok', covers: (await s.open()).result.blocks.map((b) => b.key) }, context });
+  const both = async () => [(await s.open()).result.ok, (await s.release()).result];
+
+  s.jira.pageVersion = 5;
+  assert.equal((await override()).result.verdict, 'overridden');
+  assert.deepEqual(await both(), [true, true]);
+  s.jira.pageVersion = 6;
+  assert.deepEqual(await both(), [false, false]);
+  await override();
+  assert.deepEqual(await both(), [true, true]);
+
+  // Refused to the person and unreachable for the app: worded differently, but the same problem.
+  s.jira.confluenceStatus = 403;
+  await override();
+  s.jira.confluenceStatus = 500;
+  assert.deepEqual(await both(), [true, true]);
+  s.jira.confluenceStatus = 200;
+  assert.deepEqual(await both(), [false, false]);
+
+  s.jira.pageVersion = 4;
+  await loadRegister(s.store, DEMO_REV_D, '2026-12-22');
+  await override();
+  assert.deepEqual(await both(), [true, true]);
+  await loadRegister(s.store, demoRevE('2026-12-22'), '2026-12-22');
+  assert.deepEqual(await both(), [false, false]);
+});
+
+test('a link to a missing page can be dropped, only when it is certainly missing, and never to pass without a procedure', async () => {
+  const s = await site();
+  await s.assembled();
+  const drop = () => s.handlers.dropLink({ payload: { kind: 'procedure', id: '77' }, context });
+  const other = { id: '90', title: 'New impairment procedure', version: { number: 1 } };
+  assert.match((await drop()).error, /still exists/);
+  s.jira.pages = (who) => (who === 'app' ? [{ id: '77', title: 'Sprinkler impairment procedure', version: { number: 4 } }] : []);
+  assert.match((await drop()).error, /still exists/);
+  s.jira.pages = () => [other];
+  s.jira.more = true;
+  assert.match((await drop()).error, /could not be read completely/);
+  s.jira.more = false;
+  s.jira.confluenceStatus = 403;
+  assert.match((await drop()).error, /could not be read completely/);
+  s.jira.confluenceStatus = 200;
+  assert.match((await s.handlers.dropLink({ payload: { kind: 'procedure', id: '__proto__' }, context })).error, /not in this pack/);
+  assert.match((await s.handlers.dropLink({ payload: { kind: 'overrides', id: '0' }, context })).error, /Choose a link/);
+
+  s.jira.pages = () => [];
+  const bare = await drop();
+  assert.match(texts(bare), /needs 1 procedure\(s\) and 0 were found/);
+  assert.equal((await s.release()).result, false);
+  assert.deepEqual(bare.dropped, [{ kind: 'procedure', id: '77', by: 'priya', at: '2026-12-22T08:30:00.000Z', label: 'Sprinkler impairment procedure, version 4' }]);
+  s.jira.pages = () => [other];
+  assert.equal((await s.open()).result.verdict, 'pass');
+  assert.deepEqual(await s.release(), { result: true });
+});
+
+test('a drawing with no issued revision can be dropped, and a later issue blocks until it is linked', async () => {
+  const s = await site();
+  await s.assembled();
+  const drop = (id) => s.handlers.dropLink({ payload: { kind: 'drawings', id }, context });
+  assert.match((await drop('FP-201')).error, /has an issued revision/);
+  const withdraw = async (...numbers) => {
+    const { body, version } = await s.store.get('register', 'main');
+    await s.store.save('register', 'main', { ...body, drawings: body.drawings.map((d) => (numbers.includes(d.number) ? { ...d, status: 'superseded' } : d)) }, version);
+  };
+  await withdraw('FP-201');
+  assert.match(texts(await s.open()), /FP-201 has no current issued revision/);
+  const view = await drop('FP-201');
+  assert.equal(view.result.verdict, 'pass', texts(view));
+  assert.equal(view.dropped[0].label, 'FP-201 Rev C');
+  await loadRegister(s.store, DEMO_REV_D, '2026-12-22');
+  assert.equal((await s.release()).result, false);
+  assert.ok((await s.open()).drawings.some((d) => d.number === 'FP-201' && d.revision === 'D'));
+  await withdraw('FP-201', 'FP-105');
+  await drop('FP-201');
+  assert.match(texts(await drop('FP-105')), /needs 1 drawing\(s\) and 0 were found/);
+});
+
+test('two people opening a pack at once both get it, and an edit is never retried', async () => {
+  const s = await site();
+  await s.assembled();
+  const views = await Promise.all([s.open(), s.open()]);
+  assert.deepEqual(views.map((v) => v.result.verdict), ['pass', 'pass']);
+  const { save } = s.store;
+  let saves = 0;
+  s.store.save = async () => { saves += 1; throw new ConflictError(); };
+  await assert.rejects(s.open(), ConflictError);
+  assert.equal(saves, 2);
+  await assert.rejects(s.assembled(), ConflictError);
+  assert.equal(saves, 3);
+  s.store.save = save;
 });

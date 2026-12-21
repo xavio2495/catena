@@ -178,7 +178,7 @@ export const ReviewSection = ({ drawings, timeZone }) => {
       {record ? (
         <Stack space="space.100">
           <Text>{`Revision ${record.revision}, ${record.status}, outcome: ${labelOf(record.outcome)}`}</Text>
-          {canEdit && ['open', 'returned'].includes(record.status) ? (
+          {canEdit && ['open', 'returned', 'rejected'].includes(record.status) && !record.items.some((i) => i.decision?.decision === 'accept') ? (
             <Select
               placeholder="Change outcome"
               options={options(data.outcomes, labelOf)}

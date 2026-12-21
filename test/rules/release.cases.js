@@ -6,7 +6,7 @@ const proc = (s, p) => { s.procedure.items = [{ name: 'Proc', ...p }]; };
 const gap = (s, g) => { s.gaps = { state: 'found', items: [{ id: 'GAP-1', type: 'impairment', assetKey: 'CV-3', workOrderKey: 'WO-12', status: 'open', ...g }] }; };
 const override = (s, o) => {
   s.drawings.items[0].revision = 'C';
-  s.override = { by: 'ana', at: NOW, reason: 'Insurer agreed', isAdmin: true, covers: ['drawings:FP-201'], ...o };
+  s.override = { by: 'ana', at: NOW, reason: 'Insurer agreed', isAdmin: true, covers: ['drawings|["FP-201","C","D"]'], ...o };
 };
 const window = (s, start, end) => { s.workOrder.window = { start, end }; };
 const expiry = (s, date) => { sam(s).certificates = [cert('sprinkler-fitter', 'SF-1', date)]; };
@@ -55,5 +55,7 @@ export const cases = [
   ['admin override with reason', (s) => override(s), 'overridden'],
   ['override without admin role', (s) => override(s, { isAdmin: false }), 'blocked', 'needs an admin role'],
   ['override without reason', (s) => override(s, { reason: '  ' }), 'blocked', 'needs a person, a time and a reason'],
+  ['override, then a newer revision', (s) => { override(s); s.drawings.items[0].currentRevision = 'E'; }, 'blocked', 'does not cover'],
+  ['override saved by block id', (s) => override(s, { covers: ['drawings:FP-201'] }), 'blocked', 'does not cover'],
   ['override then a new problem', (s) => { override(s); gap(s); }, 'blocked', 'does not cover'],
 ];

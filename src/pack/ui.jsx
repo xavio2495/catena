@@ -88,7 +88,7 @@ const Override = ({ result, run, busy }) => {
         <Button
           appearance="warning"
           isDisabled={busy || !reason.trim()}
-          onClick={() => run('override', { reason, covers: result.blocks.map((b) => b.id) })}
+          onClick={() => run('override', { reason, covers: result.blocks.map((b) => b.key) })}
         >
           Override the problems listed above
         </Button>
@@ -108,6 +108,13 @@ const Sources = ({ data, run, busy, time }) => {
       {state[link]?.source ? <Text>{time(`Source: ${state[link].source}${state[link].at ? `, ${state[link].at}` : ''}`)}</Text> : null}
     </Stack>
   );
+  // Offered only when the source was read in full; the server checks again.
+  const drop = (kind, id) => (data.canEdit && state[kind]?.state === 'found' ? (
+    <Stack space="space.050">
+      <Text>{kind === 'procedure' ? 'This page was not found. It may have been renamed or deleted.' : 'No revision of this drawing is issued now.'}</Text>
+      <Inline><Button isDisabled={busy} onClick={() => run('dropLink', { kind, id })}>Drop this link</Button></Inline>
+    </Stack>
+  ) : null);
   return (
     <Stack space="space.100">
       {head('drawings', 'Drawings')}
@@ -115,7 +122,7 @@ const Sources = ({ data, run, busy, time }) => {
         <DrawingLink key={d.number} url={d.url} label={[`${d.number} Rev ${d.revision}`, d.title].filter(Boolean).join(', ')} issuedDate={d.issuedDate}>
           {data.canEdit && d.currentRevision && d.currentRevision !== d.revision ? (
             <Button isDisabled={busy} onClick={() => run('swapDrawing', { number: d.number })}>{`Swap to Rev ${d.currentRevision}`}</Button>
-          ) : null}
+          ) : d.currentRevision ? null : drop('drawings', d.number.toUpperCase())}
         </DrawingLink>
       ))}
       {head('procedure', 'Procedure')}
@@ -126,6 +133,13 @@ const Sources = ({ data, run, busy, time }) => {
           {data.canEdit && p.currentVersion && p.currentVersion !== p.linkedVersion ? (
             <Inline><Button isDisabled={busy} onClick={() => run('relinkProcedure', { id: p.id })}>{`Link version ${p.currentVersion}`}</Button></Inline>
           ) : null}
+          {p.currentVersion ? null : drop('procedure', p.id)}
+        </Stack>
+      ))}
+      {data.dropped.map((d) => (
+        <Stack key={`${d.id}-${d.at}`}>
+          <Text>{time(`Link dropped on ${d.at}: ${d.label}`)}</Text>
+          <User accountId={d.by} />
         </Stack>
       ))}
       {head('people', 'People')}

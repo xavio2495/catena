@@ -286,10 +286,11 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
 
     setOutcome: change((p, who) => onRecord(who, p.version, (record) => {
       if (!Object.hasOwn(pack.recipes, p.outcome ?? '')) return { error: 'Choose an outcome from the list.' };
-      if (!['open', 'returned'].includes(record.status) || record.decisions.some((d) => d.decision === 'accept')) {
+      // Rejected by the check counts too: the evidence may have been right for another outcome.
+      if (!['open', 'returned', 'rejected'].includes(record.status) || record.decisions.some((d) => d.decision === 'accept')) {
         return { error: 'The outcome cannot change once evidence has been sent or accepted.' };
       }
-      return { record: { ...record, outcome: p.outcome, claims: {}, result: null } };
+      return { record: { ...record, outcome: p.outcome, status: 'open', claims: {}, result: null } };
     })),
 
     openGap: change(async (p, who) => {
