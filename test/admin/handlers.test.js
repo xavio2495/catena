@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Refused } from '../../src/admin/guards.js';
+import { createAdmin } from '../../src/admin/handlers.js';
+import { findAsset } from '../../src/assets/index.js';
+import { DEMO_REV_D } from '../../src/demo/register.js';
+import { createConnector } from '../../src/graph/connector.js';
+
+function setup({ writeOk = true, editable = true } = {}) {
+  const docs = new Map();
+  const store = {
+    get: async (kind, id) => docs.get(`${kind}/${id}`) ?? null,
+    save: async (kind, id, body, version) => void docs.set(`${kind}/${id}`, { body, version: version + 1 }),
+    list: async () => ({ items: [], truncated: false }),
+  };
+  const kvsData = new Map();
+  const kvs = {
+    get: async (k) => kvsData.get(k),
+    set: async (k, v) => void kvsData.set(k, v),
+    delete: async (k) => void kvsData.delete(k),
+  };
+  const written = new Map();
+  const graph = {
+    setObjects: async ({ objects }) => {
+      if (writeOk) for (const o of objects) written.set(o.displayName.split(' [')[0], o);
+      return { success: writeOk };
+    },
+  };
+  const connector = createConnector({
+    kvs, graph, register: async () => (await store.get('register', 'main'))?.body.drawings ?? [],
+  });
+  const admin = createAdmin({ store, connector, canEdit: async () => editable });
+  return { store, connector, admin, written };
+}
+
+test('demo load, link to CV-3, then Rev D republishes Rev C as superseded', async () => {
+  const { admin, connector, written, store } = setup();
+  await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' });
+  const loaded = await admin.loadDemo();
+  assert.equal(loaded.published.count, 12);
+  assert.equal((await findAsset(store, 'cv-3')).state, 'found');
+  assert.equal((await admin.linkWorkOrder({ issueKey: 'WO-31', assetKey: 'cv-3' })).count, 2);
+  await admin.upload(DEMO_REV_D);
+  assert.match(written.get('FP-201 Rev C').displayName, /\[superseded\]/);
+  assert.equal((await connector.status()).count, 13);
+  assert.ok((await admin.overview()).checklist.every((line) => line.ok));
+});
+
+test('a failed graph write keeps the register and says so', async () => {
+  const { admin, connector } = setup({ writeOk: false });
+  await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' });
+  const result = await admin.loadDemo();
+  assert.equal(result.loaded, 12);
+  assert.equal(result.published.ok, false);
+  assert.equal((await admin.overview()).drawings, 12);
+});
+
+test('refused: bad CSV, unknown asset, no edit permission', async () => {
+  const { admin } = setup();
+  assert.ok((await admin.upload('nonsense')).errors.length);
+  await assert.rejects(admin.linkWorkOrder({ issueKey: 'WO-1', assetKey: 'NOPE' }), Refused);
+  await assert.rejects(setup({ editable: false }).admin.linkWorkOrder({ issueKey: 'WO-1', assetKey: 'CV-3' }), Refused);
+});

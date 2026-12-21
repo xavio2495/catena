@@ -15,8 +15,15 @@ modules:
         onConnectionChange:
           function: connection-change
   jira:adminPage:
+    - key: catena-admin
+      title: Catena setup
+      resource: admin-ui
+      render: native
+      resolver:
+        function: admin-resolver
     - key: catena-probe
       title: Catena probe
+      useAsConfig: true
       resource: probe-ui
       render: native
       resolver:
@@ -42,10 +49,32 @@ modules:
       function: portal-attachment
       events:
         - avi:jira:created:attachment
+    - key: migration-on-install
+      function: migration-enqueue
+      events:
+        - avi:forge:installed:app
+  scheduledTrigger:
+    - key: migration-hourly
+      function: migration-enqueue
+      interval: hour
+  consumer:
+    - key: migration-consumer
+      queue: schema-migration
+      function: migration-run
   objectStore:
     - key: fos
       storageClass: standard
+  sql:
+    - key: main
+      engine: mysql
   function:
+    - key: admin-resolver
+      handler: index.admin
+    - key: migration-enqueue
+      handler: index.enqueueMigration
+    - key: migration-run
+      handler: index.runMigration
+      timeoutSeconds: 900
     - key: portal-resolver
       handler: portal/index.portalResolver
     - key: portal-attachment
@@ -57,6 +86,8 @@ modules:
     - key: probe-validator
       handler: index.validateTransition
 resources:
+  - key: admin-ui
+    path: src/admin/ui.jsx
   - key: probe-ui
     path: src/probe/ui.jsx
   - key: portal-probe

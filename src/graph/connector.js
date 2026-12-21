@@ -2,11 +2,14 @@ import { designId, toDesignObject } from './design.js';
 
 const CONNECTION = 'graph:connection';
 const linksKey = (id) => `graph:links:${id}`;
+const issueKeyOf = (issueKey) => `graph:issue:${issueKey}`;
 const BATCH = 100;
 const CONNECTION_ID = /^[\x21-\x7e]{1,255}$/;
 
-export function createConnector({ kvs, graph, now = () => new Date() }) {
+// register() returns every drawing in the stored register.
+export function createConnector({ kvs, graph, register, now = () => new Date() }) {
   const status = async () => (await kvs.get(CONNECTION)) ?? null;
+  const linkedTo = async (issueKey) => (await kvs.get(issueKeyOf(issueKey))) ?? [];
 
   // Associations replace the whole set on each write, so every write resends the stored links.
   async function publish(drawings) {
@@ -19,37 +22,53 @@ export function createConnector({ kvs, graph, now = () => new Date() }) {
       objects.push(toDesignObject(drawing, { now: time, issueKeys }));
     }
     let accepted = 0;
-    let failure;
-    for (let i = 0; i < objects.length && !failure; i += BATCH) {
+    for (let i = 0; i < objects.length; i += BATCH) {
       const batch = objects.slice(i, i + BATCH);
       const response = await graph.setObjects({ connectionId: connection.connectionId, objects: batch });
       const rejected = response.results?.rejected ?? [];
       if (!response.success || rejected.length) {
         console.error('Design write failed', { error: response.error, rejected });
-        failure = response.success ? `The graph rejected ${rejected.length} drawing(s)` : 'The graph write failed';
-      } else {
-        accepted += batch.length;
+        const error = response.success ? `The graph rejected ${rejected.length} drawing(s)` : 'The graph write failed';
+        return { ok: false, error, count: accepted };
       }
+      accepted += batch.length;
+    }
+    return { ok: true, count: accepted };
+  }
+
+  // The only write that updates the count and error on the status card.
+  async function publishRegister() {
+    const connection = await status();
+    if (!connection) return publish([]);
+    let result;
+    try {
+      result = await publish(await register());
+    } catch (error) {
+      console.error('Register publish failed', { name: error.name });
+      result = { ok: false, error: 'The register could not be published' };
     }
     await kvs.set(CONNECTION, {
       ...connection,
-      lastSyncAt: time.toISOString(),
-      count: accepted,
-      error: failure ?? null,
+      lastSyncAt: now().toISOString(),
+      count: result.count ?? 0,
+      error: result.error ?? null,
     });
-    return failure ? { ok: false, error: failure } : { ok: true, count: accepted };
+    return result;
   }
 
   // The caller checks that the user may edit the issue before calling this.
-  async function link(drawing, issueKey) {
-    const key = linksKey(designId(drawing));
-    // shortcut: read-modify-write without a lock, use a transaction if two users can link one drawing at once
-    const keys = new Set((await kvs.get(key)) ?? []);
-    await kvs.set(key, [...keys.add(issueKey)]);
-    return publish([drawing]);
+  // Links are stored first, so a failed graph write is repaired by the next publish.
+  async function link(drawings, issueKey) {
+    // shortcut: read-modify-write without a lock, use a transaction if two users can link at once
+    const add = async (key, value) => kvs.set(key, [...new Set((await kvs.get(key)) ?? []).add(value)]);
+    for (const drawing of drawings) {
+      await add(linksKey(designId(drawing)), issueKey);
+      await add(issueKeyOf(issueKey), designId(drawing));
+    }
+    return publish(drawings);
   }
 
-  async function onConnectionChange(request, drawings) {
+  async function onConnectionChange(request) {
     const { action, connectionId } = request ?? {};
     if (!['CREATED', 'UPDATED', 'DELETED'].includes(action) || !CONNECTION_ID.test(connectionId ?? '')) {
       return { success: false, message: 'Unknown connection event' };
@@ -59,9 +78,9 @@ export function createConnector({ kvs, graph, now = () => new Date() }) {
       return { success: true };
     }
     await kvs.set(CONNECTION, { connectionId, connectedAt: now().toISOString() });
-    const result = await publish(drawings);
+    const result = await publishRegister();
     return result.ok ? { success: true } : { success: false, message: result.error };
   }
 
-  return { status, publish, link, onConnectionChange };
+  return { status, linkedTo, publish, publishRegister, link, onConnectionChange };
 }

@@ -1,0 +1,73 @@
+import { findAsset, ASSET_SOURCE, saveAsset } from '../assets/index.js';
+import { DEMO_ASSETS } from '../demo/assets.js';
+import { DEMO_REGISTER } from '../demo/register.js';
+import { readLinkedDesigns } from '../graph/links.js';
+import { loadRegister } from '../register/loadRegister.js';
+import { Refused } from './guards.js';
+
+// Every handler here runs only after the caller was confirmed as a Jira administrator.
+export function createAdmin({ store, connector, requestGraph, readIssue, canEdit, now = () => new Date() }) {
+  // shortcut: dates are UTC, so a site ahead of UTC cannot load a drawing issued "today" for a few hours
+  const today = () => now().toISOString().slice(0, 10);
+  const drawings = async () => (await store.get('register', 'main'))?.body.drawings ?? [];
+
+  async function load(csv) {
+    const result = await loadRegister(store, csv, today());
+    if (result.errors.length) return result;
+    // The register is saved at this point: a graph failure is reported separately and can be retried.
+    return { ...result, published: await connector.publishRegister() };
+  }
+
+  async function overview() {
+    const connection = await connector.status();
+    let register = null;
+    let asset = null;
+    try {
+      register = await drawings();
+      asset = await findAsset(store, DEMO_ASSETS[0].key);
+    } catch (error) {
+      console.error('Overview read failed', { name: error.name });
+    }
+    const check = (label, ok, fix) => ({ label, ok, fix: ok ? null : fix });
+    return {
+      connection,
+      drawings: register?.length ?? null,
+      superseded: register?.filter((d) => d.status === 'superseded').length ?? null,
+      assetSource: ASSET_SOURCE,
+      checklist: [
+        check('Database ready', register !== null, 'Wait a few minutes after installing, then refresh'),
+        check('Graph connector connected', Boolean(connection), 'Atlassian Administration > Apps > Connected apps > Catena > Connections > Connect'),
+        check('Drawing register loaded', Boolean(register?.length), 'Use "Load demo site" or upload a register CSV'),
+        check('Register written to the graph', Boolean(connection?.count) && !connection.error, 'Use "Write register to graph"'),
+        check('Demo assets indexed', asset?.state === 'found', 'Use "Load demo site" (demo only)'),
+      ],
+    };
+  }
+
+  async function loadDemo() {
+    for (const asset of DEMO_ASSETS) await saveAsset(store, asset);
+    return load(DEMO_REGISTER);
+  }
+
+  async function linkWorkOrder({ issueKey, assetKey }) {
+    if (!(await canEdit(issueKey))) throw new Refused('You cannot edit this work item');
+    const asset = await findAsset(store, assetKey);
+    if (asset.state !== 'found') throw new Refused(`Asset ${asset.state === 'none' ? 'not found' : 'index not connected'}`);
+    const linked = (await drawings()).filter((d) => d.status === 'issued' && d.assetKeys.includes(assetKey.toUpperCase()));
+    if (!linked.length) return { ok: true, count: 0, note: 'No issued drawing lists this asset' };
+    return connector.link(linked, issueKey);
+  }
+
+  async function readWorkOrder({ issueKey }, cloudId) {
+    const issue = await readIssue(issueKey);
+    return readLinkedDesigns({
+      requestGraph,
+      cloudId,
+      issueId: issue.id,
+      expected: (await connector.linkedTo(issueKey)).length,
+      now: now(),
+    });
+  }
+
+  return { overview, loadDemo, upload: load, publish: connector.publishRegister, linkWorkOrder, readWorkOrder };
+}

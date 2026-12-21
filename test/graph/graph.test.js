@@ -9,7 +9,7 @@ const drawing = {
   issuedDate: '2025-09-02', url: 'https://example.com/d', assetKeys: ['CV-3'],
 };
 
-function setup(response = { success: true }) {
+function setup(response = { success: true }, register = [drawing]) {
   const store = new Map();
   const writes = [];
   const kvs = {
@@ -18,7 +18,7 @@ function setup(response = { success: true }) {
     delete: async (k) => void store.delete(k),
   };
   const graph = { setObjects: async (r) => (writes.push(r), response) };
-  return { store, writes, connector: createConnector({ kvs, graph }) };
+  return { store, writes, connector: createConnector({ kvs, graph, register: async () => register }) };
 }
 
 test('design object carries revision and status and a storage-safe id', () => {
@@ -28,28 +28,38 @@ test('design object carries revision and status and a storage-safe id', () => {
   assert.match(designId({ number: 'A /1.b', revision: '0' }), /^[\w-]+$/);
 });
 
-test('connect writes drawings, later links resend the whole set', async () => {
-  const { connector, writes } = setup();
-  assert.deepEqual(await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' }, [drawing]), { success: true });
-  await connector.link(drawing, 'WO-1');
-  await connector.link(drawing, 'WO-2');
+const second = { ...drawing, number: 'FP-105' };
+const connect = (connector, connectionId = 'c1') => connector.onConnectionChange({ action: 'CREATED', connectionId });
+
+test('connect publishes the register, links resend the whole set and leave the count alone', async () => {
+  const { connector, writes } = setup({ success: true }, [drawing, second]);
+  assert.deepEqual(await connect(connector), { success: true });
+  await connector.link([drawing], 'WO-1');
+  await connector.link([drawing], 'WO-2');
   assert.deepEqual(writes.at(-1).objects[0].associations.set[0].values, ['WO-1', 'WO-2']);
-  assert.equal((await connector.status()).count, 1);
+  assert.equal((await connector.status()).count, 2);
+  assert.equal((await connector.linkedTo('WO-1')).length, 1);
 });
 
-test('refused: unknown events, writes before Connect, rejected objects', async () => {
+test('refused: unknown events, writes before Connect, rejected objects, unreadable register', async () => {
   const { connector, writes } = setup({ success: true, results: { rejected: [{}] } });
-  assert.equal((await connector.onConnectionChange({ action: 'OTHER', connectionId: 'c1' }, [drawing])).success, false);
-  assert.equal((await connector.onConnectionChange({ action: 'CREATED' }, [drawing])).success, false);
-  assert.equal((await connector.publish([drawing])).ok, false);
+  assert.equal((await connector.onConnectionChange({ action: 'OTHER', connectionId: 'c1' })).success, false);
+  assert.equal((await connector.onConnectionChange({ action: 'CREATED' })).success, false);
+  assert.equal((await connector.publishRegister()).ok, false);
   assert.equal(writes.length, 0);
-  assert.equal((await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' }, [drawing])).success, false);
+  assert.equal((await connect(connector)).success, false);
   assert.ok((await connector.status()).error);
+  const broken = createConnector({
+    kvs: { get: async () => ({ connectionId: 'c1' }), set: async () => {} },
+    graph: {},
+    register: async () => { throw new Error('no table'); },
+  });
+  assert.equal((await broken.publishRegister()).ok, false);
 });
 
 test('disconnect forgets only the matching connection', async () => {
   const { connector } = setup();
-  await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' }, [drawing]);
+  await connect(connector);
   await connector.onConnectionChange({ action: 'DELETED', connectionId: 'other' });
   assert.ok(await connector.status());
   await connector.onConnectionChange({ action: 'DELETED', connectionId: 'c1' });
@@ -61,13 +71,25 @@ const read = (body, expected = 0, ok = true) =>
     requestGraph: async () => ({ ok, status: ok ? 200 : 401, json: async () => body }),
     cloudId: 'x', issueId: '1', expected,
   });
-const edges = (list) => ({ data: { jiraWorkItemLinkedExternalDesigns: { edges: list } } });
+const edges = (list, pageInfo) => ({ data: { jiraWorkItemLinkedExternalDesigns: { edges: list, pageInfo } } });
 
 test('source states fail closed', async () => {
   assert.equal((await read(edges([{ node: {} }]), 1)).state, 'found');
-  assert.equal((await read(edges([]))).state, 'none_found');
-  assert.equal((await read(edges([]), 1)).state, 'not_connected');
-  assert.equal((await read({ errors: [{}], ...edges([]) })).state, 'not_connected');
-  assert.equal((await read({ data: null })).state, 'not_connected');
-  assert.equal((await read(edges([]), 0, false)).state, 'not_connected');
+  assert.equal((await read(edges([]))).state, 'none');
+  assert.equal((await read(edges([]), 1)).state, 'not-connected');
+  assert.equal((await read(edges([{ node: {} }]), 2)).state, 'not-connected');
+  assert.equal((await read({ errors: [{}], ...edges([]) })).state, 'not-connected');
+  assert.equal((await read({ data: null })).state, 'not-connected');
+  assert.equal((await read(edges([]), 0, false)).state, 'not-connected');
+});
+
+test('more than one page is followed; a list that never ends is not a full one', async () => {
+  const pages = (last) => async (query, { after }) => {
+    const n = Number(after ?? 0) + 1;
+    return { ok: true, json: async () => edges([{ node: { n } }], { hasNextPage: n < last, endCursor: String(n) }) };
+  };
+  const go = (last) => readLinkedDesigns({ requestGraph: pages(last), cloudId: 'x', issueId: '1', expected: 0 });
+  const two = await go(2);
+  assert.deepEqual([two.state, two.items.length], ['found', 2]);
+  assert.equal((await go(1000)).state, 'not-connected');
 });

@@ -3,31 +3,16 @@ import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import Resolver from '@forge/resolver';
 import { graph } from '@forge/teamwork-graph';
-import { createConnector } from '../graph/connector.js';
+import { adminDefine, canEdit, readIssue, requestGraph } from '../admin/define.js';
+import { isIssueKey, Refused } from '../admin/guards.js';
+import { connector } from '../graph/app.js';
 import { designId } from '../graph/design.js';
 import { readLinkedDesigns } from '../graph/links.js';
-import { checkPayload, hasPermission, isIssueKey, Refused } from './guards.js';
 import { sampleDrawings } from './sample.js';
 
 export const VALIDATOR_SNAPSHOT = 'probe:validator-snapshot';
-export const connector = createConnector({ kvs, graph });
 const resolver = new Resolver();
-
-function define(name, fields, run) {
-  resolver.define(name, async ({ payload, context }) => {
-    const started = Date.now();
-    try {
-      const admin = await api.asUser().requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
-      if (!(await hasPermission(admin, 'ADMINISTER'))) throw new Refused('Jira administrators only');
-      const result = await run(checkPayload(payload, fields), context);
-      return { ok: true, ms: Date.now() - started, result };
-    } catch (error) {
-      if (error instanceof Refused) return { ok: false, error: error.message };
-      console.error('Probe failed', { name, error: error.name });
-      return { ok: false, error: `${error.name}: the call failed (missing scope or not installed)` };
-    }
-  });
-}
+const define = adminDefine(resolver);
 
 // Status and a short, hand-picked view only: product payloads can carry account ids.
 async function summarise(response, pick) {
@@ -43,12 +28,6 @@ const attempt = async (call) => {
   }
 };
 
-async function readIssue(issueKey) {
-  const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary`);
-  if (!response.ok) throw new Refused(`Work item not readable (status ${response.status})`);
-  return response.json();
-}
-
 const sampleNumber = (value) => sampleDrawings().some((d) => d.number === value);
 
 define('status', {}, () => connector.status());
@@ -56,26 +35,14 @@ define('status', {}, () => connector.status());
 define('publish', {}, () => connector.publish(sampleDrawings()));
 
 define('link', { issueKey: isIssueKey, number: sampleNumber }, async ({ issueKey, number }) => {
-  const response = await api
-    .asUser()
-    .requestJira(route`/rest/api/3/mypermissions?permissions=EDIT_ISSUES&issueKey=${issueKey}`);
-  if (!(await hasPermission(response, 'EDIT_ISSUES'))) throw new Refused('You cannot edit this work item');
-  return connector.link(sampleDrawings().find((d) => d.number === number), issueKey);
+  if (!(await canEdit(issueKey))) throw new Refused('You cannot edit this work item');
+  return connector.link([sampleDrawings().find((d) => d.number === number)], issueKey);
 });
 
 define('read', { issueKey: isIssueKey }, async ({ issueKey }, context) => {
   const issue = await readIssue(issueKey);
-  let expected = 0;
-  for (const drawing of sampleDrawings()) {
-    const keys = (await kvs.get(`graph:links:${designId(drawing)}`)) ?? [];
-    if (keys.includes(issueKey)) expected++;
-  }
-  return readLinkedDesigns({
-    requestGraph: (query, variables) => api.asUser().requestTeamworkGraph(query, variables),
-    cloudId: context.cloudId,
-    issueId: issue.id,
-    expected,
-  });
+  const expected = (await connector.linkedTo(issueKey)).length;
+  return readLinkedDesigns({ requestGraph, cloudId: context.cloudId, issueId: issue.id, expected });
 });
 
 define('stored', {}, async () => {
