@@ -1,14 +1,14 @@
 import { findAsset, ASSET_SOURCE, saveAsset } from '../assets/index.js';
 import { DEMO_ASSETS } from '../demo/assets.js';
 import { loadDemoPeople } from '../demo/people.js';
-import { DEMO_REGISTER } from '../demo/register.js';
+import { DEMO_REGISTER, DEMO_REV_D, demoRevE } from '../demo/register.js';
 import { readLinkedDesigns } from '../graph/links.js';
 import { loadRegister } from '../register/loadRegister.js';
 import { readTitleBlock } from '../register/titleBlock.js';
 import { Refused } from './guards.js';
 
 // Every handler here runs only after the caller was confirmed as a Jira administrator.
-export function createAdmin({ store, connector, requestGraph, readIssue, canEdit, setUpDatabase, now = () => new Date() }) {
+export function createAdmin({ store, connector, requestGraph, readIssue, canEdit, setUpDatabase, demoMode, now = () => new Date() }) {
   // shortcut: dates are UTC, so a site ahead of UTC cannot load a drawing issued "today" for a few hours
   const today = () => now().toISOString().slice(0, 10);
   const drawings = async () => (await store.get('register', 'main'))?.body.drawings ?? [];
@@ -63,11 +63,22 @@ export function createAdmin({ store, connector, requestGraph, readIssue, canEdit
     return { drawing: errors.length ? null : read[0], errors, csv };
   }
 
-  async function loadDemo() {
-    // Every demo drawing links to example.com; anything else is a real register and is left untouched.
+  // Every demo drawing links to example.com; anything else is a real register and is left untouched.
+  async function refuseRealRegister() {
     if ((await drawings()).some((d) => !d.url.startsWith('https://example.com/'))) {
-      throw new Refused('This register already has drawings that are not demo data, so the demo was not loaded');
+      throw new Refused('This register already has drawings that are not demo data, so demo data was not loaded');
     }
+  }
+
+  // Stands in for the drawing office in a demo. Rev E is dated today on the app clock.
+  async function issueDemo({ revision }) {
+    if (!demoMode) throw new Refused('Demo revisions can only be issued in demo mode');
+    await refuseRealRegister();
+    return load(revision === 'D' ? DEMO_REV_D : demoRevE(today()));
+  }
+
+  async function loadDemo() {
+    await refuseRealRegister();
     await loadDemoPeople(store);
     for (const asset of DEMO_ASSETS) await saveAsset(store, asset);
     return load(DEMO_REGISTER);
@@ -93,5 +104,5 @@ export function createAdmin({ store, connector, requestGraph, readIssue, canEdit
     });
   }
 
-  return { overview, loadDemo, upload: load, previewPdf, publish: connector.publishRegister, linkWorkOrder, readWorkOrder };
+  return { overview, loadDemo, issueDemo, upload: load, previewPdf, publish: connector.publishRegister, linkWorkOrder, readWorkOrder };
 }

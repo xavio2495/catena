@@ -7,7 +7,7 @@ import { DEMO_REV_D } from '../../src/demo/register.js';
 import { createConnector } from '../../src/graph/connector.js';
 import { pdf } from '../register/pdf.js';
 
-function setup({ writeOk = true, editable = true, noTable = false } = {}) {
+function setup({ writeOk = true, editable = true, noTable = false, demoMode = false, now } = {}) {
   const docs = new Map();
   const store = {
     get: async (kind, id) => {
@@ -34,7 +34,7 @@ function setup({ writeOk = true, editable = true, noTable = false } = {}) {
     kvs, graph, register: async () => (await store.get('register', 'main'))?.body.drawings ?? [],
   });
   const queued = [];
-  const admin = createAdmin({ store, connector, canEdit: async () => editable, setUpDatabase: async () => queued.push(1) });
+  const admin = createAdmin({ demoMode, ...(now && { now }), store, connector, canEdit: async () => editable, setUpDatabase: async () => queued.push(1) });
   return { store, connector, admin, written, queued };
 }
 
@@ -102,4 +102,25 @@ test('a PDF is shown for checking, saved only when confirmed', async () => {
   const refused = await admin.previewPdf({ pdf: Buffer.from('<html>').toString('base64'), ...typed });
   assert.equal(refused.drawing, null);
   assert.equal(refused.csv, null);
+});
+
+test('demo mode issues Rev D, then Rev E dated today on the app clock', async () => {
+  const { admin, connector, written, store } = setup({ demoMode: true, now: () => new Date('2027-01-05T09:00:00Z') });
+  await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' });
+  await admin.loadDemo();
+  assert.deepEqual((await admin.issueDemo({ revision: 'D' })).superseded, [{ number: 'FP-201', revision: 'C', by: 'D' }]);
+  const issued = await admin.issueDemo({ revision: 'E' });
+  assert.ok(issued.published.ok);
+  assert.match(written.get('FP-201 Rev D').displayName, /\[superseded\]/);
+  const { drawings } = (await store.get('register', 'main')).body;
+  assert.equal(drawings.find((d) => d.number === 'FP-201' && d.revision === 'E').issuedDate, '2027-01-05');
+});
+
+test('demo revisions are refused outside demo mode and on a real register', async () => {
+  const off = setup();
+  await assert.rejects(off.admin.issueDemo({ revision: 'D' }), Refused);
+  assert.equal(await off.store.get('register', 'main'), null);
+  const real = setup({ demoMode: true });
+  await real.admin.upload('number,title,revision,status,issued date,url,asset keys\nA-1,Plan,A,issued,2025-01-01,https://drawings.acme.test/a1,CV-9');
+  await assert.rejects(real.admin.issueDemo({ revision: 'D' }), Refused);
 });
