@@ -210,6 +210,9 @@ test('a work order that was not on the confirmed list stays, and is named', asyn
   assert.equal(result.ok, false);
   assert.match(result.left.join(), /still there: WO-32.*not on the list/);
   assert.deepEqual([await ids('pack'), await ids('evidence')], [['11'], ['WO-32']]);
+  // WO-32 names Sam, so nobody goes until it does.
+  assert.deepEqual([(await s.store.get('people', 'main')).body.people.length, result.removed.people], [2, 0]);
+  assert.equal((await s.clear()).removed.people, 2);
 });
 
 test('an asset an older version wrote differently is still demo data', async () => {
