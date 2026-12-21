@@ -4,6 +4,7 @@ import { createAdmin } from '../../src/admin/handlers.js';
 import { findAsset } from '../../src/assets/index.js';
 import { createClear, createClearJob } from '../../src/demo/clear.js';
 import { createConnector } from '../../src/graph/connector.js';
+import { sampleDrawings } from '../../src/probe/sample.js';
 import { createStore } from '../../src/storage/documents.js';
 import { sqliteSql } from '../storage/sqlite.js';
 
@@ -108,6 +109,14 @@ test('the site keeps its own drawings, people, records and files, and hears why'
   assert.match(notes, /list them: CV-4/);
   assert.match(notes, /name them: Sam Okafor/);
   await assert.rejects(s.admin.loadDemo(), /not demo data/);
+});
+
+test('a demo drawing the register no longer holds leaves the graph, an own one with the same number stays', async () => {
+  await s.connector.publish(sampleDrawings());
+  await s.admin.upload(`${OWN}FP-202,Own plan,B,issued,2025-01-01,https://own.test/a1,XX-1`);
+  assert.equal(s.objects.size, 3);
+  assert.equal((await s.clear()).ok, true);
+  assert.deepEqual([...s.objects.values()], ['FP-202 Rev B [issued] Own plan']);
 });
 
 test('an own drawing that a demo revision had replaced is reported', async () => {

@@ -1,11 +1,16 @@
 // Takes the demo data out again. What an administrator or a contractor added for the site's own work is never removed.
 import { holdsAsset, removeAsset } from '../assets/index.js';
+import { designId } from '../graph/design.js';
+import { parseRegister } from '../register/register.js';
 import { belongs, keysOf } from '../workOrder.js';
 import { DEMO_ASSETS } from './assets.js';
 import { isDemoPerson } from './people.js';
-import { demoId } from './register.js';
+import { demoId, DEMO_REGISTER, DEMO_REV_D, demoRevE } from './register.js';
 
 const KINDS = ['pack', 'gap', 'update', 'evidence'];
+// Every drawing the demo can write, whether or not the register still holds it: the graph may have one the register lost.
+const LAST_DAY = '2026-12-31';
+const DEMO_DRAWINGS = [DEMO_REGISTER, DEMO_REV_D, demoRevE(LAST_DAY)].flatMap((csv) => parseRegister(csv, LAST_DAY).drawings);
 const upper = (value) => String(value ?? '').toUpperCase();
 const listed = (keys) => `${keys.slice(0, 10).join(', ')}${keys.length > 10 ? ` and ${keys.length - 10} more` : ''}`;
 
@@ -83,7 +88,10 @@ export function createClear({ store, connector, fos, kvs, resetClock }) {
     const first = await plan();
 
     // The graph goes first. If it refuses, the register still knows which drawings to take out next time.
-    const graph = await connector.remove(first.demo);
+    // A drawing of the site's own can have the same number and revision, and with that the same place in the graph.
+    const ownIds = new Set(first.own.map(designId));
+    const inGraph = new Map([...DEMO_DRAWINGS, ...first.demo].map((d) => [designId(d), d]).filter(([id]) => !ownIds.has(id)));
+    const graph = await connector.remove([...inGraph.values()]);
     if (!graph.ok) return { ok: false, removed, notes: [], left: [`${graph.error}. Nothing was cleared.`] };
 
     if (first.demo.length) {
