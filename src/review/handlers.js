@@ -1,0 +1,232 @@
+// Panel actions for review, gaps and field changes, with the Forge clients passed in so refusals can be tested.
+import { randomUUID } from 'node:crypto';
+import { createIssueAccess } from '../pack/access.js';
+import { CLOSURES, GAP_TYPES, escalate, evaluate, openGap } from '../gaps/gaps.js';
+import { ConflictError } from '../storage/documents.js';
+import { openAsBuilt } from '../updates/asBuilt.js';
+import { localDate } from '../rules/time.js';
+import { accept, decide, decisionFor, returnForRevision } from './review.js';
+import { retireTag } from './retire.js';
+
+const text = (v, max) => (typeof v === 'string' && v.trim() && v.trim().length <= max ? v.trim() : null);
+
+export function createReviewHandlers({ api, route, store, fos, pack, demoMode, openRecord, now = () => new Date() }) {
+  const authorise = createIssueAccess({ api, route });
+  const at = () => now().toISOString();
+  const recipeFor = (record) => (Object.hasOwn(pack.recipes, record.outcome) ? pack.recipes[record.outcome] : []);
+  const details = async (issueId) => (await store.get('pack', issueId))?.body.details ?? null;
+
+  async function view(who) {
+    const found = await store.get('evidence', who.issueKey);
+    const site = await details(who.issueId);
+    const register = (await store.get('register', 'main'))?.body;
+    const [gaps, updates] = await Promise.all([store.list('gap'), store.list('update')]);
+    const time = at();
+    let record = null;
+    if (found) {
+      const body = found.body;
+      const items = [];
+      for (const def of recipeFor(body)) {
+        const claim = body.claims[def.id] ?? null;
+        let url = null;
+        // Evidence files are only linked for people who may review them.
+        if (claim?.objectKey && who.canEdit) url = (await fos.createDownloadUrl(claim.objectKey))?.url ?? null;
+        items.push({
+          id: def.id, label: def.label, kind: def.kind, required: def.required !== false, url,
+          submitted: claim && { value: claim.value, unit: claim.unit, text: claim.text, certificate: claim.certificate },
+          range: def.kind === 'reading' ? `${def.min} to ${def.max} ${def.unit}` : null,
+          checks: (body.result?.checks ?? []).filter((c) => c.itemId === def.id),
+          decision: decisionFor(body, def.id),
+        });
+      }
+      record = {
+        version: found.version, status: body.status, outcome: body.outcome, revision: body.revision ?? 1,
+        items, checks: (body.result?.checks ?? []).filter((c) => c.itemId === null),
+      };
+    }
+    return {
+      record,
+      gaps: gaps.items.filter((g) => g.body.status !== 'closed' && g.body.assetKey === site?.assetKey).map((g) => {
+        const result = evaluate(g.body, register, time);
+        return {
+          id: g.id, type: g.body.type, actual: g.body.actual, openedAt: g.body.openedAt,
+          state: result.state, why: result.decidedBy?.text ?? null,
+          limits: g.body.limits.map((l) => ({
+            id: l.id, type: l.type, label: l.label, closes: l.closes === true,
+            text: result.limits.find((r) => r.id === l.id)?.text ?? null,
+          })),
+          escalations: g.body.escalations ?? [],
+        };
+      }),
+      updates: updates.items.filter((u) => u.body.workOrderKey === who.issueKey).map((u) => u.body),
+      truncated: gaps.truncated || updates.truncated,
+      gapTypes: GAP_TYPES,
+      outcomes: Object.keys(pack.recipes),
+      canEdit: who.canEdit,
+      demoMode,
+      canOpenRecord: Boolean(openRecord) && who.canEdit && !found,
+    };
+  }
+
+  // Every change needs edit permission, and a clash with another person's save is reported, never overwritten.
+  const change = (apply) => async ({ payload, context }) => {
+    const who = await authorise(context, 'EDIT_ISSUES');
+    try {
+      const error = await apply(payload ?? {}, who);
+      return error ? { error } : view(who);
+    } catch (e) {
+      if (e instanceof ConflictError) return { error: e.message };
+      throw e;
+    }
+  };
+
+  // The client says which version it was looking at, so a decision never lands on evidence it did not see.
+  async function onRecord(who, version, fn) {
+    const found = await store.get('evidence', who.issueKey);
+    if (!found) return 'No field record is open for this work order.';
+    if (found.version !== version) throw new ConflictError();
+    const { record, error } = fn(found.body);
+    if (error) return error;
+    await store.save('evidence', who.issueKey, record, found.version);
+    return null;
+  }
+
+  async function onGap(who, gapId, limitId, type, fn) {
+    const site = await details(who.issueId);
+    const found = typeof gapId === 'string' && gapId.startsWith('GAP-') ? await store.get('gap', gapId) : null;
+    if (!found || found.body.status === 'closed' || found.body.assetKey !== site?.assetKey) return 'That gap is not open on this asset.';
+    const limit = found.body.limits.find((l) => l.id === limitId && l.type === type);
+    if (!limit) return 'That limit does not take this entry.';
+    const time = at();
+    const { gap, error } = fn(found.body, limit, time);
+    if (error) return error;
+    const register = (await store.get('register', 'main'))?.body;
+    // Evaluated at once, so a "No" escalates without waiting for the hourly run.
+    await store.save('gap', gapId, escalate(gap, evaluate(gap, register, time), time) ?? gap, found.version);
+    return null;
+  }
+
+  // The gap is closed by the accepted recipe for that closure, and only that way.
+  async function closeGap(who, record, time) {
+    if (!record.gapId || !CLOSURES.includes(record.outcome)) return;
+    const found = await store.get('gap', record.gapId);
+    if (!found || found.body.status === 'closed') return;
+    const closure = {
+      outcome: record.outcome, by: who.accountId, at: time, recordId: record.recordId,
+      ...(record.outcome === 'made-permanent' ? { handOff: true } : {}),
+    };
+    await store.save('gap', record.gapId, { ...found.body, status: 'closed', closure }, found.version);
+  }
+
+  return {
+    async reviewLoad({ context }) {
+      return view(await authorise(context, 'BROWSE_PROJECTS'));
+    },
+
+    // Creates what the contractor submits evidence against, from the people and window on the pack.
+    openFieldRecord: change(async (p, who) => {
+      if (!openRecord) return 'Field records cannot be opened yet.';
+      const site = await details(who.issueId);
+      if (!site?.people.length) return 'Set the work order details and name the people first.';
+      if (!Object.hasOwn(pack.recipes, p.outcome ?? '')) return 'Choose an outcome from the list.';
+      if (await store.get('evidence', who.issueKey)) return 'A field record is already open for this work order.';
+      const catalogue = (await store.get('people', 'main'))?.body.people ?? [];
+      const people = [];
+      for (const id of site.people) {
+        const person = catalogue.find((c) => c.id === id);
+        if (!person) return `${id} is no longer in the contractor records.`;
+        // The portal recognises a submitter by their account, so a person without one could never submit.
+        if (!person.accountId) return `${person.name} has no portal account on record.`;
+        people.push({ id: person.accountId, name: person.name, role: person.role, certificates: person.certificates });
+      }
+      const me = await api.asUser().requestJira(route`/rest/api/3/myself`);
+      const gaps = await store.list('gap');
+      const gap = gaps.items.find((g) => g.body.status !== 'closed' && g.body.workOrderKey === who.issueKey);
+      await openRecord(store, {
+        requestKey: who.issueKey, assetKey: site.assetKey, outcome: p.outcome, window: site.window, timeZone: site.timeZone,
+        coordinator: (me.ok && (await me.json()).displayName) || 'Site coordinator',
+        gapId: gap?.id ?? null, people,
+      });
+      return null;
+    }),
+
+    decide: change((p, who) => onRecord(who, p.version, (record) =>
+      decide(record, recipeFor(record), p, { accountId: who.accountId, at: at(), demoMode }))),
+
+    returnRevision: change((p, who) => onRecord(who, p.version, (record) => returnForRevision(record, at()))),
+
+    // Safe to repeat: if closing the gap failed the first time, pressing it again finishes the job.
+    close: change(async (p, who) => {
+      const time = at();
+      let closed;
+      const error = await onRecord(who, p.version, (record) => {
+        const out = accept(record, recipeFor(record), { accountId: who.accountId, at: time, demoMode });
+        closed = out.record;
+        return out;
+      });
+      if (error) return error;
+      await closeGap(who, closed, time);
+      await retireTag(store, who.issueKey);
+      return null;
+    }),
+
+    setOutcome: change((p, who) => onRecord(who, p.version, (record) => {
+      if (!Object.hasOwn(pack.recipes, p.outcome ?? '')) return { error: 'Choose an outcome from the list.' };
+      if (!['open', 'returned'].includes(record.status) || record.decisions.some((d) => d.decision === 'accept')) {
+        return { error: 'The outcome cannot change once evidence has been sent or accepted.' };
+      }
+      return { record: { ...record, outcome: p.outcome, claims: {}, result: null } };
+    })),
+
+    openGap: change(async (p, who) => {
+      const site = await details(who.issueId);
+      const actual = text(p.actual, 500);
+      if (!site) return 'Set the work order details first.';
+      if (!GAP_TYPES.includes(p.type) || !actual) return 'Choose the type and describe the actual state.';
+      const gapId = await openGap(store, {
+        type: p.type, assetKey: site.assetKey, workOrderKey: who.issueKey, timeZone: site.timeZone,
+        recorded: text(p.recorded, 500), actual, accountId: who.accountId, at: at(), limits: pack.limits,
+      });
+      const found = await store.get('evidence', who.issueKey);
+      if (found && !found.body.gapId) await store.save('evidence', who.issueKey, { ...found.body, gapId }, found.version);
+      return null;
+    }),
+
+    attest: change((p, who) => onGap(who, p.gapId, p.limitId, 'condition', (gap, limit, time) => {
+      if (p.answer !== 'yes' && p.answer !== 'no') return { error: 'Answer yes or no.' };
+      const entry = { limitId: limit.id, answer: p.answer, at: time, by: who.accountId };
+      return { gap: { ...gap, attestations: [...gap.attestations, entry] } };
+    })),
+
+    addReading: change((p, who) => onGap(who, p.gapId, p.limitId, 'counter', (gap, limit, time) => {
+      const value = typeof p.value === 'string' && p.value.trim() ? Number(p.value) : p.value;
+      if (!Number.isFinite(value) || value < 0) return { error: 'Enter the reading as a number.' };
+      return { gap: { ...gap, readings: [...gap.readings, { limitId: limit.id, value, at: time, by: who.accountId }] } };
+    })),
+
+    addEvent: change((p, who) => onGap(who, p.gapId, p.limitId, 'event', (gap, limit, time) => {
+      // An event that ends the gap comes only from accepted evidence.
+      if (limit.closes) return { error: 'This is recorded by accepting the evidence, not by hand.' };
+      return { gap: { ...gap, events: [...gap.events, { name: limit.event, at: time, by: who.accountId }] } };
+    })),
+
+    fieldChange: change(async (p, who) => {
+      const doc = (await store.get('pack', who.issueId))?.body;
+      const number = String(p.number ?? '').trim().toUpperCase();
+      if (!doc?.details || !Object.hasOwn(doc.drawings, number)) return 'Choose a drawing from this pack.';
+      const updates = await store.list('update');
+      if (updates.truncated) return 'There are too many open items to check for a duplicate.';
+      const same = (u) => u.body.status === 'open' && u.body.workOrderKey === who.issueKey && u.body.number.toUpperCase() === number;
+      if (updates.items.some(same)) return `An as-built update for ${number} is already owed on this work order.`;
+      const { item, error } = openAsBuilt({
+        drawing: { number, revision: doc.drawings[number] },
+        note: p.note,
+        changedDate: localDate(now().getTime(), doc.details.timeZone),
+        accountId: who.accountId,
+      }, pack.asBuiltDueDays);
+      if (error) return error;
+      await store.save('update', `AB-${randomUUID()}`, { ...item, workOrderKey: who.issueKey, assetKey: doc.details.assetKey }, 0);
+      return null;
+    }),
+  };
+}

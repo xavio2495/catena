@@ -3,6 +3,7 @@ import ForgeReconciler, {
   Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, SectionMessage, Stack, Text, TextArea, Textfield, User,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { ReviewSection } from '../review/ui.jsx';
 
 const STATE = { found: 'success', none: 'default', stale: 'moved', 'not-connected': 'removed' };
 const VERDICT = {
@@ -175,6 +176,7 @@ const App = () => {
       <Sources data={data} run={run} busy={busy} />
       <GraphReadBack pack={data} />
       {data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} /> : null}
+      <ReviewSection drawings={data.drawings} />
       {data.canEdit ? <Details data={data} run={run} busy={busy} /> : null}
     </Stack>
   );

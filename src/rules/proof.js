@@ -1,7 +1,7 @@
 import { fromWallClock, instant, isTimeZone, localDate } from './time.js';
 import { certKey, coverProblem, personProblems } from './certificates.js';
 
-export const DHASH_MAX_DISTANCE = 6;
+export const DHASH_MAX_DISTANCE = 8;
 const PHOTO = 'photo-with-tag';
 const SHA = /^[0-9a-f]{64}$/i;
 const DHASH = /^[0-9a-f]{16}$/i;
@@ -13,6 +13,9 @@ export function hammingDistance(a, b) {
   if (!DHASH.test(a ?? '') || !DHASH.test(b ?? '')) return null;
   return (BigInt(`0x${a}`) ^ BigInt(`0x${b}`)).toString(2).replaceAll('0', '').length;
 }
+
+export const fingerprint = (i) =>
+  JSON.stringify([i.sha256?.toLowerCase(), i.value, i.unit, i.text, i.by].map((v) => v ?? null));
 
 const filled = (v) => String(v ?? '').trim() !== '';
 const PRESENT = {
@@ -77,7 +80,7 @@ function check(submission, pack) {
 
     const before = previous.get(id);
     if (before?.decision === 'accept') {
-      if (!sameHash(item.sha256, before.sha256)) add('C10', 'reject', id, 'This item was accepted and is locked.');
+      if (fingerprint(item) !== fingerprint(before)) add('C10', 'reject', id, 'This item was accepted and is locked.');
       return;
     }
     if (before && sameHash(item.sha256, before.sha256)) add('C10', 'reject', id, 'This is the same file that was rejected.');

@@ -4,8 +4,8 @@ import { fromWallClock, instant, isTimeZone } from '../rules/time.js';
 import {
   certificateRegister, drawingsSource, gapsSource, linkDrawings, peopleSource, procedureSource, readProcedure, readStored,
 } from './sources.js';
+import { createIssueAccess } from './access.js';
 
-const REFUSED = 'You do not have permission to do this on this work order.';
 const UNCHECKED = 'Catena could not check this pack, so release is refused. Open the pack panel and try again.';
 const ASSET_KEY = /^[A-Z0-9][A-Z0-9 ._/-]{0,63}$/;
 const LOCAL = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)$/;
@@ -24,6 +24,7 @@ export function createPackHandlers({
   api, route, store, pack, connector, readGraph, demoMode, graphTimeout = 9000, now = () => new Date(),
 }) {
   const procedureRule = pack.documents.find((d) => d.kind === 'procedure');
+  const authorise = createIssueAccess({ api, route });
   const readPages = (asApp) => readProcedure({ api, route, asApp, match: procedureRule?.match });
 
   // The one place a release is judged: the panel and the validator both come through here.
@@ -43,22 +44,6 @@ export function createPackHandlers({
       // An override given before the details changed no longer applies.
       override: override && instant(override.at) >= instant(updatedAt) ? override : null,
     }, pack, at);
-  }
-
-  // Every resolver starts here. The issue and account come from the signed Forge context only.
-  async function authorise(context, permission) {
-    const accountId = context?.accountId;
-    const issueId = String(context?.extension?.issue?.id ?? '');
-    const issueKey = context?.extension?.issue?.key;
-    if (!accountId || !/^\d+$/.test(issueId) || !/^[A-Z][A-Z0-9_]*-\d+$/.test(issueKey ?? '')) throw new Error(REFUSED);
-    const res = await api.asUser().requestJira(
-      route`/rest/api/3/mypermissions?issueId=${issueId}&permissions=BROWSE_PROJECTS,EDIT_ISSUES,ADMINISTER_PROJECTS`,
-    );
-    if (!res.ok) throw new Error(REFUSED);
-    const { permissions } = await res.json();
-    const may = (name) => permissions?.[name]?.havePermission === true;
-    if (!may(permission)) throw new Error(REFUSED);
-    return { accountId, issueId, issueKey, canEdit: may('EDIT_ISSUES'), isAdmin: may('ADMINISTER_PROJECTS') };
   }
 
   async function read(issueId, issueKey) {

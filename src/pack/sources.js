@@ -41,7 +41,10 @@ export function linkDrawings(register, assetKey, links) {
 export function peopleSource(catalogue, ids) {
   const source = 'Catena contractor records';
   if (!Array.isArray(catalogue)) return unread(source);
-  return listed(source, null, catalogue.filter((p) => ids.includes(p.id)));
+  // A chosen person with no record stays in the list, holding nothing, so release blocks on them.
+  const items = ids.map((id) => catalogue.find((p) => p.id === id)
+    ?? { id, name: `${id} (record missing)`, role: 'unknown', certificates: [] });
+  return listed(source, null, items);
 }
 
 export const certificateRegister = (catalogue) =>
