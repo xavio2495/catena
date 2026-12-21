@@ -17,7 +17,7 @@ const claims = () => ({
   attest: { itemId: 'attest', text: 'Sam', by: 'sam', at: '2026-12-22T11:00:00Z', receivedAt: '2026-12-22T11:00:00Z' },
 });
 
-async function site({ demoMode = false } = {}) {
+async function site({ demoMode = false, openRecord } = {}) {
   const who = { accountId: 'priya', permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'] };
   const api = {
     asUser: () => ({
@@ -34,7 +34,7 @@ async function site({ demoMode = false } = {}) {
     result: { verdict: 'ok', checks: [] },
   }, 0);
   const h = createReviewHandlers({
-    api, route, store, pack: fire, demoMode, now: () => new Date(clock.at),
+    api, route, store, pack: fire, demoMode, openRecord, now: () => new Date(clock.at),
     fos: { createDownloadUrl: async (key) => ({ url: `https://files.example/${key}` }) },
   });
   const call = (name, payload = {}) => h[name]({ payload, context: { accountId: who.accountId, extension: { issue: { id: '10031', key: 'WO-31' } } } });
@@ -104,7 +104,7 @@ test('a rejection needs a reason, and a stale screen is told to reload', async (
 test('every change needs edit permission', async () => {
   const s = await site();
   s.who.permissions = ['BROWSE_PROJECTS'];
-  for (const name of ['decide', 'returnRevision', 'close', 'setOutcome', 'openGap', 'attest', 'addReading', 'addEvent', 'fieldChange']) {
+  for (const name of ['decide', 'returnRevision', 'close', 'setOutcome', 'openFieldRecord', 'openGap', 'attest', 'addReading', 'addEvent', 'fieldChange']) {
     await assert.rejects(s.call(name), /permission/, name);
   }
   const view = await s.call('reviewLoad');
@@ -125,6 +125,22 @@ test('a "No" escalates at once and once; the hourly run records a missed confirm
   assert.deepEqual(await sweepGaps(late.store, '2026-12-22T12:00:00Z'), { escalated: 0 });
   assert.deepEqual(await sweepGaps(late.store, '2026-12-22T18:00:00Z'), { escalated: 1 });
   assert.deepEqual(await sweepGaps(late.store, '2026-12-22T19:00:00Z'), { escalated: 0 });
+});
+
+test('a field record carries the named people by account id, and needs one for each', async () => {
+  const opened = [];
+  const s = await site({ openRecord: async (_, input) => opened.push(input) });
+  const stored = await s.store.get('pack', '10031');
+  const window = { start: '2026-12-22T10:00:00Z', end: '2026-12-22T16:00:00Z' };
+  await s.store.save('pack', '10031', { ...stored.body, details: { ...stored.body.details, window, people: ['P-SAM'] } }, stored.version);
+  const person = { id: 'P-SAM', name: 'Sam', role: 'technician', certificates: [] };
+  await s.store.save('people', 'main', { people: [person] }, 0);
+  s.store.get = ((get) => async (kind, id) => (kind === 'evidence' ? null : get(kind, id)))(s.store.get);
+  assert.match((await s.call('openFieldRecord', { outcome: 'restored' })).error, /Sam has no portal account/);
+  await s.store.save('people', 'main', { people: [{ ...person, accountId: 'acc-sam' }] }, 1);
+  await s.call('openFieldRecord', { outcome: 'restored' });
+  assert.equal(opened[0].requestKey, 'WO-31');
+  assert.deepEqual(opened[0].people.map((p) => p.id), ['acc-sam']);
 });
 
 test('a closing event cannot be recorded by hand', async () => {

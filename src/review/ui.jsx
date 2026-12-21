@@ -136,6 +136,13 @@ export const ReviewSection = ({ drawings }) => {
           ) : null}
         </Stack>
       ) : <Text>No field record is open for this work order.</Text>}
+      {data.canOpenRecord ? (
+        <Select
+          placeholder="Open a field record for the outcome"
+          options={options(data.outcomes)}
+          onChange={(o) => run('openFieldRecord', { outcome: o.value })}
+        />
+      ) : null}
 
       <Heading size="small">Gaps on the asset</Heading>
       {data.gaps.length ? data.gaps.map((g) => <Gap key={g.id} gap={g} canEdit={canEdit} run={run} busy={busy} />) : <Text>None open.</Text>}

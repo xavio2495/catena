@@ -10,7 +10,7 @@ import { retireTag } from './retire.js';
 
 const text = (v, max) => (typeof v === 'string' && v.trim() && v.trim().length <= max ? v.trim() : null);
 
-export function createReviewHandlers({ api, route, store, fos, pack, demoMode, now = () => new Date() }) {
+export function createReviewHandlers({ api, route, store, fos, pack, demoMode, openRecord, now = () => new Date() }) {
   const authorise = createIssueAccess({ api, route });
   const at = () => now().toISOString();
   const recipeFor = (record) => (Object.hasOwn(pack.recipes, record.outcome) ? pack.recipes[record.outcome] : []);
@@ -64,6 +64,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, n
       outcomes: Object.keys(pack.recipes),
       canEdit: who.canEdit,
       demoMode,
+      canOpenRecord: Boolean(openRecord) && who.canEdit && !found,
     };
   }
 
@@ -121,6 +122,33 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, n
     async reviewLoad({ context }) {
       return view(await authorise(context, 'BROWSE_PROJECTS'));
     },
+
+    // Creates what the contractor submits evidence against, from the people and window on the pack.
+    openFieldRecord: change(async (p, who) => {
+      if (!openRecord) return 'Field records cannot be opened yet.';
+      const site = await details(who.issueId);
+      if (!site?.people.length) return 'Set the work order details and name the people first.';
+      if (!Object.hasOwn(pack.recipes, p.outcome ?? '')) return 'Choose an outcome from the list.';
+      if (await store.get('evidence', who.issueKey)) return 'A field record is already open for this work order.';
+      const catalogue = (await store.get('people', 'main'))?.body.people ?? [];
+      const people = [];
+      for (const id of site.people) {
+        const person = catalogue.find((c) => c.id === id);
+        if (!person) return `${id} is no longer in the contractor records.`;
+        // The portal recognises a submitter by their account, so a person without one could never submit.
+        if (!person.accountId) return `${person.name} has no portal account on record.`;
+        people.push({ id: person.accountId, name: person.name, role: person.role, certificates: person.certificates });
+      }
+      const me = await api.asUser().requestJira(route`/rest/api/3/myself`);
+      const gaps = await store.list('gap');
+      const gap = gaps.items.find((g) => g.body.status !== 'closed' && g.body.workOrderKey === who.issueKey);
+      await openRecord(store, {
+        requestKey: who.issueKey, assetKey: site.assetKey, outcome: p.outcome, window: site.window, timeZone: site.timeZone,
+        coordinator: (me.ok && (await me.json()).displayName) || 'Site coordinator',
+        gapId: gap?.id ?? null, people,
+      });
+      return null;
+    }),
 
     decide: change((p, who) => onRecord(who, p.version, (record) =>
       decide(record, recipeFor(record), p, { accountId: who.accountId, at: at(), demoMode }))),
