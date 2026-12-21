@@ -24,12 +24,12 @@ export const NotifyList = ({ timeZone }) => {
       <Heading size="small">Notify</Heading>
       {error ? <Text>{error}</Text> : null}
       {data.items.map((item) => (
-        <Inline key={item.name} space="space.100" alignBlock="center">
+        <Stack key={item.name} space="space.050">
           <Text>{item.name}</Text>
           {item.at ? <Text>{siteTimes(`told ${item.at}, recorded by`, timeZone)}</Text> : null}
           {item.by ? <User accountId={item.by} /> : null}
-          {!item.at && data.canEdit ? <Button onClick={() => run('tick', { name: item.name })}>Told</Button> : null}
-        </Inline>
+          {!item.at && data.canEdit ? <Inline><Button onClick={() => run('tick', { name: item.name })}>Told</Button></Inline> : null}
+        </Stack>
       ))}
     </Stack>
   );

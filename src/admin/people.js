@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { certKey } from '../rules/certificates.js';
 import { isDate } from '../rules/time.js';
 import { ConflictError } from '../storage/documents.js';
+import { belongs, keysOf } from '../workOrder.js';
 import { Refused } from './guards.js';
 
 const MAX_PEOPLE = 500;
@@ -84,12 +85,17 @@ export function createPeople({ store, pack, now = () => new Date() }) {
   async function openWork(person) {
     const [packs, records] = await Promise.all([store.list('pack'), store.list('evidence')]);
     if (packs.truncated || records.truncated) throw new Refused('There are too many work orders to check, so nobody can be removed');
-    const accepted = new Set(records.items.filter((r) => r.body.status === 'accepted').map((r) => r.id));
-    const onPack = packs.items.filter((p) => p.body.details?.people?.includes(person.id)).map((p) => p.body.issueKey);
+    // A work order that moved project keeps its record under the old key, so the two are matched by issue id first.
+    const sameWork = (record, p) => belongs({ issueId: record.body.issueId, workOrderKey: record.id }, p.id, keysOf(p.body));
+    const accepted = records.items.filter((r) => r.body.status === 'accepted');
+    const onPack = packs.items
+      .filter((p) => p.body.details?.people?.includes(person.id) && !accepted.some((r) => sameWork(r, p)))
+      .map((p) => p.body.issueKey);
     const onRecord = records.items
-      .filter((r) => r.body.people?.some((p) => p.personId === person.id || (person.accountId && p.id === person.accountId)))
-      .map((r) => r.id);
-    return [...new Set([...onPack, ...onRecord])].filter((key) => !accepted.has(key));
+      .filter((r) => r.body.status !== 'accepted'
+        && r.body.people?.some((p) => p.personId === person.id || (person.accountId && p.id === person.accountId)))
+      .map((r) => packs.items.find((p) => sameWork(r, p))?.body.issueKey ?? r.id);
+    return [...new Set([...onPack, ...onRecord])];
   }
 
   async function remove({ id, version }) {
