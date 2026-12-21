@@ -364,6 +364,19 @@ test('typed text is kept for the same person on the same request only, and clear
   await assert.rejects(w.call('saveDraft', 'ana', 'ABC-1', { draft }), /Already submitted/);
 });
 
+test('a portal-only customer, whose account id holds colons, drafts and submits like anyone else', async () => {
+  const customer = 'qm:a713c8ea-1075-4e30-9d96-891a7d181739:5ad6d3581db05e2a66fa80b';
+  OWNERS['QM-1'] = customer;
+  const w = await world();
+  await w.open('QM-1', customer, { people: [{ ...person(customer), personId: 'P-QM' }] });
+  await w.call('saveDraft', customer, 'QM-1', { draft: { attest: { text: 'typed' } } });
+  assert.match([...w.drafts.keys()][0], /^(?!\s+$)[a-zA-Z0-9:._\s\-#]{1,500}$/, 'a key the store accepts');
+  assert.equal((await w.call('load', customer, 'QM-1')).draft.attest.text, 'typed');
+  const { nonce } = await w.call('printTag', customer, 'QM-1');
+  const view = await w.submit(customer, 'QM-1', items(w.put('QM-1', toJpeg(scene(9, 1600, 1200, nonce)))));
+  assert.equal(view.state, 'submitted', JSON.stringify(view.items.flatMap((i) => i.problems)));
+});
+
 test('someone not named on the record cannot save a draft, and a failing draft store does not stop the panel', async () => {
   const broken = async () => { throw new Error('storage down'); };
   const w = await world({ kvs: { get: broken, set: broken, delete: broken } });

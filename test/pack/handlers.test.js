@@ -504,6 +504,7 @@ test('with no snapshot to fall back on, an unread approval blocks, also in demo 
   s.jira.fail = '/approval';
   const view = await s.assembled();
   assert.deepEqual([view.approvalUnread, view.result.verdict], [true, 'blocked']);
+  assert.equal((await s.store.get('pack', '10031')).body.snapshot, null, 'an unread approval is not saved as none');
   assert.equal((await s.release()).result, false);
   s.jira.fail = null;
   assert.equal((await s.open()).result.verdict, 'pass');

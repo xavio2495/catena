@@ -9,13 +9,13 @@ const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 const ctx = (extra) => ({ accountId: 'me', extension: { request: { key: 'ABC-1' } }, ...extra });
 const request = { issueId: '10001', serviceDeskId: '1', reporter: { accountId: 'me' } };
 
-function setup({ user = reply(200, request), app = reply(200, request), stored = jpeg, own = true } = {}) {
+function setup({ user = reply(200, request), app = reply(200, request), stored = jpeg, own = true, shared = () => reply(200, { values: [], isLastPage: true }) } = {}) {
   const calls = { granted: [], deleted: [], set: [], appCalls: 0 };
   const handlers = createHandlers({
     route,
     api: {
       asUser: () => ({ requestJira: async () => user }),
-      asApp: () => ({ requestJira: async () => { calls.appCalls++; return app; } }),
+      asApp: () => ({ requestJira: async (path) => { calls.appCalls++; return path.includes('/participant') ? shared(Number(/start=(\d+)/.exec(path)[1])) : app; } }),
     },
     fos: {
       createUploadUrl: async (b) => { calls.granted.push(b); return { url: 'https://u' }; },
@@ -54,6 +54,27 @@ test('401 falls back to app rights only for the reporter', async () => {
   const { handlers } = setup({ user: reply(401) });
   assert.equal((await handlers.load({ context: ctx() })).accessPath, 'asApp + reporter match');
   await assert.rejects(handlers.load({ context: ctx({ accountId: 'other' }) }), /not your request/);
+});
+
+test('401 falls back to app rights for a participant too, on any page, and refuses a list it cannot read', async () => {
+  const pages = [[{ accountId: 'ann' }, { accountId: 'bob' }], [{ accountId: 'cat' }]];
+  const shared = (start) => reply(200, { values: pages[start / 2], isLastPage: start === 2 });
+  const { handlers } = setup({ user: reply(401), shared });
+  for (const accountId of ['ann', 'cat']) {
+    assert.equal((await handlers.load({ context: ctx({ accountId }) })).accessPath, 'asApp + participant match');
+  }
+  // Only the account in the context counts, and only an exact match.
+  for (const accountId of ['ca', 'Ann', 'dan']) {
+    await assert.rejects(handlers.load({ context: ctx({ accountId }), payload: { accountId: 'ann' } }), /^Error: not your request$/);
+  }
+  const broken = [() => reply(403), (start) => (start ? reply(500) : shared(0)), () => reply(200, {}), (start) => reply(200, { values: start ? [] : pages[0], isLastPage: false })];
+  for (const list of broken) {
+    const s = setup({ user: reply(401), shared: list });
+    await assert.rejects(s.handlers.load({ context: ctx({ accountId: 'cat' }) }), /^Error: not your request$/);
+    assert.equal((await s.handlers.load({ context: ctx() })).accessPath, 'asApp + reporter match', 'the reporter needs no list');
+  }
+  // A refusal of the person themselves is never retried with app rights.
+  await assert.rejects(setup({ user: reply(403), shared }).handlers.load({ context: ctx({ accountId: 'ann' }) }), /not your request/);
 });
 
 test('upload grant uses our key and refuses bad payloads', async () => {
