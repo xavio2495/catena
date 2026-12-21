@@ -1,0 +1,99 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHandlers } from '../../src/portal/handlers.js';
+import { MAX_BYTES, imageType, sha256, uploadRequest } from '../../src/portal/checks.js';
+
+const route = (s, ...v) => s.reduce((out, part, i) => out + part + (v[i] === undefined ? '' : encodeURIComponent(v[i])), '');
+const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, arrayBuffer: async () => body });
+const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+const ctx = (extra) => ({ accountId: 'me', extension: { request: { key: 'ABC-1' } }, ...extra });
+const request = { issueId: '10001', serviceDeskId: '1', reporter: { accountId: 'me' } };
+
+function setup({ user = reply(200, request), app = reply(200, request), stored = jpeg } = {}) {
+  const calls = { granted: [], deleted: [], set: [], appCalls: 0 };
+  const handlers = createHandlers({
+    route,
+    api: {
+      asUser: () => ({ requestJira: async () => user }),
+      asApp: () => ({ requestJira: async () => { calls.appCalls++; return app; } }),
+    },
+    fos: {
+      createUploadUrl: async (b) => { calls.granted.push(b); return { url: 'https://u' }; },
+      get: async () => ({ size: stored.length }),
+      createDownloadUrl: async () => ({ url: 'https://d' }),
+      delete: async (k) => calls.deleted.push(k),
+    },
+    kvs: { get: async (k) => ({ k }), set: async (k, v) => calls.set.push([k, v]) },
+    fetch: async () => reply(200, stored),
+  });
+  return { handlers, calls };
+}
+
+const meta = (over) => ({ allObjectMetadata: [{ length: 7, checksum: sha256(jpeg), checksumType: 'SHA256', ...over }] });
+const objectKey = 'probe/ABC-1/00000000-0000-0000-0000-000000000000';
+
+test('every resolver refuses a customer who cannot see the request', async () => {
+  for (const status of [403, 404]) {
+    const { handlers, calls } = setup({ user: reply(status) });
+    for (const name of ['load', 'grantUpload', 'verifyUpload', 'attachmentResult']) {
+      await assert.rejects(handlers[name]({ context: ctx(), payload: { ...meta(), objectKey } }), /^Error: not your request$/);
+    }
+    assert.equal(calls.granted.length, 0);
+    assert.equal(calls.appCalls, 0, 'a refusal must not be retried with app rights');
+  }
+});
+
+test('missing or malformed context is refused', async () => {
+  const { handlers } = setup();
+  for (const context of [undefined, {}, ctx({ accountId: undefined }), ctx({ extension: {} }), ctx({ extension: { request: { key: '../x' } } })]) {
+    await assert.rejects(handlers.load({ context }), /not your request/);
+  }
+});
+
+test('401 falls back to app rights only for the reporter', async () => {
+  const { handlers } = setup({ user: reply(401) });
+  assert.equal((await handlers.load({ context: ctx() })).accessPath, 'asApp + reporter match');
+  await assert.rejects(handlers.load({ context: ctx({ accountId: 'other' }) }), /not your request/);
+});
+
+test('upload grant uses our key and refuses bad payloads', async () => {
+  const { handlers, calls } = setup();
+  await handlers.grantUpload({ context: ctx(), payload: { ...meta(), key: '../../evil' } });
+  assert.match(calls.granted[0].key, /^probe\/ABC-1\/[0-9a-f-]{36}$/);
+  for (const bad of [undefined, {}, { allObjectMetadata: [] }, meta({ length: MAX_BYTES + 1 }), meta({ length: 0 }), meta({ checksum: 'x' }), meta({ checksumType: 'SHA1' })]) {
+    assert.throws(() => uploadRequest(bad));
+  }
+});
+
+test('a key from another request is refused', async () => {
+  const { handlers } = setup();
+  for (const key of [objectKey.replace('ABC-1', 'ABC-2'), 'probe/ABC-1/../ABC-2/x', 5]) {
+    await assert.rejects(handlers.verifyUpload({ context: ctx(), payload: { objectKey: key } }), /not your request/);
+  }
+});
+
+test('a disguised or oversized file is deleted', async () => {
+  const disguised = setup({ stored: Buffer.from('<svg onload=alert(1)>') });
+  await assert.rejects(disguised.handlers.verifyUpload({ context: ctx(), payload: { objectKey } }), /not a JPEG or PNG/);
+  assert.deepEqual(disguised.calls.deleted, [objectKey]);
+  const big = setup({ stored: { length: MAX_BYTES + 1 } });
+  await assert.rejects(big.handlers.verifyUpload({ context: ctx(), payload: { objectKey } }), /too large/);
+  assert.equal(imageType(jpeg), 'image/jpeg');
+});
+
+test('attachment result is scoped to the caller', async () => {
+  const { handlers } = setup();
+  assert.deepEqual(await handlers.attachmentResult({ context: ctx() }), { k: 'att:10001:me' });
+});
+
+test('trigger records the hash of what it read, and skips oversized or malformed events', async () => {
+  const { handlers, calls } = setup({ app: reply(200, jpeg) });
+  const attachment = { id: '10', issueId: '10001', size: '7', author: { accountId: 'me' } };
+  await handlers.onAttachment({ attachment });
+  assert.equal(calls.set[0][0], 'att:10001:me');
+  assert.equal(calls.set[0][1].sha256, sha256(jpeg));
+  await handlers.onAttachment({ attachment: { ...attachment, size: String(MAX_BYTES + 1) } });
+  await handlers.onAttachment({ attachment: { ...attachment, id: '../1' } });
+  await handlers.onAttachment({});
+  assert.equal(calls.appCalls, 1);
+});
