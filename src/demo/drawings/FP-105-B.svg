@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800" font-family="Arial, Helvetica, sans-serif">
+<title>FP-105 Rev B, demo drawing, not for use</title>
+<polygon points="0,0 1200,0 1200,800 0,800" fill="#ffffff" stroke="#ffffff" stroke-width="2"/>
+<polygon points="16,16 1184,16 1184,784 16,784" fill="none" stroke="#1d2125" stroke-width="2"/>
+<text x="600" y="56" font-size="26" fill="#1d2125" text-anchor="middle" font-weight="bold">Sprinkler riser diagram</text>
+<text x="600" y="82" font-size="16" fill="#c9372c" text-anchor="middle">Demo drawing, not for use</text>
+<polyline points="60,620 330,620 330,130" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<polyline points="330,620 330,715" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<text x="52" y="600" font-size="15" fill="#1d2125" text-anchor="start">From tank</text>
+<polygon points="94,620 78,613 78,627" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="259,620 243,613 243,627" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="330,583 337,599 323,599" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="330,709 323,693 337,693" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<circle cx="160" cy="620" r="26" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<polygon points="148,602 148,638 184,620" fill="none" stroke="#1d2125" stroke-width="2"/>
+<text x="160" y="666" font-size="15" fill="#1d2125" text-anchor="middle" font-weight="bold">FP-1</text>
+<polygon points="314,649 314,671 346,649 346,671" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<text x="354" y="665" font-size="15" fill="#1d2125" text-anchor="start" font-weight="bold">Main drain</text>
+<polyline points="312,722 348,722" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polyline points="319,729 341,729" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polyline points="235,558 210,620" fill="none" stroke="#1d2125" stroke-width="1"/>
+<circle cx="210" cy="620" r="3" fill="#1d2125" stroke="#1d2125" stroke-width="2"/>
+<polygon points="190,545 280,545 280,571 190,571" fill="#ffffff" stroke="#1d2125" stroke-width="1"/>
+<text x="235" y="563" font-size="14" fill="#1d2125" text-anchor="middle">125 psi</text>
+<polyline points="445,703 330,685" fill="none" stroke="#1d2125" stroke-width="1"/>
+<circle cx="330" cy="685" r="3" fill="#1d2125" stroke="#1d2125" stroke-width="2"/>
+<polygon points="400,690 490,690 490,716 400,716" fill="#ffffff" stroke="#1d2125" stroke-width="1"/>
+<text x="445" y="708" font-size="14" fill="#1d2125" text-anchor="middle">50-80 psi</text>
+<polyline points="215,118 330,145" fill="none" stroke="#1d2125" stroke-width="1"/>
+<circle cx="330" cy="145" r="3" fill="#1d2125" stroke="#1d2125" stroke-width="2"/>
+<polygon points="170,105 260,105 260,131 170,131" fill="#ffffff" stroke="#1d2125" stroke-width="1"/>
+<text x="215" y="123" font-size="14" fill="#1d2125" text-anchor="middle">95 psi</text>
+<polyline points="330,555 900,555" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<circle cx="330" cy="555" r="5" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="419,555 403,548 403,562" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="484,544 484,566 516,544 516,566" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<text x="500" y="585" font-size="15" fill="#1d2125" text-anchor="middle" font-weight="bold">CV-1</text>
+<circle cx="640" cy="555" r="13" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<text x="640" y="560" font-size="14" fill="#1d2125" text-anchor="middle">F</text>
+<text x="640" y="587" font-size="15" fill="#1d2125" text-anchor="middle" font-weight="bold">FS-1</text>
+<polygon points="789,555 773,548 773,562" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<text x="916" y="560" font-size="15" fill="#1d2125" text-anchor="start">Zone 1, Level 1</text>
+<polyline points="330,470 900,470" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<circle cx="330" cy="470" r="5" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="419,470 403,463 403,477" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="484,459 484,481 516,459 516,481" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<text x="500" y="500" font-size="15" fill="#1d2125" text-anchor="middle" font-weight="bold">CV-2</text>
+<circle cx="640" cy="470" r="13" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<text x="640" y="475" font-size="14" fill="#1d2125" text-anchor="middle">F</text>
+<text x="640" y="502" font-size="15" fill="#1d2125" text-anchor="middle" font-weight="bold">FS-2</text>
+<polygon points="789,470 773,463 773,477" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<text x="916" y="475" font-size="15" fill="#1d2125" text-anchor="start">Zone 2, Level 1</text>
+<polyline points="330,385 900,385" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<circle cx="330" cy="385" r="5" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="419,385 403,378 403,392" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="484,374 484,396 516,374 516,396" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<text x="500" y="415" font-size="15" fill="#1d2125" text-anchor="middle" font-weight="bold">CV-3</text>
+<polygon points="789,385 773,378 773,392" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<text x="916" y="390" font-size="15" fill="#1d2125" text-anchor="start">Zone 3, Level 2</text>
+<polyline points="330,300 900,300" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<circle cx="330" cy="300" r="5" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="419,300 403,293 403,307" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="484,289 484,311 516,289 516,311" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<text x="500" y="330" font-size="15" fill="#1d2125" text-anchor="middle" font-weight="bold">CV-4</text>
+<polygon points="789,300 773,293 773,307" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<text x="916" y="305" font-size="15" fill="#1d2125" text-anchor="start">Zone 4, Level 3</text>
+<polyline points="330,215 900,215" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<circle cx="330" cy="215" r="5" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="419,215 403,208 403,222" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="484,204 484,226 516,204 516,226" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<text x="500" y="245" font-size="15" fill="#1d2125" text-anchor="middle" font-weight="bold">CV-5</text>
+<polygon points="789,215 773,208 773,222" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<text x="916" y="220" font-size="15" fill="#1d2125" text-anchor="start">Zone 5, Level 4</text>
+<polyline points="330,130 900,130" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<circle cx="330" cy="130" r="5" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="419,130 403,123 403,137" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="484,119 484,141 516,119 516,141" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<text x="500" y="160" font-size="15" fill="#1d2125" text-anchor="middle" font-weight="bold">CV-6</text>
+<polygon points="789,130 773,123 773,137" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<text x="916" y="135" font-size="15" fill="#1d2125" text-anchor="start">Zone 6, Level 5</text>
+<polygon points="700,660 1184,660 1184,784 700,784" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<polyline points="700,696 1184,696" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polyline points="700,732 1184,732" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polyline points="880,696 880,732" fill="none" stroke="#1d2125" stroke-width="2"/>
+<text x="714" y="684" font-size="15" fill="#1d2125" text-anchor="start">TITLE: Sprinkler riser diagram</text>
+<text x="714" y="720" font-size="15" fill="#1d2125" text-anchor="start">DRAWING NO: FP-105</text>
+<text x="894" y="720" font-size="15" fill="#1d2125" text-anchor="start">REV: B</text>
+<polyline points="980,696 980,732" fill="none" stroke="#1d2125" stroke-width="2"/>
+<text x="994" y="720" font-size="15" fill="#1d2125" text-anchor="start">DATE: 2025-06-18</text>
+<text x="714" y="763" font-size="15" fill="#1d2125" text-anchor="start">NOTE: Main drain pressure range added</text>
+</svg>

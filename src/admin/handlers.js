@@ -1,7 +1,7 @@
 import { findAsset, ASSET_SOURCE, saveAsset } from '../assets/index.js';
 import { DEMO_ASSETS } from '../demo/assets.js';
 import { loadDemoPeople } from '../demo/people.js';
-import { DEMO_REGISTER, DEMO_REV_D, demoRevE } from '../demo/register.js';
+import { atSite, DEMO_REGISTER, DEMO_REV_D, demoId, demoRevE } from '../demo/register.js';
 import { readLinkedDesigns } from '../graph/links.js';
 import { PROCEDURE_SPACE } from '../pack/sources.js';
 import { loadRegister } from '../register/loadRegister.js';
@@ -10,7 +10,7 @@ import { Refused } from './guards.js';
 
 // Every handler here runs only after the caller was confirmed as a Jira administrator.
 export function createAdmin({
-  store, connector, requestGraph, readIssue, canEdit, readPages, setUpDatabase, demoMode, now = () => new Date(),
+  store, connector, requestGraph, readIssue, canEdit, siteUrl, readPages, setUpDatabase, demoMode, now = () => new Date(),
 }) {
   // shortcut: dates are UTC, so a site ahead of UTC cannot load a drawing issued "today" for a few hours
   const today = () => now().toISOString().slice(0, 10);
@@ -74,9 +74,9 @@ export function createAdmin({
     return { drawing: errors.length ? null : read[0], errors, csv };
   }
 
-  // Every demo drawing links to example.com; anything else is a real register and is left untouched.
+  // A register holding any drawing that is not a demo one is a real register and is left untouched.
   async function refuseRealRegister() {
-    if ((await drawings()).some((d) => !d.url.startsWith('https://example.com/'))) {
+    if ((await drawings()).some((d) => !demoId(d.url))) {
       throw new Refused('This register already has drawings that are not demo data, so demo data was not loaded');
     }
   }
@@ -85,14 +85,15 @@ export function createAdmin({
   async function issueDemo({ revision }) {
     if (!demoMode) throw new Refused('Demo revisions can only be issued in demo mode');
     await refuseRealRegister();
-    return load(revision === 'D' ? DEMO_REV_D : demoRevE(today()));
+    return load(atSite(revision === 'D' ? DEMO_REV_D : demoRevE(today()), await siteUrl()));
   }
 
   async function loadDemo() {
     await refuseRealRegister();
+    const site = await siteUrl();
     await loadDemoPeople(store);
     for (const asset of DEMO_ASSETS) await saveAsset(store, asset);
-    return load(DEMO_REGISTER);
+    return load(atSite(DEMO_REGISTER, site));
   }
 
   async function linkWorkOrder({ issueKey, assetKey }) {
