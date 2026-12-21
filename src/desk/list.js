@@ -24,5 +24,7 @@ export function lostNote({ gaps, records, updates, checked }) {
   if (!checked) return 'Catena could not check whether every work order still exists, so some open items may be missing here.';
   const parts = [[gaps, 'open gap(s)'], [records, 'pack(s) in the field'], [updates, 'as-built update(s)']]
     .filter(([n]) => n).map(([n, name]) => `${n} ${name}`);
-  return parts.length ? `${parts.join(', ')} belong to a work order that can no longer be found. They are still open.` : null;
+  if (!parts.length) return null;
+  const way = gaps ? ' A project administrator can take a gap over from the pack panel of another work order on the same asset.' : '';
+  return `${parts.join(', ')} belong to a work order that can no longer be found. They are still open.${way}`;
 }

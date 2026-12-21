@@ -20,11 +20,25 @@ const claims = () => ({
 
 async function site({ demoMode = false, openRecord } = {}) {
   const who = { accountId: 'priya', permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'] };
+  // What the app finds in Jira. HR-9 and 999 exist; the OPS project is there; everything else is not.
+  const jira = { issues: ['HR-9', '999'], projects: ['OPS'], down: false };
   const api = {
+    asApp: () => ({
+      requestJira: async (path, options) => {
+        if (jira.down) return { ok: false, status: 503 };
+        if (path.endsWith('/bulkfetch')) {
+          const ids = JSON.parse(options.body).issueIdsOrKeys;
+          return { ok: true, json: async () => ({ issues: ids.filter((id) => jira.issues.includes(id)).map((id) => ({ id, key: id })) }) };
+        }
+        const project = /projectKey=(\w+)/.exec(path)[1];
+        return jira.projects.includes(project)
+          ? { ok: true, json: async () => ({ permissions: { BROWSE_PROJECTS: { havePermission: true } } }) } : { ok: false, status: 404 };
+      },
+    }),
     asUser: () => ({
       requestJira: async (path) => {
         // HR-9 is a work order this person cannot browse.
-        const granted = /issueKey=HR-9|issueId=999/.test(path) ? [] : who.permissions;
+        const granted = /issueKey=(HR-9|OPS-)|issueId=(999|555)/.test(path) ? [] : who.permissions;
         if (path.includes('/user?')) return { ok: true, json: async () => ({ accountType: 'atlassian', active: true }) };
         return { ok: true, json: async () => ({ permissions: Object.fromEntries(granted.map((p) => [p, { havePermission: true }])) }) };
       },
@@ -44,14 +58,16 @@ async function site({ demoMode = false, openRecord } = {}) {
     api, route, store, pack: fire, demoMode, openRecord, now: () => new Date(clock.at),
     fos: { createDownloadUrl: async (key) => ({ url: `https://files.example/${key}` }) },
   });
-  const call = (name, payload = {}) => h[name]({ payload, context: { accountId: who.accountId, extension: { issue: { id: '10031', key: who.issueKey ?? 'WO-31' } } } });
-  const record = async () => (await store.get('evidence', 'WO-31'));
+  const call = (name, payload = {}) => h[name]({ payload, context: { accountId: who.accountId, extension: { issue: { id: who.issueId ?? '10031', key: who.issueKey ?? 'WO-31' } } } });
+  const record = async () => (await store.get('evidence', who.issueKey ?? 'WO-31')) ?? store.get('evidence', 'WO-31');
   const decide = async (itemId, decision, reason) => call('decide', { itemId, decision, reason, version: (await record()).version });
-  const close = async () => call('close', { version: (await record()).version });
+  const open = async () => (await store.list('gap')).items.filter((g) => g.body.status === 'open').map((g) => g.id);
+  // Ticks every open gap unless told which.
+  const close = async (gapIds) => call('close', { version: (await record()).version, gapIds: gapIds ?? await open() });
   const acceptAll = async () => { for (const id of Object.keys(claims())) await decide(id, 'accept'); };
   const gap = async () => (await store.list('gap')).items[0];
   const openGap = () => call('openGap', { type: 'impairment', actual: 'Zone 3 valve closed' });
-  return { who, store, clock, call, record, decide, close, acceptAll, gap, openGap };
+  return { who, jira, store, clock, call, record, decide, close, acceptAll, gap, openGap };
 }
 
 test('closing needs a decision on every item, then closes the gap and retires the tag', async () => {
@@ -270,3 +286,163 @@ test('review goes on after the work order moves, and an owed update still keeps 
   await sweepGaps(s.store, '2026-12-23T09:00:00Z');
   assert.deepEqual((await s.record()).body.retired, ['N1']);
 });
+
+// Another work order on CV-3, run by a project administrator, with evidence sent.
+async function nextOrder(s, { evidence = true } = {}) {
+  await s.store.save('pack', '10040', { issueKey: 'WO-40', details: { assetKey: 'CV-3', timeZone: 'Europe/London' }, drawings: {} }, 0);
+  if (evidence) {
+    const { body } = await s.store.get('evidence', 'WO-31');
+    await s.store.save('evidence', 'WO-40', { ...body, recordId: 'WO-40', issueId: '10040', status: 'submitted', claims: claims(), decisions: [], retired: [], gapId: null, closes: undefined }, 0);
+  }
+  Object.assign(s.who, { issueId: '10040', issueKey: 'WO-40', permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES', 'ADMINISTER_PROJECTS'] });
+}
+const strand = async (s, id, change) => {
+  const { body, version } = await s.store.get('gap', id);
+  await s.store.save('gap', id, { ...body, ...change }, version);
+};
+
+test('closed work takes no new gap, and says what to do', async () => {
+  const s = await site();
+  await s.acceptAll();
+  await s.close();
+  assert.match((await s.openGap()).error, /^This work is closed. Raise a new work order/);
+  assert.equal((await s.store.list('gap')).items.length, 0);
+});
+
+test('closing covers exactly the gaps ticked, and is refused while one is neither ticked nor taken over', async () => {
+  const s = await site();
+  await s.openGap();
+  await s.call('openGap', { type: 'bypass', actual: 'Bypass fitted' });
+  await s.acceptAll();
+  const { items } = await s.store.list('gap');
+  const valve = items.find((g) => g.body.type === 'impairment').id;
+  const bypass = items.find((g) => g.body.type === 'bypass').id;
+  assert.match((await s.close([valve])).error, /Not ticked: Bypass fitted/);
+  assert.match((await s.close([])).error, /Not ticked/);
+  assert.equal((await s.record()).body.status, 'submitted');
+  await nextOrder(s);
+  const view = await s.call('takeOver', { gapId: bypass, reason: 'Bypass stays for the next job' });
+  assert.equal(view.error, undefined);
+  Object.assign(s.who, { issueId: '10031', issueKey: 'WO-31' });
+  // Ticking a gap that is no longer this work order's does nothing to it.
+  assert.equal((await s.close([valve, bypass])).record.status, 'accepted');
+  assert.deepEqual([(await s.store.get('gap', valve)).body.status, (await s.store.get('gap', bypass)).body.status], ['closed', 'open']);
+});
+
+test('a closure that failed halfway can be finished, and closes nothing else', async () => {
+  const s = await site();
+  await s.openGap();
+  await s.acceptAll();
+  const save = s.store.save;
+  s.store.save = async (kind, ...rest) => { if (kind === 'gap') throw new Error('down'); return save(kind, ...rest); };
+  await assert.rejects(s.close(), /down/);
+  s.store.save = save;
+  const id = (await s.gap()).id;
+  await save('gap', 'GAP-late', { ...(await s.gap()).body }, 0);
+  assert.deepEqual((await s.call('reviewLoad')).gaps.map((g) => g.unfinished).sort(), [false, true]);
+  await s.close([id, 'GAP-late']);
+  assert.equal((await s.store.get('gap', id)).body.status, 'closed');
+  assert.equal((await s.store.get('gap', 'GAP-late')).body.status, 'open');
+});
+
+test('a gap is taken over only from a work order confirmed gone, with the matching reason otherwise', async () => {
+  const s = await site();
+  await s.openGap();
+  const { id, body: before } = await s.gap();
+  await strand(s, id, { issueId: '555', workOrderKey: 'OPS-7', escalations: [{ cause: 'x', text: 'late', at: before.openedAt }] });
+  await nextOrder(s);
+  const take = (reason = 'OPS-7 was deleted') => s.call('takeOver', { gapId: id, reason });
+
+  assert.match((await take(' ')).error, /reason/);
+  s.who.permissions.pop();
+  assert.match((await take()).error, /Only a project administrator/);
+  assert.deepEqual((await s.call('reviewLoad')).gaps, [{ type: 'impairment', hidden: true }]);
+  s.who.permissions.push('ADMINISTER_PROJECTS');
+  assert.equal((await s.call('reviewLoad')).gaps[0].id, id);
+  s.jira.issues.push('555');
+  assert.match((await take()).error, /still exists, but you cannot see it/);
+  s.jira.issues.pop();
+  s.jira.projects = [];
+  assert.match((await take()).error, /could not confirm/);
+  s.jira.projects = ['OPS'];
+  s.jira.down = true;
+  assert.match((await take()).error, /could not confirm/);
+  s.jira.down = false;
+  assert.equal((await s.store.get('gap', id)).body.issueId, '555');
+
+  const view = await take();
+  assert.equal(view.error, undefined);
+  assert.equal(view.gaps[0].own, true);
+  const { body } = await s.store.get('gap', id);
+  assert.deepEqual([body.status, body.issueId, body.workOrderKey, body.openedAt], ['open', '10040', 'WO-40', before.openedAt]);
+  assert.deepEqual(body.limits, before.limits);
+  assert.equal(body.escalations.length, 1);
+  assert.deepEqual(body.takeovers, [{ by: 'priya', at: '2026-12-22T09:00:00.000Z', reason: 'OPS-7 was deleted', from: { issueId: '555', workOrderKey: 'OPS-7' } }]);
+  assert.match((await take()).error, /already belongs/);
+});
+
+test('a gap stays with a work order that is still being worked on, and never goes to one that is closed', async () => {
+  const s = await site();
+  await s.openGap();
+  const { id } = await s.gap();
+  const { body, version } = await s.store.get('evidence', 'WO-31');
+  await s.store.save('evidence', 'WO-31', { ...body, status: 'open' }, version);
+  await nextOrder(s);
+  const take = () => s.call('takeOver', { gapId: id, reason: 'x' });
+  assert.match((await take()).error, /Close the gap there/);
+  await strand(s, id, { assetKey: 'HV-7' });
+  assert.match((await take()).error, /not open on this asset/);
+  await strand(s, id, { assetKey: 'CV-3' });
+  await s.acceptAll();
+  await s.close([]);
+  assert.match((await take()).error, /could never close the gap/);
+});
+
+// Every way a gap can come to be open on a work order. Each one must end closed.
+const ways = {
+  'before the field record is opened': async (s) => {
+    const { body, version } = await s.record();
+    const get = s.store.get;
+    s.store.get = async (kind, id) => (kind === 'evidence' ? null : get(kind, id));
+    await s.openGap();
+    s.store.get = get;
+    await s.store.save('evidence', 'WO-31', body, version);
+  },
+  'while evidence is waiting for review': (s) => s.openGap(),
+  'as a second and third gap': async (s) => { await s.openGap(); await s.openGap(); await s.openGap(); },
+  'with the work order details later moved to another asset': async (s) => {
+    await s.openGap();
+    const { body, version } = await s.store.get('pack', '10031');
+    await s.store.save('pack', '10031', { ...body, details: { ...body.details, assetKey: 'HV-7' } }, version);
+  },
+  'saved before issue ids were stored': async (s) => { await s.openGap(); await strand(s, (await s.gap()).id, { issueId: undefined }); },
+  'by takeover from a deleted work order': async (s) => {
+    await s.openGap();
+    const { id } = await s.gap();
+    await strand(s, id, { issueId: undefined, workOrderKey: 'OPS-7' });
+    await nextOrder(s);
+    assert.equal((await s.call('takeOver', { gapId: id, reason: 'deleted' })).error, undefined);
+  },
+  'after the work was closed, before that was refused': async (s) => {
+    await s.acceptAll();
+    await s.close();
+    await s.store.save('gap', 'GAP-old', {
+      type: 'temporary-repair', assetKey: 'CV-3', workOrderKey: 'WO-31', timeZone: 'Europe/London', actual: 'Clamp', limits: fire.limits,
+      status: 'open', openedAt: '2026-12-22T08:00:00Z', attestations: [], readings: [], events: [], escalations: [],
+    }, 0);
+    await nextOrder(s);
+    assert.equal((await s.call('reviewLoad')).gaps[0].canTakeOver, true);
+    assert.equal((await s.call('takeOver', { gapId: 'GAP-old', reason: 'WO-31 is closed' })).error, undefined);
+  },
+};
+for (const [name, open] of Object.entries(ways)) {
+  test(`a gap can be closed when it was opened ${name}`, async () => {
+    const s = await site();
+    await open(s);
+    const own = (await s.call('reviewLoad')).gaps.filter((g) => g.own).map((g) => g.id);
+    assert.ok(own.length);
+    await s.acceptAll();
+    assert.equal((await s.close(own)).record?.status, 'accepted');
+    assert.ok((await s.store.list('gap')).items.every((g) => g.body.status === 'closed'));
+  });
+}

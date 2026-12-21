@@ -1,3 +1,5 @@
+import { UserError } from './errors.js';
+
 // A work order's key changes when it moves to another project; its issue id never does.
 // Rows saved before ids were stored hold only a key, so the pack, stored by id, remembers every key it has had.
 export const keysOf = (pack, key) => [...new Set([key, pack?.issueKey, ...(pack?.formerKeys ?? [])].filter(Boolean))];
@@ -13,4 +15,41 @@ export async function findRecord(store, issueId, key) {
     if (found && (!found.body.issueId || found.body.issueId === issueId)) return { ...found, id };
   }
   return null;
+}
+
+// Current key by issue id, of the work orders Jira shows to this client. Jira leaves out the others.
+export async function currentKeys(client, route, ids) {
+  const keys = new Map();
+  for (let i = 0; i < ids.length; i += 1000) {
+    const res = await client.requestJira(route`/rest/api/3/issue/bulkfetch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ issueIdsOrKeys: ids.slice(i, i + 1000), fields: ['summary'] }),
+    });
+    const { issues, issueErrors } = res.ok ? await res.json() : {};
+    // Issue errors are failed reads, not refusals, so their rows must not quietly drop off.
+    if (!Array.isArray(issues) || issueErrors?.length) throw new UserError('Jira could not read every work order just now. Reload the page.');
+    for (const issue of issues) keys.set(String(issue.id), issue.key);
+  }
+  return keys;
+}
+
+const ISSUE = /^(\d+|[A-Z][A-Z0-9_]*-\d+)$/;
+
+// Whether a work order still exists, as far as the app can tell: 'exists', 'gone' or 'unknown'.
+// Jira answers the same for deleted and hidden, so "gone" also needs the app to see each project it was in.
+// shortcut: issue security that hides an issue from the app still reads as gone; record deletion events if sites use it.
+export async function lookUp(client, route, refs, keys) {
+  if (!refs.length || !keys.length || ![...refs, ...keys].every((r) => ISSUE.test(r ?? ''))) return 'unknown';
+  try {
+    if ((await currentKeys(client, route, refs)).size) return 'exists';
+    for (const project of new Set(keys.map((key) => key.slice(0, key.lastIndexOf('-'))))) {
+      const res = await client.requestJira(route`/rest/api/3/mypermissions?projectKey=${project}&permissions=BROWSE_PROJECTS`);
+      if (!res.ok || (await res.json()).permissions?.BROWSE_PROJECTS?.havePermission !== true) return 'unknown';
+    }
+    return 'gone';
+  } catch (error) {
+    console.error('Work order check failed', { name: error.name });
+    return 'unknown';
+  }
 }
