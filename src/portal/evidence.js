@@ -356,6 +356,8 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
   }
 
   async function judge(requestKey, record, { claims, problems }) {
+    // Only a check repeated during review finds rejections made on this very revision. They are not a resent file.
+    const underReview = record.decisions.filter((d) => d.decision === 'reject' && d.rev === (record.revision ?? 1));
     const result = checkProof({
       recordId: record.recordId,
       assetKey: record.assetKey,
@@ -367,7 +369,7 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
       people: await peopleNow(record),
       // A camera's real time cannot be compared with demo time, so it is left out then.
       items: Object.values(claims).map(({ exifTime, ...c }) => (c.demoTime ? c : { ...c, exifTime })),
-      previous: record.decisions,
+      previous: record.decisions.filter((d) => !underReview.includes(d)),
       seen: await seenElsewhere(requestKey),
     }, pack);
     const checks = [...problems, ...result.checks];
@@ -378,11 +380,15 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
     const used = Object.values(claims)
       .filter((c) => c.tagNonce && c.tagNonce === record.tag.nonce && !known.has(c.sha256))
       .map((c) => ({ sha256: c.sha256, dhash: c.dhash }));
+    const passed = result.canSubmit && verdict !== 'reject';
+    // Going back to the sender during review takes the reviewer's rejections along, as a return would.
+    const back = passed ? [] : underReview;
     return {
-      claims,
+      claims: Object.fromEntries(Object.entries(claims).filter(([id]) => !back.some((d) => d.itemId === id))),
       seenPhotos: [...record.seenPhotos, ...used],
-      status: result.canSubmit && verdict !== 'reject' ? 'submitted' : 'rejected',
-      result: { verdict, checks, at: now() },
+      status: passed ? 'submitted' : 'rejected',
+      ...(back.length ? { revision: (record.revision ?? 1) + 1 } : {}),
+      result: { verdict, at: now(), checks: [...checks, ...back.map((d) => ({ code: 'R2', level: 'reject', itemId: d.itemId, text: d.message }))] },
     };
   }
 
