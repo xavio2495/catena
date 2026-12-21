@@ -3,6 +3,7 @@ import { certKey, personProblems } from './certificates.js';
 
 const LINKS = ['drawings', 'procedure', 'people', 'gaps'];
 const CLOCK_SKEW = 5 * 60_000;
+export const STATE_LABEL = { found: 'found', none: 'none found', stale: 'stale', 'not-connected': 'not connected' };
 
 const text = (v) => typeof v === 'string' && v.trim() !== '';
 const version = (v) => text(v) || Number.isFinite(v);
@@ -67,10 +68,9 @@ function check(snapshot, pack, now) {
     if ((src.items != null && !Array.isArray(src.items)) || (state === 'found' && !list.length) || (state === 'none' && list.length)) {
       block('source', `${link}-items`, `The ${link} list does not match its source state. Assemble the pack again.`);
     }
-    const label = { found: 'found', none: 'none found', stale: 'stale', 'not-connected': 'not connected' }[state];
-    const line = `${link}: ${label}${src.source ? ` (${src.source}${src.at ? `, ${src.at}` : ''})` : ''}`;
+    const line = `${link}: ${STATE_LABEL[state]}${src.source ? ` (${src.source}${src.at ? `, ${src.at}` : ''})` : ''}`;
     sources.push({ link, state, source: src.source ?? null, at: src.at ?? null, text: line });
-    if (state === 'not-connected') block('source', link, `The ${link} source is not connected, so ${link} could not be checked.`);
+    if (state === 'not-connected') block('source', link, text(src.reason) ? src.reason : `The ${link} source is not connected, so ${link} could not be checked.`);
     if (state === 'stale') block('source', link, `The ${link} source is stale. Sync it and assemble the pack again.`);
   }
   const state = Object.fromEntries(sources.map((s) => [s.link, s.state]));

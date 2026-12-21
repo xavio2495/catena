@@ -115,7 +115,7 @@ test('the validator refuses when it cannot read, and when there is no pack', asy
   assert.equal((await s.release()).result, false);
   await s.assembled();
   s.jira.confluenceStatus = 403;
-  assert.match((await s.release()).errorMessage, /procedure source is not connected/);
+  assert.match((await s.release()).errorMessage, /Access to the Confluence space CATENA was refused/);
   s.jira.confluenceStatus = 200;
   s.store.get = async () => { throw new Error('storage down'); };
   assert.match((await s.release()).errorMessage, /could not check/);
@@ -233,4 +233,20 @@ test('a failed or slow graph shows its state and leaves the verdict alone', asyn
     assert.ok(broken.link ? out.writeError : out.state === 'not-connected');
     assert.equal((await s.open()).result.verdict, before);
   }
+});
+
+test('a missing Confluence space and refused access block release with different reasons', async () => {
+  const { readProcedure } = await import('../../src/pack/sources.js');
+  const { releaseCheck } = await import('../../src/rules/release.js');
+  const route = () => '';
+  const reason = async (reply) => {
+    const client = { requestConfluence: async () => reply };
+    const procedure = await readProcedure({ api: { asUser: () => client }, route, asApp: false, match: 'x' });
+    const snapshot = { workOrder: { key: 'WO-1', assetKey: 'CV-3' }, procedure };
+    const pack = { documents: [], roles: [], conflictingGapTypes: [] };
+    return releaseCheck(snapshot, pack, '2026-12-22T00:00:00Z').blocks.find((b) => b.id === 'source:procedure').text;
+  };
+  assert.match(await reason({ ok: true, json: async () => ({ results: [] }) }), /CATENA was not found or you cannot see it/);
+  assert.match(await reason({ ok: false, status: 403 }), /Access to the Confluence space CATENA was refused/);
+  assert.match(await reason({ ok: false, status: 500 }), /status 500/);
 });

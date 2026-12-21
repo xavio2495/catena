@@ -4,6 +4,7 @@ import {
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { REASONS } from './review.js';
+import { siteTimes } from '../rules/time.js';
 
 const options = (values) => values.map((v) => ({ label: v, value: v }));
 
@@ -47,24 +48,24 @@ const Item = ({ item, record, canReview, run, busy }) => {
   );
 };
 
-const Gap = ({ gap, canEdit, run, busy }) => {
+const Gap = ({ gap, canEdit, run, busy, time }) => {
   const [value, setValue] = useState('');
   const send = (name, limitId, extra) => run(name, { gapId: gap.id, limitId, ...extra });
   return (
     <Stack space="space.050">
       <Inline space="space.100">
-        <Text>{`${gap.type}: ${gap.actual} (open since ${gap.openedAt})`}</Text>
+        <Text>{`${gap.type}: ${gap.actual} (open since ${time(gap.openedAt)})`}</Text>
         <Lozenge appearance={gap.state === 'reached' ? 'removed' : gap.state === 'warning' ? 'moved' : 'default'}>{gap.state}</Lozenge>
       </Inline>
       {gap.escalations.map((e) => (
         <Stack key={e.cause} space="space.050">
-          <Text>{`Escalated ${e.at}: ${e.text}`}</Text>
+          <Text>{time(`Escalated ${e.at}: ${e.text}`)}</Text>
           {e.notifyError ? <Text>{`Not sent to the work order yet: ${e.notifyError}. It will be tried again.`}</Text> : null}
         </Stack>
       ))}
       {gap.limits.map((l) => (
         <Inline key={l.id} space="space.100" alignBlock="center">
-          <Text>{l.text ?? l.label}</Text>
+          <Text>{time(l.text ?? l.label)}</Text>
           {canEdit && l.type === 'condition' ? (
             <Inline space="space.050">
               <Button isDisabled={busy} onClick={() => send('attest', l.id, { answer: 'yes' })}>Yes</Button>
@@ -73,7 +74,7 @@ const Gap = ({ gap, canEdit, run, busy }) => {
           ) : null}
           {canEdit && l.type === 'counter' ? (
             <Inline space="space.050">
-              <Textfield aria-label={`Reading for ${l.label}`} value={value} onChange={(e) => setValue(e.target.value)} />
+              <Textfield aria-label={`Reading for ${l.label}`} onChange={(e) => setValue(e.target.value)} />
               <Button isDisabled={busy || !value} onClick={() => send('addReading', l.id, { value })}>Record</Button>
             </Inline>
           ) : null}
@@ -86,7 +87,7 @@ const Gap = ({ gap, canEdit, run, busy }) => {
   );
 };
 
-export const ReviewSection = ({ drawings }) => {
+export const ReviewSection = ({ drawings, timeZone }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(true);
@@ -112,6 +113,7 @@ export const ReviewSection = ({ drawings }) => {
   if (!data) return <Text>{error ?? 'Loading the review...'}</Text>;
   const { record, canEdit } = data;
   const canReview = canEdit && record?.status === 'submitted';
+  const time = (text) => siteTimes(text, timeZone);
   return (
     <Stack space="space.200">
       {error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : null}
@@ -141,7 +143,7 @@ export const ReviewSection = ({ drawings }) => {
               onChange={(o) => run('setOutcome', { outcome: o.value, version: record.version })}
             />
           ) : null}
-          {record.checks.map((c, i) => <Text key={i}>{c.text}</Text>)}
+          {record.checks.map((c, i) => <Text key={i}>{time(c.text)}</Text>)}
           {record.items.map((item) => (
             <Item key={`${item.id}-${record.revision}`} item={item} record={record} canReview={canReview} run={run} busy={busy} />
           ))}
@@ -166,12 +168,12 @@ export const ReviewSection = ({ drawings }) => {
       <Heading size="small">Gaps on the asset</Heading>
       {data.gaps.length ? data.gaps.map((g, i) => (g.hidden
         ? <Text key={i}>{`An open ${g.type} exists on this asset, on a work order you cannot see.`}</Text>
-        : <Gap key={g.id} gap={g} canEdit={canEdit} run={run} busy={busy} />)) : <Text>None open.</Text>}
+        : <Gap key={g.id} gap={g} canEdit={canEdit} run={run} busy={busy} time={time} />)) : <Text>None open.</Text>}
       {canEdit ? (
         <Stack space="space.100">
           <Select placeholder="Gap type" value={type} onChange={setType} options={options(data.gapTypes)} />
           <Label labelFor="actual">Actual state</Label>
-          <Textfield id="actual" value={actual} onChange={(e) => setActual(e.target.value)} />
+          <Textfield id="actual" onChange={(e) => setActual(e.target.value)} />
           <Inline>
             <Button isDisabled={busy || !type || !actual.trim()} onClick={() => run('openGap', { type: type.value, actual })}>Record a gap</Button>
           </Inline>
@@ -189,7 +191,7 @@ export const ReviewSection = ({ drawings }) => {
         <Stack space="space.100">
           <Select placeholder="Drawing that changed" value={number} onChange={setNumber} options={options(drawings.map((d) => d.number))} />
           <Label labelFor="note">What changed</Label>
-          <Textfield id="note" value={note} onChange={(e) => setNote(e.target.value)} />
+          <Textfield id="note" onChange={(e) => setNote(e.target.value)} />
           <Inline>
             <Button isDisabled={busy || !number || !note.trim()} onClick={() => run('fieldChange', { number: number.value, note })}>
               Record a field change

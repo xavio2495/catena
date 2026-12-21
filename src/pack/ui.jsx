@@ -6,6 +6,8 @@ import { invoke } from '@forge/bridge';
 import { ReviewSection } from '../review/ui.jsx';
 import { NotifyList } from '../desk/NotifyList.jsx';
 import { DemoBanner } from '../demo/Banner.jsx';
+import { STATE_LABEL } from '../rules/release.js';
+import { siteTimes } from '../rules/time.js';
 
 const STATE = { found: 'success', none: 'default', stale: 'moved', 'not-connected': 'removed' };
 const VERDICT = {
@@ -17,7 +19,7 @@ const VERDICT = {
 const Field = ({ id, label, value, onChange, placeholder }) => (
   <Stack>
     <Label labelFor={id}>{label}</Label>
-    <Textfield id={id} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+    <Textfield id={id} defaultValue={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
   </Stack>
 );
 
@@ -57,7 +59,7 @@ const Override = ({ result, run, busy }) => {
   return (
     <Stack space="space.100">
       <Label labelFor="reason">Override reason (admin, recorded with your name)</Label>
-      <TextArea id="reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+      <TextArea id="reason" defaultValue={reason} onChange={(e) => setReason(e.target.value)} />
       <Inline>
         <Button
           appearance="warning"
@@ -71,13 +73,16 @@ const Override = ({ result, run, busy }) => {
   );
 };
 
-const Sources = ({ data, run, busy }) => {
+const Sources = ({ data, run, busy, time }) => {
   const state = Object.fromEntries(data.result.sources.map((s) => [s.link, s]));
   const head = (link, title) => (
-    <Inline space="space.100" alignBlock="center">
-      <Heading size="small">{title}</Heading>
-      <Lozenge appearance={STATE[state[link]?.state]}>{state[link]?.text ?? `${link}: not checked`}</Lozenge>
-    </Inline>
+    <Stack>
+      <Inline space="space.100" alignBlock="center">
+        <Heading size="small">{title}</Heading>
+        <Lozenge appearance={STATE[state[link]?.state]}>{STATE_LABEL[state[link]?.state] ?? 'not checked'}</Lozenge>
+      </Inline>
+      {state[link]?.source ? <Text>{time(`Source: ${state[link].source}${state[link].at ? `, ${state[link].at}` : ''}`)}</Text> : null}
+    </Stack>
   );
   return (
     <Stack space="space.100">
@@ -109,7 +114,7 @@ const Sources = ({ data, run, busy }) => {
 };
 
 // Shown beside the pack, never part of the verdict.
-const GraphReadBack = ({ pack }) => {
+const GraphReadBack = ({ pack, time }) => {
   const [graph, setGraph] = useState(null);
   useEffect(() => {
     let current = true;
@@ -125,9 +130,9 @@ const GraphReadBack = ({ pack }) => {
     <Stack space="space.100">
       <Inline space="space.100" alignBlock="center">
         <Heading size="small">Teamwork Graph links</Heading>
-        <Lozenge appearance={STATE[graph.state]}>{graph.state}</Lozenge>
+        <Lozenge appearance={STATE[graph.state]}>{STATE_LABEL[graph.state] ?? graph.state}</Lozenge>
       </Inline>
-      <Text>{`Source: ${graph.source ?? 'Catena register'}${graph.at ? `, ${graph.at}` : ''}. This does not change the release result.`}</Text>
+      <Text>{time(`Source: ${graph.source ?? 'Catena register'}${graph.at ? `, ${graph.at}` : ''}. This does not change the release result.`)}</Text>
       {[graph.writeError, graph.error].filter(Boolean).map((e) => <Text key={e}>{e}</Text>)}
       {graph.items.map((d) => <Link key={d.id} href={d.url} openNewTab>{d.displayName}</Link>)}
     </Stack>
@@ -154,31 +159,32 @@ const App = () => {
 
   if (!data) return <Text>{error ?? 'Assembling the pack...'}</Text>;
   const [appearance, title] = VERDICT[data.result.verdict];
+  const time = (text) => siteTimes(text, data.details?.timeZone);
   return (
     <Stack space="space.200">
       {error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : null}
       <DemoBanner simulated={['the second person who approves', 'a second reviewer, when you review your own evidence']} />
       <SectionMessage appearance={appearance} title={title}>
-        {data.result.blocks.map((b) => <Text key={b.id}>{b.text}</Text>)}
-        {data.result.warnings.map((w) => <Text key={w.id}>{`Check: ${w.text}`}</Text>)}
+        {data.result.blocks.map((b) => <Text key={b.id}>{time(b.text)}</Text>)}
+        {data.result.warnings.map((w) => <Text key={w.id}>{time(`Check: ${w.text}`)}</Text>)}
       </SectionMessage>
       {data.override ? (
         <Inline space="space.100">
           <Text>Last override:</Text>
           <User accountId={data.override.by} />
-          <Text>{`${data.override.at}: ${data.override.reason}`}</Text>
+          <Text>{`${time(data.override.at)}: ${data.override.reason}`}</Text>
         </Inline>
       ) : null}
       {data.assembledAt ? (
         <Inline space="space.100">
-          <Text>{`Assembled ${data.assembledAt} by`}</Text>
+          <Text>{time(`Assembled ${data.assembledAt} by`)}</Text>
           <User accountId={data.assembledBy} />
         </Inline>
       ) : null}
-      <Sources data={data} run={run} busy={busy} />
-      <GraphReadBack pack={data} />
+      <Sources data={data} run={run} busy={busy} time={time} />
+      <GraphReadBack pack={data} time={time} />
       {data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} /> : null}
-      <ReviewSection drawings={data.drawings} />
+      <ReviewSection drawings={data.drawings} timeZone={data.details?.timeZone} />
       <NotifyList />
       {data.canEdit ? <Details data={data} run={run} busy={busy} /> : null}
     </Stack>
