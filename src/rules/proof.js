@@ -57,7 +57,7 @@ function check(submission, pack) {
   const missing = recipe.filter((r) => r.required !== false && !present.has(r.id) && previous.get(r.id)?.decision !== 'accept')
     .map((r) => r.id);
   if (!recipe.length) add('C1', 'reject', null, `The pack has no proof recipe for the outcome "${outcome}".`);
-  for (const id of missing) add('C1', 'reject', id, `Required item is missing: ${recipe.find((r) => r.id === id).label}.`);
+  for (const id of missing) add('C1', 'reject', id, 'This required item is missing.');
 
   const identified = filled(recordId) && filled(submission.submitterId);
   if (!identified) add('C1', 'reject', null, 'The submission has no record or submitter.');
@@ -127,7 +127,7 @@ function check(submission, pack) {
       const value = number(item.value);
       if (item.unit !== def.unit) add('C7', 'reject', id, `Reading must be in ${def.unit}.`);
       else if (!(value >= def.min && value <= def.max)) {
-        add('C7', 'reject', id, `${def.label}: ${item.value} is outside ${def.min} to ${def.max} ${def.unit}.`);
+        add('C7', 'reject', id, `${item.value} is outside ${def.min} to ${def.max} ${def.unit}.`);
       }
     }
 

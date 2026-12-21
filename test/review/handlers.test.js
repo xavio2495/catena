@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createReviewHandlers } from '../../src/review/handlers.js';
+import { REASONS, REASONS_FOR } from '../../src/review/review.js';
 import { sweepGaps } from '../../src/gaps/sweep.js';
 import { createStore } from '../../src/storage/documents.js';
 import { loadRegister } from '../../src/register/loadRegister.js';
@@ -34,6 +35,7 @@ async function site({ demoMode = false, openRecord } = {}) {
   await store.save('pack', '10031', { details: { assetKey: 'CV-3', timeZone: 'Europe/London' }, drawings: { 'FP-201': 'C' } }, 0);
   await store.save('evidence', 'WO-31', {
     recordId: 'WO-31', assetKey: 'CV-3', outcome: 'restored', status: 'submitted', submitterId: 'sam',
+    people: [{ id: 'sam', name: 'Sam', role: 'technician', certificates: [] }],
     tag: { nonce: 'N1', printedAt: '2026-12-22T09:00:00Z' }, retired: [], claims: claims(), decisions: [], gapId: null,
     result: { verdict: 'ok', checks: [] },
   }, 0);
@@ -86,7 +88,7 @@ test('return as rev 2 reopens only rejected items, with fixed text, and accepted
   assert.equal(view.record.revision, 2);
   const { body } = await s.record();
   assert.deepEqual(Object.keys(body.claims).sort(), ['attest', 'drain-pressure']);
-  assert.match(body.result.checks[0].text, /^Control valve open and sealed, tag in frame: The tag cannot be read/);
+  assert.match(body.result.checks[0].text, /^The tag cannot be read/);
 
   const resent = { ...claims()['valve-photo'], sha256: 'b'.repeat(64) };
   const result = checkProof({
@@ -192,4 +194,23 @@ test('a gap from a work order the viewer cannot browse shows only its type, and 
   const view = await s.call('reviewLoad');
   assert.deepEqual(view.gaps, [{ type: 'impairment', hidden: true }]);
   assert.match((await s.call('attest', { gapId: id, limitId: 'fire-watch', answer: 'yes' })).error, /not open/);
+});
+
+test('a rejection reason must belong to the kind of item, and every kind in the pack has one', async () => {
+  const s = await site();
+  assert.match((await s.decide('drain-pressure', 'reject', 'tag-not-visible')).error, /fits this item/);
+  assert.match((await s.decide('valve-photo', 'reject', 'out-of-range')).error, /fits this item/);
+  assert.equal((await s.decide('drain-pressure', 'reject', 'out-of-range')).error, undefined);
+  for (const def of Object.values(fire.recipes).flat()) {
+    assert.ok(REASONS_FOR[def.kind]?.length, def.kind);
+    for (const id of REASONS_FOR[def.kind]) assert.ok(REASONS[id], id);
+  }
+});
+
+test('someone linked after the record was opened is shown as left out of it', async () => {
+  const s = await site();
+  const { body, version } = await s.store.get('pack', '10031');
+  await s.store.save('pack', '10031', { ...body, details: { ...body.details, people: ['P-SAM', 'P-LEE'] } }, version);
+  await s.store.save('people', 'main', { people: [{ id: 'P-SAM', name: 'Sam', accountId: 'sam' }, { id: 'P-LEE', name: 'Lee', accountId: 'lee' }] }, 0);
+  assert.deepEqual((await s.call('reviewLoad')).people.map((p) => p.leftOut), [false, true]);
 });
