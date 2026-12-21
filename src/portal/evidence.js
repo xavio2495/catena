@@ -173,14 +173,19 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
       const locked = accepted(record);
       const claims = { ...record.claims };
       const sent = new Set();
+      // A file belongs to one item. Naming it for another would let a failed type check delete it.
+      const used = new Set(Object.values(record.claims).map((c) => c.objectKey).filter(Boolean));
       for (const item of items) {
         const def = recipe.find((r) => r.id === item?.itemId);
         if (!def || sent.has(def.id)) throw new Error('invalid submission');
         sent.add(def.id);
         if (locked.has(def.id)) throw new Error(`${def.label} was accepted and is locked.`);
-        const claim = { itemId: def.id, receivedAt: at, ...(clockMoved() ? { demoTime: true } : {}) };
+        const claim = { itemId: def.id, receivedAt: at, submittedBy: accountId, ...(clockMoved() ? { demoTime: true } : {}) };
         if (Object.hasOwn(FILE_KINDS, def.kind)) {
-          if (typeof item.objectKey !== 'string' || !keyPattern(key).test(item.objectKey)) throw new Error(REFUSED);
+          if (typeof item.objectKey !== 'string' || !keyPattern(key).test(item.objectKey) || used.has(item.objectKey)) {
+            throw new Error(REFUSED);
+          }
+          used.add(item.objectKey);
           claim.objectKey = item.objectKey;
         }
         if (def.kind === 'reading') {

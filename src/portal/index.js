@@ -9,7 +9,7 @@ import { store } from '../storage/app.js';
 import { createHandlers } from './handlers.js';
 import { createEvidence } from './evidence.js';
 import { clock, demoMode } from '../demo/app.js';
-import { HISTORIC_PHOTO } from '../demo/historicPhoto.js';
+import { historyFor } from '../demo/historicPhoto.js';
 
 const download = (url) => fetch(url);
 const { pack, errors } = loadPack(fire);
@@ -18,7 +18,7 @@ if (!pack) throw new Error(`invalid pack: ${errors.join('; ')}`);
 const evidence = createEvidence({
   api, route, fos, pack, fetch: download, store, queue: new Queue({ key: 'evidence-checks' }),
   now: () => clock.now().toISOString(), clockMoved: () => clock.offset() > 0,
-  history: demoMode ? [HISTORIC_PHOTO] : [],
+  history: historyFor(demoMode),
 });
 const probe = createHandlers({ api, route, fos, kvs, fetch: download });
 
