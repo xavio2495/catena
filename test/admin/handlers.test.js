@@ -7,7 +7,7 @@ import { DEMO_REV_D } from '../../src/demo/register.js';
 import { createConnector } from '../../src/graph/connector.js';
 import { pdf } from '../register/pdf.js';
 
-function setup({ writeOk = true, editable = true, noTable = false, demoMode = false, now, procedure = { state: 'found' } } = {}) {
+function setup({ writeOk = true, editable = true, noTable = false, demoMode = false, now, procedure = { state: 'found' }, siteUrl = async () => 'https://site.test' } = {}) {
   const docs = new Map();
   const store = {
     get: async (kind, id) => {
@@ -34,7 +34,7 @@ function setup({ writeOk = true, editable = true, noTable = false, demoMode = fa
     kvs, graph, register: async () => (await store.get('register', 'main'))?.body.drawings ?? [],
   });
   const queued = [];
-  const admin = createAdmin({ demoMode, readPages: async () => procedure, ...(now && { now }), store, connector, canEdit: async () => editable, setUpDatabase: async () => queued.push(1) });
+  const admin = createAdmin({ demoMode, readPages: async () => procedure, siteUrl, ...(now && { now }), store, connector, canEdit: async () => editable, setUpDatabase: async () => queued.push(1) });
   return { store, connector, admin, written, queued };
 }
 
@@ -135,4 +135,24 @@ test('a fresh site shows what is missing, with the reason for each', async () =>
   assert.equal((await lines({ noTable: true }))['Contractor records loaded'].ok, false);
   assert.equal(refused['Workflow validator added'].ok, null);
   assert.match(refused['Workflow validator added'].fix, /every transition.*Customers can make this transition/);
+});
+
+test('demo drawings get an address on this site, and nothing is loaded when it cannot be read', async () => {
+  const { admin, store } = setup({ demoMode: true });
+  await admin.loadDemo();
+  await admin.issueDemo({ revision: 'D' });
+  const { drawings } = (await store.get('register', 'main')).body;
+  assert.ok(drawings.every((d) => d.url === `https://site.test/?catenaDemoDrawing=${d.number}-${d.revision}`));
+  const lost = setup({ siteUrl: async () => { throw new Refused('no address'); } });
+  await assert.rejects(lost.admin.loadDemo(), Refused);
+  assert.equal(await lost.store.get('register', 'main'), null);
+  assert.equal(await lost.store.get('people', 'main'), null);
+});
+
+test('a demo register loaded by an earlier version can be loaded again', async () => {
+  const { admin, store } = setup();
+  await admin.upload('number,title,revision,status,issued date,url,asset keys\nFP-201,Plan,C,issued,2025-09-02,https://example.com/drawings/FP-201-C,CV-3');
+  await admin.loadDemo();
+  const { drawings } = (await store.get('register', 'main')).body;
+  assert.ok(drawings.every((d) => d.url.startsWith('https://site.test/')));
 });

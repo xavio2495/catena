@@ -6,6 +6,7 @@ import { invoke } from '@forge/bridge';
 import { ReviewSection } from '../review/ui.jsx';
 import { NotifyList } from '../desk/NotifyList.jsx';
 import { DemoBanner } from '../demo/Banner.jsx';
+import { DrawingLink } from '../demo/DrawingLink.jsx';
 import { STATE_LABEL } from '../rules/release.js';
 import { siteTimes } from '../rules/time.js';
 
@@ -91,7 +92,7 @@ const Sources = ({ data, run, busy, time }) => {
       {head('drawings', 'Drawings')}
       {data.drawings.map((d) => (
         <Inline key={d.number} space="space.100" alignBlock="center">
-          {d.url ? <Link href={d.url} openNewTab>{`${d.number} Rev ${d.revision}`}</Link> : <Text>{`${d.number} Rev ${d.revision}`}</Text>}
+          <DrawingLink url={d.url} label={`${d.number} Rev ${d.revision}`} issuedDate={d.issuedDate} />
           <Text>{d.title ?? ''}</Text>
           {data.canEdit && d.currentRevision && d.currentRevision !== d.revision ? (
             <Button isDisabled={busy} onClick={() => run('swapDrawing', { number: d.number })}>{`Swap to Rev ${d.currentRevision}`}</Button>
@@ -136,7 +137,7 @@ const GraphReadBack = ({ pack, time }) => {
       </Inline>
       <Text>{time(`Source: ${graph.source ?? 'Catena register'}${graph.at ? `, ${graph.at}` : ''}. This does not change the release result.`)}</Text>
       {[graph.writeError, graph.error].filter(Boolean).map((e) => <Text key={e}>{e}</Text>)}
-      {graph.items.map((d) => <Link key={d.id} href={d.url} openNewTab>{d.displayName}</Link>)}
+      {graph.items.map((d) => <DrawingLink key={d.id} url={d.url} label={d.displayName} />)}
     </Stack>
   );
 };

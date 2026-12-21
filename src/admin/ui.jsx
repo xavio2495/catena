@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Button, FilePicker, Heading, Inline, Label, Link, Lozenge, SectionMessage, Spinner, Stack, Text, Textfield,
+  Button, FilePicker, Heading, Inline, Label, Lozenge, SectionMessage, Spinner, Stack, Text, Textfield,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { DemoBanner } from '../demo/Banner.jsx';
+import { DrawingLink } from '../demo/DrawingLink.jsx';
 import { siteTimes } from '../rules/time.js';
 
 const call = async (name, payload = {}) => {
@@ -209,7 +210,7 @@ const App = () => {
           <Text>Drawings: {drawingList.result.state}. Source: {drawingList.result.source}, {drawingList.result.at}</Text>
           {drawingList.result.error ? <Message appearance="warning" lines={[drawingList.result.error]} /> : null}
           {drawingList.result.items.map((d) => (
-            <Link key={d.id} href={d.url} openNewTab>{d.displayName}</Link>
+            <DrawingLink key={d.id} url={d.url} label={d.displayName} />
           ))}
         </Stack>
       ) : null}

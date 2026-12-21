@@ -29,6 +29,13 @@ export async function readIssue(issueKey) {
   return response.json();
 }
 
+export async function siteUrl() {
+  const response = await api.asUser().requestJira(route`/rest/api/3/serverInfo`);
+  const { baseUrl } = response.ok ? await response.json() : {};
+  if (!URL.canParse(baseUrl ?? '')) throw new Refused(`The address of this Jira site could not be read (status ${response.status}), so nothing was loaded`);
+  return new URL(baseUrl).origin;
+}
+
 export async function canEdit(issueKey) {
   const response = await api
     .asUser()
