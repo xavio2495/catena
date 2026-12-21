@@ -26,8 +26,8 @@ const badSnapshots = {
   'certificates not a list': (s) => { s.people.items[0].certificates = {}; },
   'approver not a string': (s) => { s.workOrder.approval.by = {}; },
   'timestamp without offset': (s) => { s.takenAt = '2026-12-22T08:30:00'; },
-  'override covers a string': (s) => { s.drawings.items[0].revision = 'C'; s.override = { by: 'a', at: NOW, reason: 'r', isAdmin: true, covers: 'drawings:FP-201' }; },
-  'override isAdmin as text': (s) => { s.drawings.items[0].revision = 'C'; s.override = { by: 'a', at: NOW, reason: 'r', isAdmin: 'true', covers: ['drawings:FP-201'] }; },
+  'override covers a string': (s) => { s.drawings.items[0].revision = 'C'; s.override = { by: 'a', at: NOW, reason: 'r', isAdmin: true, covers: 'drawings|["FP-201","C","D"]' }; },
+  'override isAdmin as text': (s) => { s.drawings.items[0].revision = 'C'; s.override = { by: 'a', at: NOW, reason: 'r', isAdmin: 'true', covers: ['drawings|["FP-201","C","D"]'] }; },
 };
 
 for (const [name, change] of Object.entries(badSnapshots)) {
@@ -43,7 +43,7 @@ for (const [name, change] of Object.entries(badSnapshots)) {
 test('release does not mutate, and an override keeps its reasons', () => {
   const s = snapshot();
   s.drawings.items[0].revision = 'C';
-  s.override = { by: 'ana', at: NOW, reason: 'ok', isAdmin: true, covers: ['drawings:FP-201'] };
+  s.override = { by: 'ana', at: NOW, reason: 'ok', isAdmin: true, covers: ['drawings|["FP-201","C","D"]'] };
   const r = releaseCheck(freeze(s), fire, NOW);
   assert.equal(r.verdict, 'overridden');
   assert.match(r.message, /superseded/);

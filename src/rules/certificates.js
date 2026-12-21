@@ -9,7 +9,7 @@ export function coverProblem(cert, start, end, timeZone) {
   if (!isDate(cert.expires)) return `certificate ${cert.number} has no valid expiry date`;
   if (!(cert.expires >= localDate(end, timeZone))) return `certificate ${cert.number} expires ${cert.expires}, before the window ends`;
   if (cert.validFrom != null && !(isDate(cert.validFrom) && cert.validFrom <= localDate(start, timeZone))) {
-    return `certificate ${cert.number} is not yet valid when the window starts`;
+    return `certificate ${cert.number} is not yet valid when the window starts (valid from ${cert.validFrom})`;
   }
   return null;
 }

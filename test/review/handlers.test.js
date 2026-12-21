@@ -446,3 +446,21 @@ for (const [name, open] of Object.entries(ways)) {
     assert.ok((await s.store.list('gap')).items.every((g) => g.body.status === 'closed'));
   });
 }
+
+test('after an automatic rejection the outcome can change, unless an item is accepted', async () => {
+  const s = await site();
+  const { body, version } = await s.record();
+  const seenPhotos = [{ sha256: HASH, dhash: '0'.repeat(16) }];
+  await s.store.save('evidence', 'WO-31', { ...body, status: 'rejected', retired: ['N0'], seenPhotos }, version);
+  const change = async () => s.call('setOutcome', { outcome: 'accepted-as-is', version: (await s.record()).version });
+  assert.equal((await change()).error, undefined);
+  const after = (await s.record()).body;
+  assert.deepEqual([after.status, after.outcome, after.claims, after.result], ['open', 'accepted-as-is', {}, null]);
+  assert.deepEqual([after.seenPhotos, after.retired, after.tag.nonce], [seenPhotos, ['N0'], 'N1']);
+
+  const t = await site();
+  await t.decide('attest', 'accept');
+  const kept = await t.record();
+  await t.store.save('evidence', 'WO-31', { ...kept.body, status: 'rejected' }, kept.version);
+  assert.match((await t.call('setOutcome', { outcome: 'accepted-as-is', version: kept.version + 1 })).error, /cannot change/);
+});

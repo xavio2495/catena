@@ -33,3 +33,21 @@ test('times inside a text are shown on the site clock with the zone named', asyn
   assert.equal(siteTimes('2026-07-01T12:00:00Z', 'Europe/London'), '2026-07-01 13:00 (Europe/London)');
   assert.equal(siteTimes('2026-12-21T20:28:00Z', undefined), '2026-12-21 20:28 (UTC)');
 });
+
+test('an override for one problem of a person never covers another', () => {
+  const problems = {
+    expired: (c) => { c[0].expires = '2026-12-01'; },
+    'expired on another day': (c) => { c[0].expires = '2026-12-02'; },
+    missing: (c) => { c.length = 0; },
+    'not valid yet': (c) => { c[0].validFrom = '2026-12-23'; },
+    'not valid until later': (c) => { c[0].validFrom = '2026-12-24'; },
+  };
+  const made = (change) => { const s = snapshot(); change(s.people.items[0].certificates); return s; };
+  for (const [given, a] of Object.entries(problems)) {
+    const covers = releaseCheck(made(a), fire, NOW).blocks.map((b) => b.key);
+    for (const [now, b] of Object.entries(problems)) {
+      const r = releaseCheck({ ...made(b), override: { by: 'ana', at: NOW, reason: 'x', isAdmin: true, covers } }, fire, NOW);
+      assert.equal(r.verdict, given === now ? 'overridden' : 'blocked', `${given}, then ${now}`);
+    }
+  }
+});
