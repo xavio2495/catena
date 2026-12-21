@@ -3,6 +3,7 @@ import ForgeReconciler, {
   Button, Heading, Inline, Label, Link, Lozenge, SectionMessage, Stack, Text, Textfield, User,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { Off } from '../pack/Off.jsx';
 import { DemoBanner } from '../demo/Banner.jsx';
 import { labelOf } from '../rules/label.js';
 import { siteTimes } from '../rules/time.js';
@@ -39,6 +40,7 @@ const App = () => {
   useEffect(() => { run('deskLoad'); }, []);
 
   if (!data) return <Text>{error ?? 'Loading...'}</Text>;
+  if (data.off) return <Off data={data} />;
   const lost = lostNote(data.lost);
   const gaps = matching(data.gaps, filter);
   const inField = matching(data.inField, filter);

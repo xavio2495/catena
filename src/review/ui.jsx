@@ -154,7 +154,7 @@ export const ReviewSection = ({ drawings, timeZone }) => {
             {record ? 'A field record is already open. Linking someone now does not add them to it.'
               : 'Link everyone who will send evidence before you open the field record. Nobody can be added to it afterwards.'}
           </Text>
-          <Accounts people={data.people} isAdmin={data.isAdmin} busy={busy} link={(personId, accountId) => run('setAccount', { personId, accountId })} />
+          <Accounts people={data.people} isAdmin={data.isJiraAdmin} busy={busy} link={(personId, accountId) => run('setAccount', { personId, accountId })} />
         </Stack>
       ) : null}
       <Heading size="small">Review</Heading>

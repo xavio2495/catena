@@ -6,6 +6,7 @@ import { saveAsset } from '../../src/assets/index.js';
 import { openGap } from '../../src/gaps/gaps.js';
 import { createStore } from '../../src/storage/documents.js';
 import { sqliteSql } from '../storage/sqlite.js';
+import { OTHER, PROJECT, enable } from '../project.js';
 import { fire } from '../rules/fixtures.js';
 
 const route = (parts, ...values) => parts.reduce((s, p, i) => s + values[i - 1] + p);
@@ -16,9 +17,10 @@ async function site() {
   // What Jira calls each work order now. One that was deleted is not in here.
   const jira = { 1: 'WO-31', 2: 'HR-9', 3: 'WO-40', 4: 'WO-41' };
   const failing = [];
+  const project = {}; // where a work order is, when not in the project that is on
   const found = (options, seen) => reply({
     issueErrors: failing,
-    issues: JSON.parse(options.body).issueIdsOrKeys.filter((id) => jira[id] && seen(Number(id))).map((id) => ({ id, key: jira[id] })),
+    issues: JSON.parse(options.body).issueIdsOrKeys.filter((id) => jira[id] && seen(Number(id))).map((id) => ({ id, key: jira[id], fields: { project: project[id] ?? PROJECT } })),
   });
   const api = {
     asApp: () => ({ requestJira: async (path, options) => found(options, () => true) }),
@@ -29,11 +31,13 @@ async function site() {
           const [{ permissions: [permission], issues }] = JSON.parse(options.body).projectPermissions;
           return reply({ projectPermissions: [{ permission, issues: issues.filter((i) => may[permission].includes(i)) }] });
         }
+        if (path.includes('/issue/1?')) return reply({ fields: { project: project[1] ?? PROJECT } });
         return reply({ permissions: Object.fromEntries(['BROWSE_PROJECTS', 'EDIT_ISSUES'].map((p) => [p, { havePermission: may[p].length > 0 }])) });
       },
     }),
   };
   const store = createStore(sqliteSql());
+  await enable(store);
   const now = () => new Date('2026-12-22T09:00:00Z');
   const gaps = [];
   for (const [id, key] of [['1', 'WO-31'], ['2', 'HR-9']]) {
@@ -45,10 +49,10 @@ async function site() {
   }
   const desk = createDeskHandlers({ api, route, store, now });
   const checklist = createChecklistHandlers({ api, route, store, pack: fire, now });
-  return { api, failing, jira, may, store, gaps, desk, checklist };
+  return { api, project, failing, jira, may, store, gaps, desk, checklist };
 }
 
-const context = { accountId: 'priya', extension: { issue: { id: '1', key: 'WO-31' } } };
+const context = { accountId: 'priya', extension: { issue: { id: '1', key: 'WO-31' }, project: { id: PROJECT.id } } };
 
 test('the register shows only work orders the person may browse, and says when a list is cut short', async () => {
   const s = await site();
@@ -211,4 +215,28 @@ test('an as-built update is overdue by the date at its own site', async () => {
   }
   const { updates } = await s.desk.deskLoad({ context });
   assert.deepEqual(updates.map((u) => u.overdue), [false, true, true, true]);
+});
+
+test('the desk of a project that is off shows and saves nothing', async () => {
+  const s = await site();
+  const there = { ...context, extension: { ...context.extension, project: { id: OTHER.id } } };
+  assert.deepEqual(await s.desk.deskLoad({ context: there }), { off: true, canTurnOn: false });
+  await assert.rejects(s.desk.acknowledge({ payload: { gapIds: s.gaps }, context: there }), /off in this space/);
+  await assert.rejects(s.desk.deskLoad({ context: { accountId: 'priya', extension: {} }, payload: { projectId: PROJECT.id } }), /permission/);
+  s.project[1] = OTHER;
+  await assert.rejects(s.checklist.checklist({ context }), /off in this space/);
+  await assert.rejects(s.checklist.tick({ payload: { name: 'Insurer' }, context }), /off in this space/);
+});
+
+test('work orders in a project that is off are only counted on the desk, and come back when it is on', async () => {
+  const s = await site();
+  s.project[1] = OTHER;
+  const view = await s.desk.deskLoad({ context });
+  assert.deepEqual([view.gaps, view.lost.gaps], [[], 1]);
+  assert.match(lostNote(view.lost), /or is in a space where Catena is off/);
+  const out = await s.desk.acknowledge({ payload: { gapIds: s.gaps }, context });
+  assert.deepEqual([out.acknowledged, out.failed], [0, 2]);
+  assert.equal((await s.store.get('gap', s.gaps[0])).body.handovers, undefined);
+  await enable(s.store, OTHER);
+  assert.equal((await s.desk.deskLoad({ context })).gaps.length, 1);
 });

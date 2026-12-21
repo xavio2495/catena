@@ -7,15 +7,20 @@ const route = (s, ...v) => s.reduce((out, part, i) => out + part + (v[i] === und
 const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, arrayBuffer: async () => body });
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 const ctx = (extra) => ({ accountId: 'me', extension: { request: { key: 'ABC-1' } }, ...extra });
+const on = { get: async () => ({ version: 1, body: { items: [{ id: '7' }] } }) };
 const request = { issueId: '10001', serviceDeskId: '1', reporter: { accountId: 'me' } };
 
 function setup({ user = reply(200, request), app = reply(200, request), stored = jpeg, own = true, shared = () => reply(200, { values: [], isLastPage: true }) } = {}) {
   const calls = { granted: [], deleted: [], set: [], appCalls: 0 };
   const handlers = createHandlers({
     route,
+    store: on,
     api: {
       asUser: () => ({ requestJira: async () => user }),
-      asApp: () => ({ requestJira: async (path) => { calls.appCalls++; return path.includes('/participant') ? shared(Number(/start=(\d+)/.exec(path)[1])) : app; } }),
+      asApp: () => ({ requestJira: async (path) => {
+        if (path.includes('/rest/api/3/issue/')) return reply(200, { fields: { project: { id: '7' } } });
+        calls.appCalls++; return path.includes('/participant') ? shared(Number(/start=(\d+)/.exec(path)[1])) : app;
+      } }),
     },
     fos: {
       createUploadUrl: async (b) => { calls.granted.push(b); return { url: 'https://u' }; },

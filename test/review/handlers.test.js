@@ -6,8 +6,9 @@ import { sweepGaps } from '../../src/gaps/sweep.js';
 import { createStore } from '../../src/storage/documents.js';
 import { loadRegister } from '../../src/register/loadRegister.js';
 import { DEMO_REGISTER, demoRevE } from '../../src/demo/register.js';
-import { checkProof } from '../../src/rules/proof.js';
+import { checkProof, plainNumber } from '../../src/rules/proof.js';
 import { sqliteSql } from '../storage/sqlite.js';
+import { OTHER, PROJECT, enable } from '../project.js';
 import { fire, snapshot } from '../rules/fixtures.js';
 
 const route = (parts, ...values) => parts.reduce((s, p, i) => s + values[i - 1] + p);
@@ -21,7 +22,7 @@ const claims = () => ({
 async function site({ demoMode = false, openRecord } = {}) {
   const who = { accountId: 'priya', permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'] };
   // What the app finds in Jira. HR-9 and 999 exist; the OPS project is there; everything else is not.
-  const jira = { issues: ['HR-9', '999'], projects: ['OPS'], down: false, reporter: { accountId: 'reporter', displayName: 'Rita' }, shared: [{ accountId: 'sam-1', displayName: 'Sam' }, { accountId: 'sam-2', displayName: 'Sam 2' }] };
+  const jira = { issues: ['HR-9', '999'], projects: ['OPS'], down: false, project: {}, reporter: { accountId: 'reporter', displayName: 'Rita' }, shared: [{ accountId: 'sam-1', displayName: 'Sam' }, { accountId: 'sam-2', displayName: 'Sam 2' }] };
   const api = {
     asApp: () => ({
       requestJira: async (path, options) => {
@@ -36,20 +37,27 @@ async function site({ demoMode = false, openRecord } = {}) {
       },
     }),
     asUser: () => ({
-      requestJira: async (path) => {
-        // HR-9 is a work order this person cannot browse.
-        const granted = /issueKey=(HR-9|OPS-)|issueId=(999|555)/.test(path) ? [] : who.permissions;
+      requestJira: async (path, options) => {
+        const projectOf = (id) => jira.project[id] ?? PROJECT;
+        if (path.endsWith('/bulkfetch')) {
+          // HR-9 is a work order this person cannot browse.
+          const ids = JSON.parse(options.body).issueIdsOrKeys.filter((id) => !/^(HR-9|OPS-.*|999|555)$/.test(id));
+          return { ok: true, json: async () => ({ issues: ids.map((id) => ({ id, key: id, fields: { project: projectOf(id) } })) }) };
+        }
+        const issue = /\/issue\/(\d+)\?fields=project/.exec(path)?.[1];
+        if (issue) return { ok: true, json: async () => ({ fields: { project: projectOf(issue) } }) };
         if (path.includes('/servicedeskapi/')) {
           if (jira.shareDown && path.includes(jira.shareDown)) return { ok: false, status: 500 };
           const start = Number(/start=(\d+)/.exec(path)?.[1]);
           return { ok: true, json: async () => (path.includes('/participant')
             ? { values: jira.shared.slice(start, start + 2), isLastPage: start + 2 >= jira.shared.length } : { reporter: jira.reporter }) };
         }
-        return { ok: true, json: async () => ({ permissions: Object.fromEntries(granted.map((p) => [p, { havePermission: true }])) }) };
+        return { ok: true, json: async () => ({ permissions: Object.fromEntries(who.permissions.map((p) => [p, { havePermission: true }])) }) };
       },
     }),
   };
   const store = createStore(sqliteSql());
+  await enable(store);
   const clock = { at: '2026-12-22T09:00:00Z' };
   await loadRegister(store, DEMO_REGISTER, '2026-12-22');
   await store.save('pack', '10031', { details: { assetKey: 'CV-3', timeZone: 'Europe/London' }, drawings: { 'FP-201': 'C' } }, 0);
@@ -269,7 +277,7 @@ test('with demo mode off, a self-review or evidence on the demo clock from befor
   assert.ok(decide(before, recipe, { itemId: 'attest', decision: 'reject', reason: 'incomplete' }, as('priya', false)).record);
 });
 
-test('an editor makes the first account link; only a project administrator changes one', async () => {
+test('an editor makes the first account link; only a Jira administrator changes one', async () => {
   const s = await site();
   const { body, version } = await s.store.get('pack', '10031');
   await s.store.save('pack', '10031', { ...body, details: { ...body.details, people: ['P-SAM'] } }, version);
@@ -277,11 +285,13 @@ test('an editor makes the first account link; only a project administrator chang
   const link = (accountId) => s.call('setAccount', { personId: 'P-SAM', accountId });
   const linked = async () => (await s.store.get('people', 'main')).body.people[0].accountId;
   assert.equal((await link('sam-1')).isAdmin, false);
-  assert.match((await link('sam-2')).error, /Only a project administrator/);
+  assert.match((await link('sam-2')).error, /Only a Jira administrator/);
   assert.equal(await linked(), 'sam-1');
   assert.equal((await link('sam-1')).error, undefined);
   s.who.permissions.push('ADMINISTER_PROJECTS');
-  assert.equal((await link('sam-2')).isAdmin, true);
+  assert.match((await link('sam-2')).error, /Only a Jira administrator/);
+  s.who.permissions.push('ADMINISTER');
+  assert.equal((await link('sam-2')).isJiraAdmin, true);
   assert.equal(await linked(), 'sam-2');
 });
 
@@ -539,4 +549,49 @@ test('when uploads run out before anything can be reviewed, only someone who doe
   s.who.accountId = 'priya';
   assert.equal((await allow()).record.uploadsUsedUp, false);
   assert.equal((await s.record()).body.grants, 0);
+});
+
+test('an administrator of a project that is off reaches nothing: no names, no link, no gap', async () => {
+  const s = await site();
+  await s.store.save('people', 'main', { people: [{ id: 'P-SAM', name: 'Sam', accountId: 'sam' }] }, 0);
+  await s.openGap();
+  const kinds = ['pack', 'people', 'gap', 'evidence', 'update'];
+  const all = async () => JSON.stringify(await Promise.all(kinds.map((kind) => s.store.list(kind))));
+  const before = await all();
+  Object.assign(s.who, { issueId: '90', issueKey: 'MINE-1', permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES', 'ADMINISTER_PROJECTS'] });
+  s.jira.project[90] = OTHER;
+  const calls = ['reviewLoad', 'accounts', 'setAccount', 'openFieldRecord', 'openGap', 'takeOver', 'decide', 'returnRevision', 'allowUploads',
+    'close', 'setOutcome', 'attest', 'addReading', 'addEvent', 'fieldChange'];
+  for (const name of calls) {
+    const payload = { personId: 'P-SAM', accountId: 'sam-1', type: 'impairment', actual: 'x', gapId: (await s.gap()).id, reason: 'x', projectId: PROJECT.id };
+    await assert.rejects(s.call(name, payload), { message: 'Catena is off in this space.' }, name);
+  }
+  assert.equal(await all(), before);
+});
+
+test('a gap on the same asset stays hidden and untouched while its own work order is in a project that is off', async () => {
+  const s = await site();
+  await s.openGap();
+  const { id, body } = await s.gap();
+  const { version } = await s.store.get('gap', id);
+  await s.store.save('gap', id, { ...body, issueId: '77', workOrderKey: 'WO-77' }, version);
+  const limitId = fire.limits.find((l) => l.type === 'condition').id;
+  assert.equal((await s.call('reviewLoad')).gaps[0].actual, 'Zone 3 valve closed');
+  s.jira.project[77] = OTHER;
+  const [gap] = (await s.call('reviewLoad')).gaps;
+  assert.deepEqual(gap, { type: 'impairment', hidden: true });
+  assert.match((await s.call('attest', { gapId: id, limitId, answer: 'yes' })).error, /not open on this asset/);
+  s.jira.project[77] = PROJECT;
+  assert.equal((await s.call('attest', { gapId: id, limitId, answer: 'yes' })).error, undefined);
+});
+
+test('a gap id that could never exist gets the same clear refusal, and a reading must be a plain number', async () => {
+  const s = await site();
+  s.who.permissions.push('ADMINISTER_PROJECTS');
+  for (const gapId of ['GAP-', 'GAP-../x', 'GAP-\u0000', `GAP-${'x'.repeat(200)}`, 'x', null, ['GAP-1']]) {
+    assert.match((await s.call('attest', { gapId, limitId: 'fire-watch', answer: 'yes' })).error, /not open on this asset/);
+    assert.match((await s.call('takeOver', { gapId, reason: 'x' })).error, /not open on this asset/);
+  }
+  for (const good of ['62', ' 62.5 ', '-3', 62]) assert.equal(plainNumber(good), Number(good));
+  for (const bad of ['0x40', '6e1', '1,5', 'Infinity', '.5', '5.', '+5', '', ' ', null, true, [5]]) assert.ok(Number.isNaN(plainNumber(bad)), String(bad));
 });

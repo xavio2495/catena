@@ -1,10 +1,12 @@
 // Panel actions for review, gaps and field changes, with the Forge clients passed in so refusals can be tested.
 import { randomUUID } from 'node:crypto';
-import { belongs, findRecord, keysOf, lookUp } from '../workOrder.js';
+import { belongs, currentKeys, findRecord, keysOf, lookUp } from '../workOrder.js';
 import { participants } from '../participants.js';
 import { needsConsent } from '../errors.js';
 import { createIssueAccess } from '../pack/access.js';
 import { CLOSURES, GAP_TYPES, escalate, evaluate, openGap } from '../gaps/gaps.js';
+import { enabledIds } from '../projects.js';
+import { plainNumber } from '../rules/proof.js';
 import { ConflictError } from '../storage/documents.js';
 import { openAsBuilt } from '../updates/asBuilt.js';
 import { localDate } from '../rules/time.js';
@@ -17,27 +19,31 @@ const CLOSED = 'This work is closed. Raise a new work order for this asset and r
 const FINISHED = ['submitted', 'accepted'];
 
 const NO_LIST = 'Jira could not list the people who can open this request, so nobody can be linked just now. Try again in a minute.';
+// The store refuses an id it could never hold with an error that means nothing to a user.
+const isGapId = (v) => typeof v === 'string' && /^GAP-[A-Za-z0-9-]{1,64}$/.test(v);
 
 const text = (v, max) => (typeof v === 'string' && v.trim() && v.trim().length <= max ? v.trim() : null);
 
 export function createReviewHandlers({ api, route, store, fos, pack, demoMode, openRecord, now = () => new Date() }) {
-  const authorise = createIssueAccess({ api, route });
+  const authorise = createIssueAccess({ api, route, store });
   const at = () => now().toISOString();
   const notify = createNotifier({ api, route, store, now });
   const recipeFor = (record) => (Object.hasOwn(pack.recipes, record.outcome) ? pack.recipes[record.outcome] : []);
   const details = async (issueId) => (await store.get('pack', issueId))?.body.details ?? null;
 
-  // Gaps are shared by every work order on an asset, so each is checked against its own work order.
+  // Gaps are shared by every work order on an asset, so each is checked against its own work order,
+  // which must also be in a project that is on.
   async function mayBrowse(who, keys, gap, seen) {
     if (belongs(gap, who.issueId, keys)) return true;
     const key = gap.issueId ?? gap.workOrderKey;
     if (!seen.has(key)) {
       let may = false;
       if (/^(\d+|[A-Z][A-Z0-9_]*-\d+)$/.test(key ?? '')) {
-        const res = await api.asUser().requestJira(gap.issueId
-          ? route`/rest/api/3/mypermissions?issueId=${key}&permissions=BROWSE_PROJECTS`
-          : route`/rest/api/3/mypermissions?issueKey=${key}&permissions=BROWSE_PROJECTS`);
-        may = res.ok && (await res.json()).permissions?.BROWSE_PROJECTS?.havePermission === true;
+        try {
+          may = (await currentKeys(api.asUser(), route, [key], await enabledIds(store))).size > 0;
+        } catch (error) {
+          console.error('Gap work order not read', { name: error.name });
+        }
       }
       seen.set(key, may);
     }
@@ -160,6 +166,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       outcomes: Object.keys(pack.recipes),
       canEdit: who.canEdit,
       isAdmin: who.isAdmin,
+      isJiraAdmin: who.isJiraAdmin,
       demoMode,
       canOpenRecord: Boolean(openRecord) && who.canEdit && !found,
     };
@@ -190,7 +197,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
 
   async function onGap(who, gapId, limitId, type, fn) {
     const site = await details(who.issueId);
-    const found = typeof gapId === 'string' && gapId.startsWith('GAP-') ? await store.get('gap', gapId) : null;
+    const found = isGapId(gapId) ? await store.get('gap', gapId) : null;
     const keys = await keysFor(who);
     if (!found || found.body.status === 'closed') return 'That gap is not open on this asset.';
     if (found.body.assetKey !== site?.assetKey && !belongs(found.body, who.issueId, keys)) return 'That gap is not open on this asset.';
@@ -246,7 +253,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       // A link counts on every work order of the site, so changing one takes more than editing this one.
       const linked = found.body.people.find((c) => c.id === p.personId)?.accountId;
       if (linked === accountId) return null;
-      if (linked && !who.isAdmin) return 'Only a project administrator can change an account that is already linked.';
+      if (linked && !who.isJiraAdmin) return 'Only a Jira administrator can change an account that is already linked.';
       if (found.body.people.some((c) => c.id !== p.personId && c.accountId === accountId)) {
         return 'That account is already linked to another person.';
       }
@@ -347,7 +354,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       const reason = text(p.reason, 500);
       if (!reason) return 'Give a reason of 1 to 500 characters.';
       const site = await details(who.issueId);
-      const found = typeof p.gapId === 'string' && p.gapId.startsWith('GAP-') ? await store.get('gap', p.gapId) : null;
+      const found = isGapId(p.gapId) ? await store.get('gap', p.gapId) : null;
       if (!site || !found || found.body.status === 'closed' || found.body.assetKey !== site.assetKey) return 'That gap is not open on this asset.';
       const keys = await keysFor(who);
       if (belongs(found.body, who.issueId, keys)) return 'This gap already belongs to this work order.';
@@ -357,7 +364,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
         if (!FINISHED.includes(order.record?.status)) return 'Its work order still exists and its evidence is not in yet. Close the gap there.';
       } else {
         const state = await lookUp(api.asApp(), route, order.refs, order.keys);
-        if (state === 'exists') return 'Its work order still exists, but you cannot see it. Ask someone who can see it to close the gap or take it over.';
+        if (state === 'exists') return 'Its work order still exists, but you cannot see it or Catena is off in its space. Ask someone who can see it to close the gap or take it over.';
         if (state !== 'gone') return 'Catena could not confirm that its work order no longer exists, so the gap was not taken over.';
       }
       const { issueId, workOrderKey, takeovers = [] } = found.body;
@@ -374,8 +381,8 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     })),
 
     addReading: change((p, who) => onGap(who, p.gapId, p.limitId, 'counter', (gap, limit, time) => {
-      const value = typeof p.value === 'string' && p.value.trim() ? Number(p.value) : p.value;
-      if (!Number.isFinite(value) || value < 0) return { error: 'Enter the reading as a number.' };
+      const value = plainNumber(p.value);
+      if (!Number.isFinite(value) || value < 0) return { error: 'Enter the reading as a plain number, for example 62.5.' };
       return { gap: { ...gap, readings: [...gap.readings, { limitId: limit.id, value, at: time, by: who.accountId }] } };
     })),
 

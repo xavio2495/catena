@@ -3,6 +3,7 @@ import ForgeReconciler, {
   Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, SectionMessage, Stack, Text, TextArea, Textfield, User,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { Off } from './Off.jsx';
 import { ReviewSection } from '../review/ui.jsx';
 import { NotifyList } from '../desk/NotifyList.jsx';
 import { DemoBanner } from '../demo/Banner.jsx';
@@ -201,6 +202,7 @@ const App = () => {
   useEffect(() => { run('load'); }, []);
 
   if (!data) return <Text>{error ?? 'Assembling the pack...'}</Text>;
+  if (data.off) return <Off data={data} run={run} busy={busy} error={error} />;
   const [appearance, title] = VERDICT[data.result.verdict];
   const time = (text) => siteTimes(text, data.details?.timeZone);
   const details = data.canEdit ? <Details data={data} run={run} busy={busy} /> : null;
