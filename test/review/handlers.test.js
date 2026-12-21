@@ -185,6 +185,7 @@ test('a field change stays owed, keeps the tag live, and Rev E closes it', async
   const s = await site();
   const view = await s.call('fieldChange', { number: 'fp-201', note: 'Two heads moved' });
   assert.equal(view.updates[0].dueDate, '2027-01-21');
+  assert.equal((await s.store.list('update')).items[0].body.timeZone, 'Europe/London');
   assert.match((await s.call('fieldChange', { number: 'FP-201', note: 'again' })).error, /already owed/);
   await s.acceptAll();
   await s.close();
