@@ -105,6 +105,32 @@ const Sources = ({ data, run, busy }) => {
   );
 };
 
+// Shown beside the pack, never part of the verdict.
+const GraphReadBack = ({ pack }) => {
+  const [graph, setGraph] = useState(null);
+  useEffect(() => {
+    let current = true;
+    setGraph(null);
+    invoke('graph')
+      .catch(() => ({ state: 'not-connected', items: [], error: 'The graph could not be read.' }))
+      .then((reply) => { if (current) setGraph(reply); });
+    return () => { current = false; };
+  }, [pack]);
+
+  if (!graph) return <Text>Reading the drawing links from the Teamwork Graph...</Text>;
+  return (
+    <Stack space="space.100">
+      <Inline space="space.100" alignBlock="center">
+        <Heading size="small">Teamwork Graph links</Heading>
+        <Lozenge appearance={STATE[graph.state]}>{graph.state}</Lozenge>
+      </Inline>
+      <Text>{`Source: ${graph.source ?? 'Catena register'}${graph.at ? `, ${graph.at}` : ''}. This does not change the release result.`}</Text>
+      {[graph.writeError, graph.error].filter(Boolean).map((e) => <Text key={e}>{e}</Text>)}
+      {graph.items.map((d) => <Link key={d.id} href={d.url} openNewTab>{d.displayName}</Link>)}
+    </Stack>
+  );
+};
+
 const App = () => {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -147,6 +173,7 @@ const App = () => {
         </Inline>
       ) : null}
       <Sources data={data} run={run} busy={busy} />
+      <GraphReadBack pack={data} />
       {data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} /> : null}
       {data.canEdit ? <Details data={data} run={run} busy={busy} /> : null}
     </Stack>

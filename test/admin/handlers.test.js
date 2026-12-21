@@ -61,3 +61,13 @@ test('refused: bad CSV, unknown asset, no edit permission', async () => {
   await assert.rejects(admin.linkWorkOrder({ issueKey: 'WO-1', assetKey: 'NOPE' }), Refused);
   await assert.rejects(setup({ editable: false }).admin.linkWorkOrder({ issueKey: 'WO-1', assetKey: 'CV-3' }), Refused);
 });
+
+test('demo load adds people and refuses a register that holds real drawings', async () => {
+  const demo = setup();
+  await demo.admin.loadDemo();
+  assert.ok(await demo.store.get('people', 'main'));
+  const real = setup();
+  await real.admin.upload('number,title,revision,status,issued date,url,asset keys\nA-1,Plan,A,issued,2025-01-01,https://drawings.acme.test/a1,CV-9');
+  await assert.rejects(real.admin.loadDemo(), Refused);
+  assert.equal(await real.store.get('people', 'main'), null);
+});

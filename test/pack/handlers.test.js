@@ -14,7 +14,7 @@ const context = { accountId: 'priya', extension: { issue: { id: '10031', key: 'W
 const details = { assetKey: 'cv-3', start: '2026-12-22 10:00', end: '2026-12-22 16:00', timeZone: 'Europe/London', people: ['P-SAM', 'P-LEE'] };
 
 // One site: the real storage and register code, with Jira and Confluence faked.
-async function site({ demoMode = false } = {}) {
+async function site({ demoMode = false, ...extra } = {}) {
   const jira = {
     permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'],
     approval: { finalDecision: 'approved', completedDate: { iso8601: '2026-12-22T08:30:00+0000' }, approvers: [{ approverDecision: 'approved', approver: { accountId: 'priya' } }] },
@@ -44,7 +44,7 @@ async function site({ demoMode = false } = {}) {
   const clock = { at: '2026-12-22T08:30:00Z' };
   await loadRegister(store, DEMO_REGISTER, '2026-12-22');
   await loadDemoPeople(store);
-  const handlers = createPackHandlers({ api, route, store, pack: fire, demoMode, now: () => new Date(clock.at) });
+  const handlers = createPackHandlers({ api, route, store, pack: fire, demoMode, now: () => new Date(clock.at), ...extra });
   const open = () => handlers.load({ context });
   const assembled = () => handlers.saveDetails({ payload: details, context });
   const release = () => handlers.validate({ issue: { id: '10031', key: 'WO-31' }, user: { accountId: 'priya' } });
@@ -184,5 +184,45 @@ test('bad details are refused with a message', async () => {
   for (const bad of [{ assetKey: '' }, { timeZone: 'Mars' }, { start: '2026-02-31 10:00' }, { end: '2026-12-22 09:00' }, { people: ['P-X'] }]) {
     const out = await s.handlers.saveDetails({ payload: { ...details, ...bad }, context });
     assert.ok(out.error, JSON.stringify(bad));
+  }
+});
+
+function fakeGraph({ link = async () => ({ ok: true }), read = async ({ expected }) => ({ state: 'found', items: [], expected }) } = {}) {
+  const linked = [];
+  return {
+    linked,
+    connector: {
+      status: async () => ({ connectionId: 'c1' }),
+      linkedTo: async () => linked.map((d) => d.number),
+      link: async (drawings) => { linked.push(...drawings); return link(); },
+    },
+    readGraph: read,
+    graphTimeout: 20,
+  };
+}
+
+test('only an editor links the pack drawings into the graph', async () => {
+  const graph = fakeGraph();
+  const s = await site(graph);
+  await s.assembled();
+  s.jira.permissions = ['BROWSE_PROJECTS'];
+  await s.handlers.graph({ context });
+  assert.equal(graph.linked.length, 0);
+  s.jira.permissions = ['BROWSE_PROJECTS', 'EDIT_ISSUES'];
+  const out = await s.handlers.graph({ context });
+  assert.deepEqual(graph.linked.map((d) => d.number).sort(), ['FP-105', 'FP-201']);
+  assert.equal(out.expected, 2);
+  s.jira.permissions = [];
+  await assert.rejects(s.handlers.graph({ context }));
+});
+
+test('a failed or slow graph shows its state and leaves the verdict alone', async () => {
+  const hang = () => new Promise(() => {});
+  for (const broken of [{ read: hang }, { read: async () => { throw new Error('no'); } }, { link: hang }]) {
+    const s = await site(fakeGraph(broken));
+    const before = (await s.assembled()).result.verdict;
+    const out = await s.handlers.graph({ context });
+    assert.ok(broken.link ? out.writeError : out.state === 'not-connected');
+    assert.equal((await s.open()).result.verdict, before);
   }
 });
