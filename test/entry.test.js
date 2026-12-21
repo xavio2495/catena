@@ -31,3 +31,18 @@ test('every function in the manifest exists', async () => {
     assert.equal(typeof (await import(`../src/${file}.js`))[name], 'function', `${file}.${name}`);
   }
 });
+
+test('no screen imports server-only code', () => {
+  const manifest = readFileSync(new URL('../manifest.yml', import.meta.url), 'utf8');
+  const screens = [...manifest.matchAll(/path: (src\/\S+\.jsx)/g)].map(([, p]) => new URL(`../${p}`, import.meta.url).href);
+  assert.ok(screens.length > 2);
+  const seen = new Set(screens);
+  // Files added while looping are visited too.
+  for (const file of seen) {
+    for (const [, name] of readFileSync(new URL(file), 'utf8').matchAll(/^(?:import|export)[^'"]*?['"]([^'"]+)['"]/gm)) {
+      assert.doesNotMatch(name, /^node:|^@forge\/(api|kvs|sql|object-store|events)/, `${file} imports ${name}`);
+      if (name.startsWith('.')) seen.add(new URL(name, file).href);
+    }
+  }
+  assert.ok(seen.size > screens.length);
+});

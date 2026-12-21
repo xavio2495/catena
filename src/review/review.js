@@ -1,6 +1,8 @@
 // Review decisions on an evidence record. Pure: each function returns a new record or { error }.
 import { fingerprint } from '../rules/proof.js';
-import { MAX_UPLOADS } from '../portal/checks.js';
+
+// Far above what retakes need, and still a ceiling on what one record can store.
+export const MAX_UPLOADS = 50;
 
 export const REASONS = {
   'tag-not-visible': 'The tag cannot be read in the photo. Take it again with the whole tag in frame.',

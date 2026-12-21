@@ -4,8 +4,6 @@ import { UserError } from '../errors.js';
 import { imageType } from '../../static/portal/src/photo.js';
 
 export const MAX_BYTES = 15 * 1024 * 1024; // a 12 MP phone JPEG is well under this
-// Far above what retakes need, and still a ceiling on what one record can store.
-export const MAX_UPLOADS = 50;
 const REQUEST_KEY = /^[A-Z][A-Z0-9_]{1,30}-\d{1,9}$/;
 
 export const isRequestKey = (key) => typeof key === 'string' && REQUEST_KEY.test(key);

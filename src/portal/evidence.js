@@ -3,7 +3,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { UserError } from '../errors.js';
 import { ConflictError } from '../storage/documents.js';
-import { FILE_KINDS, MAX_BYTES, MAX_UPLOADS, isRequestKey, sha256, uploadRequest } from './checks.js';
+import { FILE_KINDS, MAX_BYTES, isRequestKey, sha256, uploadRequest } from './checks.js';
+import { MAX_UPLOADS } from '../review/review.js';
 import { REFUSED, createAccess } from './access.js';
 import { readPhoto } from './image.js';
 import { findRecord } from '../workOrder.js';
