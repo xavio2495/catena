@@ -21,7 +21,7 @@ const claims = () => ({
 async function site({ demoMode = false, openRecord } = {}) {
   const who = { accountId: 'priya', permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'] };
   // What the app finds in Jira. HR-9 and 999 exist; the OPS project is there; everything else is not.
-  const jira = { issues: ['HR-9', '999'], projects: ['OPS'], down: false };
+  const jira = { issues: ['HR-9', '999'], projects: ['OPS'], down: false, reporter: { accountId: 'reporter', displayName: 'Rita' }, shared: [{ accountId: 'sam-1', displayName: 'Sam' }, { accountId: 'sam-2', displayName: 'Sam 2' }] };
   const api = {
     asApp: () => ({
       requestJira: async (path, options) => {
@@ -39,7 +39,12 @@ async function site({ demoMode = false, openRecord } = {}) {
       requestJira: async (path) => {
         // HR-9 is a work order this person cannot browse.
         const granted = /issueKey=(HR-9|OPS-)|issueId=(999|555)/.test(path) ? [] : who.permissions;
-        if (path.includes('/user?')) return { ok: true, json: async () => ({ accountType: 'atlassian', active: true }) };
+        if (path.includes('/servicedeskapi/')) {
+          if (jira.shareDown && path.includes(jira.shareDown)) return { ok: false, status: 500 };
+          const start = Number(/start=(\d+)/.exec(path)?.[1]);
+          return { ok: true, json: async () => (path.includes('/participant')
+            ? { values: jira.shared.slice(start, start + 2), isLastPage: start + 2 >= jira.shared.length } : { reporter: jira.reporter }) };
+        }
         return { ok: true, json: async () => ({ permissions: Object.fromEntries(granted.map((p) => [p, { havePermission: true }])) }) };
       },
     }),
@@ -278,6 +283,36 @@ test('an editor makes the first account link; only a project administrator chang
   s.who.permissions.push('ADMINISTER_PROJECTS');
   assert.equal((await link('sam-2')).isAdmin, true);
   assert.equal(await linked(), 'sam-2');
+});
+
+test('only an account that can open the request can be linked, including a portal-only customer on a later page', async () => {
+  const s = await site();
+  const { body, version } = await s.store.get('pack', '10031');
+  await s.store.save('pack', '10031', { ...body, details: { ...body.details, people: ['P-SAM'] } }, version);
+  await s.store.save('people', 'main', { people: [{ id: 'P-SAM', name: 'Sam' }] }, 0);
+  const CUSTOMER = 'qm:a713c8ea-1075-4e30-9d96-891a7d181739:5ad6d3581db05e2a66fa80b';
+  s.jira.shared = [
+    { accountId: 'a' }, { accountId: 'left', displayName: 'Left', active: false },
+    { accountId: CUSTOMER, displayName: 'Sam Field', emailAddress: 'sam@field.example', active: true },
+    { accountId: 'qm:x:9f3e', displayName: 'lee@field.example', emailAddress: 'lee@field.example', active: true },
+  ];
+  const { accounts } = await s.call('accounts');
+  assert.deepEqual(accounts.map((a) => a.id), ['reporter', 'a', CUSTOMER, 'qm:x:9f3e']);
+  assert.doesNotMatch(JSON.stringify(accounts), /@/, 'no e-mail address reaches the browser');
+
+  const link = (accountId) => s.call('setAccount', { personId: 'P-SAM', accountId });
+  for (const bad of ['stranger', 'left', '', undefined, null, {}]) assert.match((await link(bad)).error, /cannot open this request/);
+  for (const part of ['/WO-31', '/participant?start=2']) {
+    s.jira.shareDown = part;
+    assert.match((await link(CUSTOMER)).error, /could not list/, part);
+    assert.match((await s.call('accounts')).error, /could not list/, part);
+  }
+  s.jira.shareDown = null;
+  assert.equal((await s.store.get('people', 'main')).version, 1, 'nothing was saved');
+  const view = await link(CUSTOMER);
+  assert.deepEqual([view.people[0].accountId, view.people[0].accountName], [CUSTOMER, 'Sam Field']);
+  s.who.permissions = ['BROWSE_PROJECTS'];
+  await assert.rejects(s.call('accounts'), /permission/);
 });
 
 test('review goes on after the work order moves, and an owed update still keeps the tag live', async () => {
