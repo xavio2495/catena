@@ -9,6 +9,13 @@ export const REASONS = {
   'wrong-document': 'This is not the document asked for.',
   incomplete: 'Something required is missing from this item.',
 };
+export const REASONS_FOR = {
+  'photo-with-tag': ['tag-not-visible', 'wrong-asset', 'unclear'],
+  reading: ['out-of-range'],
+  certificate: ['wrong-document', 'unclear', 'incomplete'],
+  'marked-up-drawing': ['wrong-document', 'wrong-asset', 'unclear', 'incomplete'],
+  attestation: ['incomplete'],
+};
 
 const revisionOf = (record) => record.revision ?? 1;
 // An accepted item stays accepted; a rejection only counts for the revision it was made on.
@@ -24,13 +31,13 @@ export function decide(record, recipe, { itemId, decision, reason }, { accountId
   if (!def || !claim) return { error: 'That item has not been submitted.' };
   if (decisionFor(record, itemId)?.decision === 'accept') return { error: 'That item is already accepted and locked.' };
   if (decision !== 'accept' && decision !== 'reject') return { error: 'Choose accept or reject.' };
-  if (decision === 'reject' && !Object.hasOwn(REASONS, reason ?? '')) return { error: 'Choose a reason for the rejection.' };
+  if (decision === 'reject' && !REASONS_FOR[def.kind]?.includes(reason)) return { error: 'Choose a reason that fits this item.' };
 
   const { sha256, value, unit, text, by } = claim;
   const entry = {
     itemId, decision, sha256, value, unit, text, by,
     reason: decision === 'reject' ? reason : null,
-    message: decision === 'reject' ? `${def.label}: ${REASONS[reason]}` : null,
+    message: decision === 'reject' ? REASONS[reason] : null,
     reviewedBy: accountId, reviewedAt: at, rev: revisionOf(record),
     ...(own ? { simulated: true } : {}),
   };

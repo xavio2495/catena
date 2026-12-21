@@ -3,31 +3,32 @@ import {
   Button, Heading, Inline, Label, Link, Lozenge, SectionMessage, Select, Stack, Text, Textfield, User, UserPicker,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
-import { REASONS } from './review.js';
+import { REASONS, REASONS_FOR } from './review.js';
 import { siteTimes } from '../rules/time.js';
 
 const options = (values) => values.map((v) => ({ label: v, value: v }));
 
-const Item = ({ item, record, canReview, run, busy }) => {
+const ITEM_STATE = { accepted: 'success', rejected: 'removed', submitted: 'inprogress' };
+
+const accountLabel = (p) => {
+  if (!p.accountId) return `${p.name} (no account, cannot submit)`;
+  return p.leftOut ? `${p.name} (linked, but not on the open field record, so cannot submit to it)` : `${p.name} (linked)`;
+};
+
+const Item = ({ item, record, canReview, run, busy, time }) => {
   const [reason, setReason] = useState(null);
   const s = item.submitted;
   const decided = item.decision;
+  const state = decided ? `${decided.decision}ed` : s ? 'submitted' : item.required ? 'required' : 'optional';
   const decide = (decision) => run('decide', { itemId: item.id, decision, reason: reason?.value, version: record.version });
   return (
     <Stack space="space.050">
-      <Inline space="space.100" alignBlock="center">
-        <Text>{item.label}</Text>
-        <Lozenge appearance={s ? 'inprogress' : 'default'}>{s ? 'submitted' : item.required ? 'required' : 'optional'}</Lozenge>
-        {decided ? (
-          <Lozenge appearance={decided.decision === 'accept' ? 'success' : 'removed'}>
-            {`${decided.decision}ed${decided.simulated ? ' (demo: own evidence)' : ''}`}
-          </Lozenge>
-        ) : null}
-        {item.checks.map((c, i) => (
-          <Lozenge key={i} appearance={c.level === 'reject' ? 'removed' : 'moved'}>{c.code}</Lozenge>
-        ))}
+      <Text>{item.label}</Text>
+      <Inline>
+        <Lozenge appearance={ITEM_STATE[state] ?? 'default'}>{state}</Lozenge>
       </Inline>
-      {item.checks.map((c, i) => <Text key={i}>{c.text}</Text>)}
+      {decided?.simulated ? <Text>Demo: own evidence</Text> : null}
+      {item.checks.map((c, i) => <Text key={i}>{time(`${c.level === 'reject' ? 'Rejected' : 'Flagged'} (${c.code}): ${c.text}`)}</Text>)}
       {s?.value != null ? <Text>{`${s.value} ${s.unit} (allowed ${item.range})`}</Text> : null}
       {s?.text ? <Text>{s.text}</Text> : null}
       {s?.certificate ? <Text>{`${s.certificate.number}, ${s.certificate.issuer}, expires ${s.certificate.expires}`}</Text> : null}
@@ -39,7 +40,7 @@ const Item = ({ item, record, canReview, run, busy }) => {
             placeholder="Reason to reject"
             value={reason}
             onChange={setReason}
-            options={Object.entries(REASONS).map(([value, label]) => ({ value, label }))}
+            options={(REASONS_FOR[item.kind] ?? []).map((value) => ({ value, label: REASONS[value] }))}
           />
           <Button isDisabled={busy || !reason} onClick={() => decide('reject')}>Reject</Button>
         </Inline>
@@ -121,11 +122,12 @@ export const ReviewSection = ({ drawings, timeZone }) => {
       {canEdit && (data.people || []).length ? (
         <Stack space="space.100">
           <Heading size="small">Portal accounts</Heading>
+          {record ? <Text>A field record is already open. Linking someone now does not add them to it.</Text> : null}
           {data.people.map((p) => (
             <UserPicker
               key={p.id}
               name={`account-${p.id}`}
-              label={p.accountId ? `${p.name} (linked)` : `${p.name} (no account, cannot submit)`}
+              label={accountLabel(p)}
               defaultValue={p.accountId ?? undefined}
               onChange={(user) => user?.id && run('setAccount', { personId: p.id, accountId: user.id })}
             />
@@ -145,7 +147,7 @@ export const ReviewSection = ({ drawings, timeZone }) => {
           ) : null}
           {record.checks.map((c, i) => <Text key={i}>{time(c.text)}</Text>)}
           {record.items.map((item) => (
-            <Item key={`${item.id}-${record.revision}`} item={item} record={record} canReview={canReview} run={run} busy={busy} />
+            <Item key={`${item.id}-${record.revision}`} item={item} record={record} canReview={canReview} run={run} busy={busy} time={time} />
           ))}
           {canReview ? (
             <Inline space="space.100">

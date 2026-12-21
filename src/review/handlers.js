@@ -81,7 +81,11 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     }
     return {
       people: catalogue.filter((c) => site?.people?.includes(c.id))
-        .map((c) => ({ id: c.id, name: c.name, accountId: c.accountId ?? null })),
+        .map((c) => ({
+          id: c.id, name: c.name, accountId: c.accountId ?? null,
+          // The people on a field record are fixed when it is opened.
+          leftOut: Boolean(found) && !found.body.people.some((p) => p.id === c.accountId),
+        })),
       record,
       gaps: onAsset,
       updates: updates.items.filter((u) => u.body.workOrderKey === who.issueKey).map((u) => u.body),
