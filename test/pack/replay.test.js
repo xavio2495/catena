@@ -6,6 +6,7 @@ import { createReviewHandlers } from '../../src/review/handlers.js';
 import { sweepGaps } from '../../src/gaps/sweep.js';
 import { createStore } from '../../src/storage/documents.js';
 import { sqliteSql } from '../storage/sqlite.js';
+import { PROJECT, enable } from '../project.js';
 import { NOW, fire, snapshot } from '../rules/fixtures.js';
 import { cases as releaseCases } from '../rules/release.cases.js';
 import { OPEN, cases as limitCases } from '../rules/limits.cases.js';
@@ -42,6 +43,7 @@ async function stored(s, now) {
     details: { assetKey: 'CV-3', timeZone, window: workOrder.window, people: s.people.items.map((p) => p.id), updatedAt: workOrder.updatedAt },
     snapshot: { takenAt: s.takenAt, timeZone, workOrder },
   }, 0);
+  await enable(store);
   const { approval } = workOrder;
   const client = {
     requestJira: async (path) => {
@@ -51,7 +53,7 @@ async function stored(s, now) {
           finalDecision: 'approved', completedDate: { iso8601: approval.at }, approvers: [{ approverDecision: 'approved', approver: { accountId: approval.by } }],
         }] : [] });
       }
-      return reply({ fields: { reporter: { accountId: workOrder.requester } } });
+      return reply({ fields: { reporter: { accountId: workOrder.requester }, project: PROJECT } });
     },
     requestConfluence: async (path) => reply({ results: path.includes('/pages')
       ? pages.map((p, i) => ({ id: String(i), title: p.name, version: { number: p.currentVersion } })) : [{ id: '5' }] }),
@@ -91,6 +93,7 @@ for (const [name, change, verdict, , now = NOW] of releaseCases.filter(([n]) => 
 for (const [name, limits, extra, now, state] of limitCases) {
   test(`replay limits: ${name}`, async () => {
     const store = createStore(sqliteSql());
+    await enable(store);
     const { issued = [], ...rest } = extra;
     await store.save('register', 'main', { drawings: issued.map((d) => ({ ...d, status: 'issued', issuedDate: d.issuedAt, assetKeys: [] })) }, 0);
     await store.save('pack', '10031', { issueKey: 'WO-31', details: { assetKey: 'CV-3' }, drawings: {} }, 0);
@@ -98,7 +101,7 @@ for (const [name, limits, extra, now, state] of limitCases) {
       type: 'impairment', assetKey: 'CV-3', issueId: '10031', workOrderKey: 'WO-31', status: 'open', openedAt: OPEN, limits,
       attestations: [], readings: [], events: [], escalations: [], ...rest,
     }, 0);
-    const client = { requestJira: async () => reply({ permissions: granted }) };
+    const client = { requestJira: async () => reply({ permissions: granted, fields: { project: PROJECT } }) };
     const review = createReviewHandlers({ api: { asUser: () => client }, route, store, pack: fire, now: () => new Date(now) });
     assert.equal((await review.reviewLoad({ context })).gaps[0].state, state);
     assert.equal((await sweepGaps(store, now)).escalated, state === 'reached' ? 1 : 0);

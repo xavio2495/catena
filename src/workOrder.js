@@ -47,18 +47,21 @@ export async function moveWindow(store, issueId, key, { window, timeZone }, { re
 }
 
 // Current key by issue id, of the work orders Jira shows to this client. Jira leaves out the others.
-export async function currentKeys(client, route, ids) {
+// With projects, a set of project ids, those in any other project are left out too.
+export async function currentKeys(client, route, ids, projects) {
   const keys = new Map();
   for (let i = 0; i < ids.length; i += 1000) {
     const res = await client.requestJira(route`/rest/api/3/issue/bulkfetch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ issueIdsOrKeys: ids.slice(i, i + 1000), fields: ['summary'] }),
+      body: JSON.stringify({ issueIdsOrKeys: ids.slice(i, i + 1000), fields: ['project'] }),
     });
     const { issues, issueErrors } = res.ok ? await res.json() : {};
     // Issue errors are failed reads, not refusals, so their rows must not quietly drop off.
     if (!Array.isArray(issues) || issueErrors?.length) throw new UserError('Jira could not read every work order just now. Reload the page.');
-    for (const issue of issues) keys.set(String(issue.id), issue.key);
+    for (const issue of issues) {
+      if (!projects || projects.has(issue.fields?.project?.id)) keys.set(String(issue.id), issue.key);
+    }
   }
   return keys;
 }

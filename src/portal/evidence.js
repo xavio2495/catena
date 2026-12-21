@@ -5,7 +5,7 @@ import { UserError } from '../errors.js';
 import { ConflictError } from '../storage/documents.js';
 import { FILE_KINDS, MAX_BYTES, isRequestKey, sha256, uploadRequest } from './checks.js';
 import { MAX_UPLOADS } from '../review/review.js';
-import { REFUSED, createAccess } from './access.js';
+import { OffError, REFUSED, createAccess } from './access.js';
 import { readPhoto } from './image.js';
 import { findRecord } from '../workOrder.js';
 import { findAsset } from '../assets/index.js';
@@ -72,7 +72,7 @@ export async function openRecord(store, input) {
 
 export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch, now = () => new Date().toISOString(),
   history = [], clockMoved = () => false }) {
-  const { authorise, canSee } = createAccess({ api, route });
+  const { authorise, canSee } = createAccess({ api, route, store });
   const recipeFor = (record) => (Object.hasOwn(pack.recipes, record.outcome) ? pack.recipes[record.outcome] : []);
   const accepted = (record) => new Set(record.decisions.filter((d) => d.decision === 'accept').map((d) => d.itemId));
   const keyPattern = (requestKey) => new RegExp(`^evidence/${requestKey}/[0-9a-f-]{36}$`);
@@ -117,8 +117,12 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
 
   const handlers = {
     async load({ context }) {
-      const { id, key, accountId, request, stored } = await mine(context);
-      if (!stored) return { requestKey: key, state: 'none' };
+      const found = await mine(context).catch((error) => {
+        if (error instanceof OffError) return {};
+        throw error;
+      });
+      const { id, key, accountId, request, stored } = found;
+      if (!stored) return { requestKey: context.extension.request.key, state: 'none' };
       const record = stored.body;
       const gap = record.gapId ? await store.get('gap', record.gapId) : null;
       const checks = record.status === 'checking' ? [] : await redact(record.result?.checks ?? [], accountId, key);

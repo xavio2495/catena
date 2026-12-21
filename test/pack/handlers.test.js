@@ -6,7 +6,9 @@ import { loadRegister } from '../../src/register/loadRegister.js';
 import { DEMO_REGISTER, DEMO_REV_D, demoRevE } from '../../src/demo/register.js';
 import { loadDemoPeople } from '../../src/demo/people.js';
 import { sqliteSql } from '../storage/sqlite.js';
+import { OTHER, PROJECT, enable } from '../project.js';
 import { fire } from '../rules/fixtures.js';
+import { listProjects, turnOff } from '../../src/projects.js';
 
 const route = (parts, ...values) => parts.reduce((s, p, i) => s + values[i - 1] + p);
 const reply = (body, status = 200) => ({ ok: status < 300, status, json: async () => body });
@@ -17,6 +19,7 @@ const details = { assetKey: 'cv-3', start: '2026-12-22 10:00', end: '2026-12-22 
 async function site({ demoMode = false, fresh = false, migrated = true, ...extra } = {}) {
   const jira = {
     permissions: ['BROWSE_PROJECTS', 'EDIT_ISSUES'],
+    project: PROJECT,
     approval: { finalDecision: 'approved', completedDate: { iso8601: '2026-12-22T08:30:00+0000' }, approvers: [{ approverDecision: 'approved', approver: { accountId: 'priya' } }] },
     pageVersion: 4,
     fail: null, // part of a Jira path that answers 500
@@ -33,7 +36,7 @@ async function site({ demoMode = false, fresh = false, migrated = true, ...extra
         return reply({ permissions: Object.fromEntries(jira.permissions.map((p) => [p, { havePermission: true }])) });
       }
       if (path.includes('/approval')) return reply({ values: jira.approval ? [jira.approval] : [] });
-      return reply({ fields: { reporter: { accountId: 'sam' } } });
+      return reply({ fields: { reporter: { accountId: 'sam' }, project: jira.project } });
     },
     requestConfluence: async (path) => {
       if (jira.confluenceStatus !== 200) return reply({}, jira.confluenceStatus);
@@ -49,6 +52,7 @@ async function site({ demoMode = false, fresh = false, migrated = true, ...extra
   const store = createStore(sqliteSql({ migrated }));
   const clock = { at: '2026-12-22T08:30:00Z' };
   const queued = [];
+  if (migrated) await enable(store);
   if (!fresh) {
     await loadRegister(store, DEMO_REGISTER, '2026-12-22');
     await loadDemoPeople(store);
@@ -464,7 +468,7 @@ test('opening the pack makes one permission check, tells whether evidence waits,
   const view = await s.open();
   assert.deepEqual([view.evidence, view.demo, view.result.verdict], ['submitted', { demoMode: false }, 'pass']);
   assert.equal(s.asked.filter((a) => a.includes('mypermissions')).length, 1);
-  assert.equal(s.asked.length, 3, 'permission, reporter and approval');
+  assert.equal(s.asked.length, 4, 'permission, project, reporter and approval');
 
   const { get } = s.store;
   s.store.get = async (kind, id) => { if (kind === 'evidence') throw new Error('down'); return get(kind, id); };
@@ -480,7 +484,7 @@ test('nothing is read or written on opening before the permission check has pass
   const touched = [];
   for (const name of ['get', 'list', 'save']) s.store[name] = async () => { touched.push(name); };
   await assert.rejects(s.open(), /permission/);
-  assert.deepEqual([touched, s.asked.length], [[], 1]);
+  assert.deepEqual([touched, s.asked.length], [[], 2]);
 });
 
 test('a failed read of the approval or the reporter keeps the last snapshot and is never taken for "not approved"', async () => {
@@ -527,4 +531,78 @@ test('someone who may only look does not get the contractor list', async () => {
   assert.ok((await s.assembled()).choices.length);
   s.jira.permissions = ['BROWSE_PROJECTS'];
   assert.deepEqual((await s.open()).choices, []);
+});
+
+test('someone who may only look sees that a certificate blocks, not whose or which, and the same verdict', async () => {
+  const s = await site();
+  await s.assembled();
+  const { body, version } = await s.store.get('people', 'main');
+  const people = body.people.map((p) => (p.id === 'P-SAM' ? { ...p, certificates: p.certificates.map((c) => ({ ...c, number: 'SECRET-9', expires: '2026-12-01' })) } : p));
+  await s.store.save('people', 'main', { ...body, people }, version);
+  const editor = (await s.open()).result;
+  assert.match(texts({ result: editor }), /SECRET-9/);
+  s.jira.permissions = ['BROWSE_PROJECTS'];
+  const viewer = (await s.open()).result;
+  assert.doesNotMatch(JSON.stringify(viewer), /SECRET|P-SAM/i);
+  assert.match(viewer.message, /A certificate problem/);
+  assert.deepEqual([viewer.verdict, viewer.ok, viewer.blocks.length], [editor.verdict, editor.ok, editor.blocks.length]);
+  assert.match((await s.release()).errorMessage, /SECRET-9/, 'the validator says it in full');
+});
+
+const OFF = 'Catena is off in this space.';
+
+test('in a project that is off every call is refused, nothing is shown or saved, and turning it on needs a Jira administrator', async () => {
+  const s = await site();
+  s.jira.project = OTHER;
+  s.jira.permissions = ['BROWSE_PROJECTS', 'EDIT_ISSUES', 'ADMINISTER_PROJECTS'];
+  assert.deepEqual(await s.open(), { off: true, canTurnOn: false });
+  const refused = { message: OFF };
+  await assert.rejects(s.assembled(), refused);
+  for (const name of ['swapDrawing', 'relinkProcedure', 'dropLink', 'override', 'graph']) {
+    await assert.rejects(s.handlers[name]({ payload: { ...details, projectId: PROJECT.id }, context }), refused, name);
+  }
+  assert.equal(await s.store.get('pack', '10031'), null);
+
+  // A project the person made for themselves still needs a Jira administrator.
+  await assert.rejects(s.handlers.turnOn({ context }), /permission/);
+  assert.deepEqual((await listProjects(s.store)).map((p) => p.id), [PROJECT.id]);
+  s.jira.permissions.push('ADMINISTER');
+  assert.deepEqual(await s.open(), { off: true, canTurnOn: true });
+  assert.equal((await s.handlers.turnOn({ payload: { projectId: '999' }, context })).details, null);
+  const [, mine] = await listProjects(s.store);
+  assert.deepEqual([mine.id, mine.key, mine.by], [OTHER.id, OTHER.key, 'priya'], 'the project comes from Jira');
+  assert.equal((await s.handlers.turnOn({ context })).canEdit, true, 'twice does no harm');
+  assert.equal((await listProjects(s.store)).length, 2);
+
+  await turnOff(s.store, OTHER.id);
+  assert.equal((await s.open()).off, true);
+  s.jira.permissions = [];
+  await assert.rejects(s.open(), /permission/, 'someone who cannot see the work order is not told that it is off');
+});
+
+test('release is refused in a project that is off, or when the project or the list cannot be read', async () => {
+  const s = await site();
+  await s.assembled();
+  assert.deepEqual(await s.release(), { result: true });
+  // Moved to a project that is off: refused, and back as it was once that project is on.
+  s.jira.project = OTHER;
+  const off = await s.release();
+  assert.equal(off.result, false);
+  assert.match(off.errorMessage, /off in this space.*Jira administrator/);
+  await enable(s.store, OTHER);
+  assert.deepEqual(await s.release(), { result: true });
+
+  s.jira.fail = 'fields=project';
+  assert.match((await s.release()).errorMessage, /could not check/);
+  await assert.rejects(s.open(), /permission/);
+  s.jira.fail = null;
+  const { get } = s.store;
+  s.store.get = async (kind, id) => { if (kind === 'projects') throw new Error('down'); return get(kind, id); };
+  assert.match((await s.release()).errorMessage, /could not check/);
+  await assert.rejects(s.open(), /down/);
+});
+
+test('a new install has no project on', async () => {
+  const store = createStore(sqliteSql());
+  assert.deepEqual(await listProjects(store), []);
 });

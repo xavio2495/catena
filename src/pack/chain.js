@@ -1,0 +1,101 @@
+// What the panel shows of a release result: the five links, each with one state word and only what is wrong with it.
+// Presentation only. The verdict and the full reasons come from the release rule.
+import { STATE_LABEL } from '../rules/release.js';
+
+const LINKS = [
+  { link: 'drawings', name: 'Drawings', fine: 'current', wrong: 'not current' },
+  { link: 'procedure', name: 'Procedure', fine: 'current', wrong: 'not current' },
+  { link: 'people', name: 'People', fine: 'covered', wrong: 'not covered' },
+  { link: 'gaps', name: 'Gaps', fine: 'no conflict', wrong: 'conflict' },
+  { link: 'approval', name: 'Approval', fine: 'approved', wrong: 'not approved' },
+];
+
+const linkOf = (block) => (block.rule === 'source' ? /^source:([a-z]+)/.exec(block.id)?.[1] : block.rule);
+const upper = (v) => String(v ?? '').trim().toUpperCase();
+const tab = (name, label) => ({ tab: name, label });
+
+// The short line and the fix for one problem. Anything not known here keeps the rule's full text.
+function describe(block, data, found, used) {
+  const { rule, id } = block;
+  const line = (text, fix = null) => ({ id, text, fix });
+  if (rule === 'drawings') {
+    const d = data.drawings.find((x) => id === `drawings:${x.number}`);
+    const number = d && upper(d.number);
+    if (d && !d.currentRevision) {
+      return line(`${d.number}: no revision is issued`, found.drawings ? { call: 'dropLink', payload: { kind: 'drawings', id: number }, label: 'Drop link' } : null);
+    }
+    if (d && upper(d.currentRevision) !== upper(d.revision)) {
+      return line(`${d.number}: Rev ${d.revision}, now Rev ${d.currentRevision}`, { call: 'swapDrawing', payload: { number: d.number }, label: 'Swap' });
+    }
+  }
+  if (rule === 'procedure') {
+    // Two pages can share a name, and then the rule reports them in the same order.
+    const p = data.procedure.find((x) => id === `procedure:${x.name}` && x.currentVersion !== x.linkedVersion && !used.has(x.id));
+    if (p) {
+      used.add(p.id);
+      return p.currentVersion == null
+        ? line(`${p.name}: page not found`, found.procedure ? { call: 'dropLink', payload: { kind: 'procedure', id: p.id }, label: 'Drop link' } : null)
+        : line(`${p.name}: version ${p.linkedVersion ?? '?'}, now ${p.currentVersion}`, { call: 'relinkProcedure', payload: { id: p.id }, label: `Use version ${p.currentVersion}` });
+    }
+  }
+  if (rule === 'people' && id.startsWith('people:role-')) return line(block.text, tab('details', 'Name people'));
+  if (rule === 'window') return line(block.text, tab('details', 'Change'));
+  // The long record number means nothing to a reader.
+  if (rule === 'gaps') return line(block.text.replace(/ \(GAP-[^)]*\)/, ''), tab('gaps', 'See gaps'));
+  return line(block.text);
+}
+
+export function chainOf(data) {
+  const { result } = data;
+  const state = Object.fromEntries(result.sources.map((s) => [s.link, s.state]));
+  const found = { drawings: state.drawings === 'found', procedure: state.procedure === 'found' };
+  const used = new Set();
+  const general = [];
+  const rows = LINKS.map(({ link, name, fine, wrong }) => ({ link, name, fine, wrong, problems: [], notes: [] }));
+  const rowOf = Object.fromEntries(rows.map((r) => [r.link, r]));
+
+  for (const block of result.blocks) {
+    const row = rowOf[linkOf(block)];
+    // "Not approved" already says all of this one.
+    if (row && block.id === 'approval:missing') row.blocked = true;
+    else (row?.problems ?? general).push(describe(block, data, found, used));
+  }
+  const simulated = result.warnings.some((w) => w.id === 'approval:simulated');
+  for (const w of result.warnings) if (w.id !== 'approval:simulated') (rowOf[w.rule]?.notes ?? general).push({ id: w.id, text: `Check: ${w.text}`, fix: null });
+
+  if (data.approvalUnread) {
+    rowOf.approval.notes.push({ id: 'approval:unread', text: 'Jira could not be read just now. Open the pack again in a minute.', fix: null });
+  }
+
+  const shown = rows.map(({ link, name, fine, wrong, problems, notes, blocked }) => {
+    const source = state[link];
+    let word = fine;
+    let tone = 'success';
+    // A result that names no sources never got as far as checking the links.
+    if (!result.sources.length) {
+      word = 'not checked';
+      tone = 'warning';
+    } else if (source === 'not-connected' || source === 'stale' || (source === 'none' && link !== 'gaps')) {
+      word = STATE_LABEL[source];
+      tone = source === 'not-connected' ? 'danger' : 'warning';
+    } else if (link === 'approval' && data.approvalUnread) {
+      word = 'not read';
+      tone = 'warning';
+    } else if (problems.length || blocked) {
+      const old = link === 'drawings' && problems.every((p) => p.fix?.call === 'swapDrawing');
+      word = old ? 'superseded' : wrong;
+      tone = 'danger';
+    } else if (notes.length) {
+      word = 'check';
+      tone = 'warning';
+    } else if (link === 'gaps' && source === 'none') word = 'none open';
+    else if (link === 'approval' && simulated) word = 'approved, simulated';
+    return {
+      link, name, word, tone, lines: [...problems, ...notes],
+    };
+  });
+
+  const count = result.blocks.filter((b) => b.rule !== 'override').length;
+  const title = { pass: 'Ready to release', overridden: 'Released by override' }[result.verdict] ?? `Release blocked: ${count} to fix`;
+  return { title, tone: { pass: 'success', overridden: 'warning' }[result.verdict] ?? 'danger', general, rows: shown };
+}

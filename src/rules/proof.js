@@ -37,7 +37,8 @@ function exifInstant(v, timeZone) {
   return fromWallClock(Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5], m[6]), timeZone);
 }
 
-const number = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN);
+// Digits as a gauge shows them. Number() alone would also read "0x40" as 64 and "6e1" as 60.
+export const plainNumber = (v) => (typeof v === 'number' || (typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v)) ? Number(v) : NaN);
 
 /** Fixed checks on one evidence submission. Never throws: unreadable input is rejected. */
 export function checkProof(submission, pack) {
@@ -128,8 +129,9 @@ function check(submission, pack) {
     else if (windowOk && !(received >= start && received <= end)) add('C5', 'flag', id, 'Received outside the work window.');
 
     if (def.kind === 'reading') {
-      const value = number(item.value);
+      const value = plainNumber(item.value);
       if (item.unit !== def.unit) add('C7', 'reject', id, `Reading must be in ${def.unit}.`);
+      else if (Number.isNaN(value)) add('C7', 'reject', id, 'Write the reading as a plain number, for example 62.5.');
       else if (!(value >= def.min && value <= def.max)) {
         add('C7', 'reject', id, `${item.value} is outside ${def.min} to ${def.max} ${def.unit}.`);
       }

@@ -113,3 +113,21 @@ test('the hourly run spends no query on finished records whose tag is retired', 
   await sweepGaps(store, '2026-12-22T21:00:00Z');
   assert.deepEqual((await store.get('evidence', 'WO-LIVE')).body.retired, ['N1']);
 });
+
+test('two runs at once post one comment, and a claim left by a run that stopped is taken over', async () => {
+  const s = site();
+  const id = await open(s, fire.limits);
+  await assert.rejects(sweepGaps(s.store, '2026-12-22T20:00:00Z', async () => false), /incomplete/);
+  assert.deepEqual(await Promise.all([s.notify(id), s.notify(id)]), [true, true]);
+  assert.equal(s.jira.posted.length, 1);
+
+  const { body, version } = await s.store.get('gap', id);
+  const left = (minutes) => ({ ...body, escalations: body.escalations.map((e) => ({ ...e, notifiedAt: undefined, sendingAt: new Date(Date.now() - minutes * 60_000).toISOString() })) });
+  const next = await s.store.save('gap', id, left(5), version);
+  await s.notify(id);
+  assert.equal(s.jira.posted.length, 1, 'still being sent');
+  await s.store.save('gap', id, left(20), next);
+  await s.notify(id);
+  assert.equal(s.jira.posted.length, 2);
+  assert.ok((await s.store.get('gap', id)).body.escalations[0].notifiedAt);
+});

@@ -1,92 +1,238 @@
+// The Evidence and Gaps tabs of the work order panel. They share one read, made when either is first opened.
 import React, { useEffect, useState } from 'react';
 import {
-  Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, SectionMessage, Select, Stack, Text, Textfield, User,
+  Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, Select, Stack, Text, Textfield, User,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { REASONS, REASONS_FOR } from './review.js';
 import { labelOf, words } from '../rules/label.js';
-import { siteTimes } from '../rules/time.js';
 import { Accounts } from './Accounts.jsx';
+import { Card, Problem, Reveal, Row, Small } from '../ui/parts.jsx';
 
 const options = (values, label = (v) => v) => values.map((v) => ({ label: label(v), value: v }));
 
 const ITEM_STATE = { accepted: 'success', rejected: 'removed', submitted: 'inprogress' };
+const GAP_STATE = { reached: 'removed', warning: 'moved' };
+const RECORD_STATE = { accepted: 'success', submitted: 'inprogress', checking: 'inprogress', rejected: 'removed', returned: 'moved' };
+const CHANGES_VERDICT = ['takeOver', 'close', 'openGap'];
 
-const Item = ({ item, record, canReview, run, busy, time }) => {
+export function useReview({ wanted, version, onVerdict }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  // key says which of several equal buttons was pressed, so its message shows beside it.
+  const run = async (name, payload = {}, key = name) => {
+    setBusy(true);
+    let done = false;
+    try {
+      const reply = await invoke(name, payload);
+      done = !reply.error;
+      setError(reply.error ? { key, text: reply.error } : null);
+      // After a refusal the screen is read again, so it never shows something that has since changed.
+      setData(reply.error ? await invoke('reviewLoad') : reply);
+    } catch (e) {
+      setError({ key, text: e.message || 'That did not work. Reload the page.' });
+    }
+    setBusy(false);
+    if (done && CHANGES_VERDICT.includes(name)) onVerdict();
+    return done;
+  };
+  // Read again when the work order details change: its gaps and people depend on them.
+  const [read, setRead] = useState(null);
+  useEffect(() => {
+    if (!wanted || read === version) return;
+    setRead(version);
+    run('reviewLoad');
+  }, [wanted, version]);
+
+  const problem = (...keys) => <Problem text={error && keys.includes(error.key) ? error.text : null} />;
+  return { data, busy, run, problem, failed: Boolean(error) };
+}
+
+const Waiting = ({ review }) => (review.busy || !review.failed ? <Text>Loading...</Text> : (
+  <Stack space="space.100">
+    {review.problem('reviewLoad')}
+    <Inline><Button onClick={() => review.run('reviewLoad')}>Try again</Button></Inline>
+  </Stack>
+));
+
+const Item = ({ item, record, canReview, review, time }) => {
+  const { run, busy, problem } = review;
   const [reason, setReason] = useState(null);
   const s = item.submitted;
   const decided = item.decision;
   const state = decided ? `${decided.decision}ed` : s ? 'submitted' : item.required ? 'required' : 'optional';
-  const decide = (decision) => run('decide', { itemId: item.id, decision, reason: reason?.value, version: record.version });
+  const key = `decide-${item.id}`;
+  const decide = (decision) => run('decide', { itemId: item.id, decision, reason: reason?.value, version: record.version }, key);
   return (
-    <Stack space="space.050">
-      <Text>{item.label}</Text>
-      <Inline>
+    <Card>
+      <Row>
+        <Text weight="medium">{item.label}</Text>
         <Lozenge appearance={ITEM_STATE[state] ?? 'default'}>{state}</Lozenge>
-      </Inline>
-      {decided?.simulated ? <Text>Demo: own evidence</Text> : null}
-      {item.checks.map((c, i) => <Text key={i}>{time(`${c.level === 'reject' ? 'Rejected' : 'Flagged'} (${c.code}): ${c.text}`)}</Text>)}
+      </Row>
       {s?.value != null ? <Text>{`${s.value} ${s.unit} (allowed ${item.range})`}</Text> : null}
       {s?.text ? <Text>{s.text}</Text> : null}
       {s?.certificate ? <Text>{`${s.certificate.number}, ${s.certificate.issuer}, expires ${s.certificate.expires}`}</Text> : null}
       {item.url ? <Link href={item.url} openNewTab>View file</Link> : null}
+      {item.checks.map((c, i) => <Text key={i}>{time(`${c.level === 'reject' ? 'Rejected' : 'Flagged'}: ${c.text}`)}</Text>)}
+      {decided?.simulated ? <Small>Demo: own evidence</Small> : null}
       {canReview && s && decided?.decision !== 'accept' ? (
-        <Stack space="space.050">
-          <Select
-            placeholder="Reason to reject"
-            value={reason}
-            onChange={setReason}
-            options={(REASONS_FOR[item.kind] ?? []).map((value) => ({ value, label: REASONS[value] }))}
-          />
-          <Inline space="space.100">
-            <Button isDisabled={busy} onClick={() => decide('accept')}>Accept</Button>
-            <Button isDisabled={busy || !reason} onClick={() => decide('reject')}>Reject</Button>
-          </Inline>
+        <Stack space="space.100">
+          <Inline><Button isDisabled={busy} onClick={() => decide('accept')}>Accept</Button></Inline>
+          <Reveal label="Reject...">
+            {(close) => (
+              <Stack space="space.100">
+                <Label labelFor={`why-${item.id}`}>Reason</Label>
+                <Select
+                  inputId={`why-${item.id}`}
+                  value={reason}
+                  onChange={setReason}
+                  options={(REASONS_FOR[item.kind] ?? []).map((value) => ({ value, label: REASONS[value] }))}
+                />
+                <Inline><Button isDisabled={busy || !reason} onClick={async () => { if (await decide('reject')) close(); }}>Reject</Button></Inline>
+              </Stack>
+            )}
+          </Reveal>
         </Stack>
       ) : null}
+      {problem(key)}
+    </Card>
+  );
+};
+
+const People = ({ review }) => {
+  const { data, run, busy, problem } = review;
+  const { record, people, isJiraAdmin } = data;
+  const list = (
+    <Stack space="space.100">
+      <Text>{record ? 'Linking someone now does not add them to the open field record.' : 'Link everyone who will send evidence before you open the field record.'}</Text>
+      <Accounts people={people} isAdmin={isJiraAdmin} busy={busy} link={(personId, accountId) => run('setAccount', { personId, accountId })} />
+      {problem('setAccount')}
+    </Stack>
+  );
+  // In plain sight while it is the next thing to do.
+  return !record && people.some((p) => !p.accountId) ? list : <Reveal label="Portal accounts" closeLabel="Hide accounts">{list}</Reveal>;
+};
+
+export const EvidenceTab = ({ review, time }) => {
+  const { data, busy, run, problem } = review;
+  const [ticked, setTicked] = useState([]);
+  if (!data) return <Waiting review={review} />;
+  const { record, canEdit } = data;
+  const canReview = canEdit && record?.status === 'submitted';
+  const own = data.gaps.filter((g) => g.own);
+  const mayChange = canEdit && ['open', 'returned', 'rejected'].includes(record?.status) && !record.items.some((i) => i.decision?.decision === 'accept');
+  const accounts = canEdit && (data.people || []).length ? <People review={review} /> : null;
+  if (!record) {
+    return (
+      <Stack space="space.200">
+        <Text>No field record yet.</Text>
+        {accounts}
+        {data.canOpenRecord ? (
+          <Stack>
+            <Label labelFor="open-record">Open one for the outcome</Label>
+            <Select inputId="open-record" isDisabled={busy} options={options(data.outcomes, labelOf)} onChange={(o) => run('openFieldRecord', { outcome: o.value })} />
+          </Stack>
+        ) : null}
+        {problem('openFieldRecord', 'reviewLoad')}
+      </Stack>
+    );
+  }
+  return (
+    <Stack space="space.200">
+      <Stack space="space.050">
+        <Row>
+          <Heading as="h3" size="xsmall">{labelOf(record.outcome)}</Heading>
+          <Lozenge appearance={RECORD_STATE[record.status] ?? 'default'}>{record.status}</Lozenge>
+        </Row>
+        <Small>{`Revision ${record.revision}`}</Small>
+      </Stack>
+      {record.checks.map((c, i) => <Text key={i}>{time(c.text)}</Text>)}
+      {record.items.map((item) => <Item key={`${item.id}-${record.revision}`} item={item} record={record} canReview={canReview} review={review} time={time} />)}
+      {canReview && own.length ? (
+        <Stack>
+          <Text weight="medium">Tick each gap this evidence closes</Text>
+          <CheckboxGroup
+            name="closes"
+            options={own.map((g) => ({ value: g.id, label: `${labelOf(g.type)} on ${g.assetKey}: ${g.actual}` }))}
+            value={ticked}
+            onChange={setTicked}
+          />
+        </Stack>
+      ) : null}
+      {canReview ? (
+        <Inline space="space.100" rowSpace="space.100" shouldWrap>
+          <Button isDisabled={busy} appearance="primary" onClick={() => run('close', { version: record.version, gapIds: ticked })}>Close the work</Button>
+          <Button isDisabled={busy} onClick={() => run('returnRevision', { version: record.version })}>{`Return as rev ${record.revision + 1}`}</Button>
+        </Inline>
+      ) : null}
+      {canEdit && own.some((g) => g.unfinished) ? (
+        <Inline><Button appearance="primary" isDisabled={busy} onClick={() => run('close', { version: record.version })}>Finish closing the gaps</Button></Inline>
+      ) : null}
+      {problem('close', 'returnRevision')}
+      {canEdit && record.uploadsUsedUp ? (
+        <Inline><Button isDisabled={busy} onClick={() => run('allowUploads', { version: record.version })}>Allow more uploads</Button></Inline>
+      ) : null}
+      {record.status !== 'accepted' ? <Inline><Button isDisabled={busy} onClick={() => run('reviewLoad')}>Check for new evidence</Button></Inline> : null}
+      {mayChange ? (
+        <Reveal label="Change outcome">
+          {(close) => (
+            <Stack>
+              <Label labelFor="outcome">New outcome</Label>
+              <Select
+                inputId="outcome"
+                isDisabled={busy}
+                options={options(data.outcomes, labelOf)}
+                onChange={async (o) => { if (await run('setOutcome', { outcome: o.value, version: record.version })) close(); }}
+              />
+            </Stack>
+          )}
+        </Reveal>
+      ) : null}
+      {problem('allowUploads', 'reviewLoad', 'setOutcome')}
+      {accounts}
     </Stack>
   );
 };
 
-const TakeOver = ({ gapId, run, busy }) => {
+const TakeOver = ({ gapId, review }) => {
+  const { run, busy, problem } = review;
   const [reason, setReason] = useState('');
+  const key = `take-${gapId}`;
   return (
-    <Stack space="space.050">
-      <Label labelFor={`take-${gapId}`}>Reason to take this gap over to this work order</Label>
-      <Textfield id={`take-${gapId}`} onChange={(e) => setReason(e.target.value)} />
-      <Inline><Button isDisabled={busy || !reason.trim()} onClick={() => run('takeOver', { gapId, reason })}>Take over</Button></Inline>
-    </Stack>
+    <Reveal label="Take over...">
+      <Stack space="space.100">
+        <Label labelFor={key}>Reason</Label>
+        <Textfield id={key} onChange={(e) => setReason(e.target.value)} />
+        <Inline><Button isDisabled={busy || !reason.trim()} onClick={() => run('takeOver', { gapId, reason }, key)}>Take over to this work order</Button></Inline>
+        {problem(key)}
+      </Stack>
+    </Reveal>
   );
 };
 
-const Gap = ({ gap, canEdit, run, busy, time }) => {
+const Gap = ({ gap, canEdit, review, time }) => {
+  const { run, busy, problem } = review;
   const [value, setValue] = useState('');
-  const send = (name, limitId, extra) => run(name, { gapId: gap.id, limitId, ...extra });
+  const key = `gap-${gap.id}`;
+  const send = (name, limitId, extra) => run(name, { gapId: gap.id, limitId, ...extra }, key);
+  const past = gap.takeovers.length + gap.escalations.length;
   return (
-    <Stack space="space.050">
-      <Text>{`${labelOf(gap.type)} on ${gap.assetKey}, ${gap.own ? 'this work order' : gap.workOrderKey}: ${gap.actual} (open since ${time(gap.openedAt)})`}</Text>
-      <Inline>
-        <Lozenge appearance={gap.state === 'reached' ? 'removed' : gap.state === 'warning' ? 'moved' : 'default'}>{gap.state}</Lozenge>
-      </Inline>
-      {gap.takeovers.map((t) => (
-        <Stack key={t.at}>
-          <Text>{`Taken over from ${t.from.workOrderKey} on ${time(t.at)}: ${t.reason}`}</Text>
-          <User accountId={t.by} />
-        </Stack>
-      ))}
-      {gap.escalations.map((e) => (
-        <Stack key={e.cause} space="space.050">
-          <Text>{time(`Escalated ${e.at}: ${e.text}`)}</Text>
-          {e.notifyError ? <Text>{`Not sent to the work order yet: ${e.notifyError}. It will be tried again.`}</Text> : null}
-        </Stack>
-      ))}
+    <Card>
+      <Row>
+        <Text weight="medium">{`${labelOf(gap.type)} on ${gap.assetKey}`}</Text>
+        <Lozenge appearance={GAP_STATE[gap.state] ?? 'default'}>{gap.state}</Lozenge>
+      </Row>
+      <Text>{gap.actual}</Text>
+      <Small>{`${gap.own ? 'This work order' : gap.workOrderKey}, since ${time(gap.openedAt)}`}</Small>
       {gap.limits.map((l) => (
-        <Stack key={l.id} space="space.050">
+        <Row key={l.id}>
           <Text>{time(l.text ?? l.label)}</Text>
           {canEdit && l.type === 'condition' ? (
             <Inline space="space.050">
-              <Button isDisabled={busy} onClick={() => send('attest', l.id, { answer: 'yes' })}>Yes</Button>
-              <Button isDisabled={busy} appearance="danger" onClick={() => send('attest', l.id, { answer: 'no' })}>No</Button>
+              <Button spacing="compact" isDisabled={busy} onClick={() => send('attest', l.id, { answer: 'yes' })}>Yes</Button>
+              <Button spacing="compact" isDisabled={busy} onClick={() => send('attest', l.id, { answer: 'no' })}>No</Button>
             </Inline>
           ) : null}
           {canEdit && l.type === 'counter' ? (
@@ -95,166 +241,118 @@ const Gap = ({ gap, canEdit, run, busy, time }) => {
               <Button isDisabled={busy || !value} onClick={() => send('addReading', l.id, { value })}>Record</Button>
             </Inline>
           ) : null}
-          {canEdit && l.type === 'event' && !l.closes ? (
-            <Inline><Button isDisabled={busy} onClick={() => send('addEvent', l.id, {})}>It happened</Button></Inline>
-          ) : null}
-        </Stack>
+          {canEdit && l.type === 'event' && !l.closes ? <Button spacing="compact" isDisabled={busy} onClick={() => send('addEvent', l.id, {})}>It happened</Button> : null}
+        </Row>
       ))}
-      {gap.canTakeOver ? <TakeOver gapId={gap.id} run={run} busy={busy} /> : null}
-    </Stack>
+      {gap.escalations.filter((e) => e.notifyError).map((e) => <Text key={e.cause}>{`Not sent to the work order yet: ${e.notifyError}. It will be tried again.`}</Text>)}
+      {problem(key)}
+      {past ? (
+        <Reveal label={`History (${past})`} closeLabel="Hide history">
+          <Stack space="space.075">
+            {gap.takeovers.map((t) => (
+              <Stack key={t.at}><Text>{`Taken over from ${t.from.workOrderKey} ${time(t.at)}: ${t.reason}`}</Text><User accountId={t.by} /></Stack>
+            ))}
+            {gap.escalations.map((e) => <Text key={e.cause}>{time(`Escalated ${e.at}: ${e.text}`)}</Text>)}
+          </Stack>
+        </Reveal>
+      ) : null}
+      {gap.canTakeOver ? <TakeOver gapId={gap.id} review={review} /> : null}
+    </Card>
   );
 };
 
-// The section is longer than the screen, so a refusal shows in the part whose button caused it.
-const PLACE = {
-  openFieldRecord: 'review', setOutcome: 'review', decide: 'review', returnRevision: 'review', allowUploads: 'review', close: 'review',
-  attest: 'gaps', addReading: 'gaps', addEvent: 'gaps', takeOver: 'gaps', openGap: 'gaps', fieldChange: 'updates',
-};
-
-export const ReviewSection = ({ drawings, timeZone }) => {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(true);
+const RecordGap = ({ review }) => {
+  const { data, run, busy, problem } = review;
   const [type, setType] = useState(null);
   const [actual, setActual] = useState('');
-  const [number, setNumber] = useState(null);
-  const [note, setNote] = useState('');
-  const [ticked, setTicked] = useState([]);
-
-  const run = async (name, payload = {}) => {
-    setBusy(true);
-    try {
-      const reply = await invoke(name, payload);
-      setError(reply.error ? { name, text: reply.error } : null);
-      // After a refusal the screen is read again, so it never shows something that has since changed.
-      setData(reply.error ? await invoke('reviewLoad') : reply);
-    } catch (e) {
-      setError({ name, text: e.message || 'That did not work. Reload the page.' });
-    }
-    setBusy(false);
-  };
-  useEffect(() => { run('reviewLoad'); }, []);
-
-  if (!data) return <Text>{error?.text ?? 'Loading the review...'}</Text>;
-  const { record, canEdit } = data;
-  const canReview = canEdit && record?.status === 'submitted';
-  const own = data.gaps.filter((g) => g.own);
-  const closed = record?.status === 'accepted';
-  const time = (text) => siteTimes(text, timeZone);
-  const problem = (place) => (error && (PLACE[error.name] ?? 'top') === place
-    ? <SectionMessage appearance="error"><Text>{error.text}</Text></SectionMessage> : null);
   return (
-    <Stack space="space.200">
-      {problem('top')}
-      {data.truncated ? <SectionMessage appearance="warning"><Text>Not every record could be listed.</Text></SectionMessage> : null}
-      {canEdit && (data.people || []).length ? (
+    <Reveal label="Record a gap">
+      {(close) => (
         <Stack space="space.100">
-          <Heading size="small">Portal accounts</Heading>
-          <Text>
-            {record ? 'A field record is already open. Linking someone now does not add them to it.'
-              : 'Link everyone who will send evidence before you open the field record. Nobody can be added to it afterwards.'}
-          </Text>
-          <Accounts people={data.people} isAdmin={data.isAdmin} busy={busy} link={(personId, accountId) => run('setAccount', { personId, accountId })} />
-        </Stack>
-      ) : null}
-      <Heading size="small">Review</Heading>
-      {record && record.status !== 'accepted' ? (
-        <Inline><Button isDisabled={busy} onClick={() => run('reviewLoad')}>Check for new evidence</Button></Inline>
-      ) : null}
-      {record ? (
-        <Stack space="space.100">
-          <Text>{`Revision ${record.revision}, ${record.status}, outcome: ${labelOf(record.outcome)}`}</Text>
-          {canEdit && ['open', 'returned', 'rejected'].includes(record.status) && !record.items.some((i) => i.decision?.decision === 'accept') ? (
-            <Select
-              placeholder="Change outcome"
-              options={options(data.outcomes, labelOf)}
-              onChange={(o) => run('setOutcome', { outcome: o.value, version: record.version })}
-            />
-          ) : null}
-          {canEdit && record.uploadsUsedUp ? (
-            <Inline><Button isDisabled={busy} onClick={() => run('allowUploads', { version: record.version })}>Allow more uploads</Button></Inline>
-          ) : null}
-          {record.checks.map((c, i) => <Text key={i}>{time(c.text)}</Text>)}
-          {record.items.map((item) => (
-            <Item key={`${item.id}-${record.revision}`} item={item} record={record} canReview={canReview} run={run} busy={busy} time={time} />
-          ))}
-          {canReview && own.length ? (
-            <Stack space="space.050">
-              <Label labelFor="closes">Gaps this evidence closes. Tick each one you checked.</Label>
-              <CheckboxGroup
-                name="closes"
-                options={own.map((g) => ({ value: g.id, label: `${labelOf(g.type)} on ${g.assetKey}: ${g.actual}` }))}
-                value={ticked}
-                onChange={setTicked}
-              />
-            </Stack>
-          ) : null}
-          {canEdit && own.some((g) => g.unfinished) ? (
-            <Inline><Button isDisabled={busy} onClick={() => run('close', { version: record.version })}>Finish closing the gaps</Button></Inline>
-          ) : null}
-          {canReview ? (
-            <Inline space="space.100" shouldWrap>
-              <Button isDisabled={busy} appearance="primary" onClick={() => run('close', { version: record.version, gapIds: ticked })}>Close the work</Button>
-              <Button isDisabled={busy} onClick={() => run('returnRevision', { version: record.version })}>
-                {`Return as rev ${record.revision + 1}`}
-              </Button>
-            </Inline>
-          ) : null}
-        </Stack>
-      ) : <Text>No field record is open for this work order.</Text>}
-      {data.canOpenRecord ? (
-        <Select
-          placeholder="Open a field record for the outcome"
-          options={options(data.outcomes, labelOf)}
-          onChange={(o) => run('openFieldRecord', { outcome: o.value })}
-        />
-      ) : null}
-      {problem('review')}
-
-      <Heading size="small">Gaps on the asset</Heading>
-      {closed && own.some((g) => !g.unfinished) ? (
-        <Text>This work is closed, so it cannot close its open gaps. A project administrator can take them over from a new work order for the asset.</Text>
-      ) : null}
-      {data.gaps.length ? data.gaps.map((g, i) => (g.hidden
-        ? (
-          <Stack key={i} space="space.050">
-            <Text>{`An open ${words(g.type)} exists on this asset, on a work order you cannot see or that no longer exists.`}</Text>
-            {g.canTakeOver ? <TakeOver gapId={g.id} run={run} busy={busy} /> : null}
-          </Stack>
-        ) : <Gap key={g.id} gap={g} canEdit={canEdit} run={run} busy={busy} time={time} />)) : <Text>None open.</Text>}
-      {problem('gaps')}
-      {canEdit && !closed ? (
-        <Stack space="space.100">
-          <Select placeholder="Gap type" value={type} onChange={setType} options={options(data.gapTypes, labelOf)} />
+          <Label labelFor="gap-type">Type</Label>
+          <Select inputId="gap-type" value={type} onChange={setType} options={options(data.gapTypes, labelOf)} />
           <Label labelFor="actual">Actual state</Label>
           <Textfield id="actual" onChange={(e) => setActual(e.target.value)} />
+          {problem('openGap')}
           <Inline>
-            <Button isDisabled={busy || !type || !actual.trim()} onClick={() => run('openGap', { type: type.value, actual })}>Record a gap</Button>
-          </Inline>
-        </Stack>
-      ) : null}
-
-      <Heading size="small">As-built updates owed</Heading>
-      {data.updates.length ? null : <Text>None owed.</Text>}
-      {data.updates.map((u) => (
-        <Stack key={`${u.number}-${u.changedDate}`}>
-          <Text>{`${u.title}: ${u.note} (${u.status === 'open' ? `due ${u.dueDate}` : `closed by Rev ${u.closedBy.revision}`})`}</Text>
-          <User accountId={u.accountId} />
-        </Stack>
-      ))}
-      {canEdit ? (
-        <Stack space="space.100">
-          <Select placeholder="Drawing that changed" value={number} onChange={setNumber} options={options(drawings.map((d) => d.number))} />
-          <Label labelFor="note">What changed</Label>
-          <Textfield id="note" onChange={(e) => setNote(e.target.value)} />
-          <Inline>
-            <Button isDisabled={busy || !number || !note.trim()} onClick={() => run('fieldChange', { number: number.value, note })}>
-              Record a field change
+            <Button
+              appearance="primary"
+              isDisabled={busy || !type || !actual.trim()}
+              onClick={async () => { if (await run('openGap', { type: type.value, actual })) { setType(null); setActual(''); close(); } }}
+            >
+              Save the gap
             </Button>
           </Inline>
         </Stack>
-      ) : null}
-      {problem('updates')}
+      )}
+    </Reveal>
+  );
+};
+
+const FieldChange = ({ review, drawings }) => {
+  const { run, busy, problem } = review;
+  const [number, setNumber] = useState(null);
+  const [note, setNote] = useState('');
+  return (
+    <Reveal label="Record a field change">
+      {(close) => (
+        <Stack space="space.100">
+          <Label labelFor="changed">Drawing</Label>
+          <Select inputId="changed" value={number} onChange={setNumber} options={options(drawings.map((d) => d.number))} />
+          <Label labelFor="note">What changed</Label>
+          <Textfield id="note" onChange={(e) => setNote(e.target.value)} />
+          {problem('fieldChange')}
+          <Inline>
+            <Button
+              isDisabled={busy || !number || !note.trim()}
+              onClick={async () => { if (await run('fieldChange', { number: number.value, note })) { setNumber(null); setNote(''); close(); } }}
+            >
+              Save the change
+            </Button>
+          </Inline>
+        </Stack>
+      )}
+    </Reveal>
+  );
+};
+
+export const GapsTab = ({ review, drawings, time }) => {
+  const { data } = review;
+  if (!data) return <Waiting review={review} />;
+  const { canEdit } = data;
+  const closed = data.record?.status === 'accepted';
+  return (
+    <Stack space="space.300">
+      <Stack space="space.150">
+        {data.truncated ? <Text>This list was cut short, so some may be missing.</Text> : null}
+        {closed && data.gaps.some((g) => g.own && !g.unfinished) ? (
+          <Text>This work is closed. A project administrator can take its open gaps over from a new work order for the asset.</Text>
+        ) : null}
+        {data.gaps.length ? data.gaps.map((g, i) => (g.hidden
+          ? (
+            <Card key={g.id ?? i}>
+              <Text weight="medium">{labelOf(g.type)}</Text>
+              <Text>{`An open ${words(g.type)} on a work order you cannot see or that no longer exists.`}</Text>
+              {g.canTakeOver ? <TakeOver gapId={g.id} review={review} /> : null}
+            </Card>
+          ) : <Gap key={g.id} gap={g} canEdit={canEdit} review={review} time={time} />)) : <Text>No open gaps on this asset.</Text>}
+        {review.problem('reviewLoad')}
+        {canEdit && !closed ? <RecordGap review={review} /> : null}
+      </Stack>
+      <Stack space="space.100">
+        <Heading as="h3" size="xsmall">As-built updates</Heading>
+        {data.updates.length ? null : <Text>None owed.</Text>}
+        {data.updates.map((u) => (
+          <Stack key={`${u.number}-${u.changedDate}`} space="space.025">
+            <Row>
+              <Text>{`${u.title}: ${u.note}`}</Text>
+              <Lozenge appearance={u.status === 'open' ? 'moved' : 'success'}>{u.status === 'open' ? `due ${u.dueDate}` : `closed by Rev ${u.closedBy.revision}`}</Lozenge>
+            </Row>
+            <User accountId={u.accountId} />
+          </Stack>
+        ))}
+        {canEdit ? <FieldChange review={review} drawings={drawings} /> : null}
+      </Stack>
     </Stack>
   );
 };
