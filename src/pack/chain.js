@@ -1,6 +1,7 @@
 // What the panel shows of a release result: the five links, each with one state word and only what is wrong with it.
 // Presentation only. The verdict and the full reasons come from the release rule.
 import { STATE_LABEL } from '../rules/release.js';
+import { instant, isDate, isTimeZone, localDate } from '../rules/time.js';
 
 const LINKS = [
   { link: 'drawings', name: 'Drawings', fine: 'current', wrong: 'not current' },
@@ -98,4 +99,16 @@ export function chainOf(data) {
   const count = result.blocks.filter((b) => b.rule !== 'override').length;
   const title = { pass: 'Ready to release', overridden: 'Released by override' }[result.verdict] ?? `Release blocked: ${count} to fix`;
   return { title, tone: { pass: 'success', overridden: 'warning' }[result.verdict] ?? 'danger', general, rows: shown };
+}
+
+const FROM = { 'Confluence (fallback)': 'Confluence', 'Catena register': 'the Catena register', 'Catena contractor records': 'the Catena contractor records' };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// Where a list came from and as of which day, on the site's own calendar.
+export function sourceLine({ source, at } = {}, timeZone) {
+  if (!source) return null;
+  const ms = instant(at);
+  const date = isDate(at) ? at : Number.isNaN(ms) ? null : localDate(ms, isTimeZone(timeZone) ? timeZone : 'UTC');
+  const [y, m, d] = (date ?? '').split('-').map(Number);
+  return [`From ${FROM[source] ?? source}`, date && `${d} ${MONTHS[m - 1]} ${y}`].filter(Boolean).join(', ');
 }

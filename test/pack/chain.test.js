@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chainOf } from '../../src/pack/chain.js';
+import { chainOf, sourceLine } from '../../src/pack/chain.js';
 import { releaseCheck } from '../../src/rules/release.js';
 import { NOW, fire, snapshot } from '../rules/fixtures.js';
 import { cases } from '../rules/release.cases.js';
@@ -68,4 +68,12 @@ test('an approval that could not be read says so, whether or not an earlier one 
     assert.deepEqual([row(view, 'approval').word, row(view, 'approval').tone, row(view, 'approval').lines.length], ['not read', 'warning', 1]);
     assert.equal(view.title, approval ? 'Ready to release' : 'Release blocked: 1 to fix');
   }
+});
+
+test('a source line reads as a sentence, with the day on the site calendar', () => {
+  assert.equal(sourceLine({ source: 'Confluence (fallback)', at: null }), 'From Confluence');
+  assert.equal(sourceLine({ source: 'Catena register', at: '2026-12-21' }, 'Asia/Kolkata'), 'From the Catena register, 21 Dec 2026');
+  assert.equal(sourceLine({ source: 'Catena register', at: '2026-12-21T20:28:00Z' }, 'Asia/Kolkata'), 'From the Catena register, 22 Dec 2026');
+  assert.equal(sourceLine({ source: 'SharePoint', at: 'soon' }, 'nowhere'), 'From SharePoint');
+  assert.equal(sourceLine(undefined), null);
 });

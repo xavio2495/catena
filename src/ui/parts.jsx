@@ -16,14 +16,23 @@ const card = xcss({
 });
 export const Card = ({ children }) => <Box xcss={card}><Stack space="space.100">{children}</Stack></Box>;
 
+const below = xcss({ paddingBlockStart: 'space.150' });
+// The content of a tab, clear of the line under the tab names.
+export const TabBody = ({ children }) => <Box xcss={below}>{children}</Box>;
+
 // Keeps a form or a detail behind one button. children gets a function that closes it again.
 export const Reveal = ({ label, children, closeLabel = 'Cancel' }) => {
   const [open, setOpen] = useState(false);
-  const close = () => setOpen(false);
+  // A form that closes itself takes its focused button with it, so this button is drawn anew and takes the focus.
+  const [closes, setCloses] = useState(0);
+  const close = () => {
+    setOpen(false);
+    setCloses((n) => n + 1);
+  };
   // One button for both, so keyboard focus stays where it was.
   return (
     <Stack space="space.100">
-      <Inline><Button isSelected={open} onClick={() => setOpen(!open)}>{open ? closeLabel : label}</Button></Inline>
+      <Inline><Button key={closes} autoFocus={closes > 0} isSelected={open} onClick={() => setOpen(!open)}>{open ? closeLabel : label}</Button></Inline>
       {!open ? null : typeof children === 'function' ? children(close) : children}
     </Stack>
   );

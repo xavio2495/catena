@@ -118,6 +118,7 @@ const People = ({ review }) => {
 export const EvidenceTab = ({ review, time }) => {
   const { data, busy, run, problem } = review;
   const [ticked, setTicked] = useState([]);
+  const [outcome, setOutcome] = useState(null);
   if (!data) return <Waiting review={review} />;
   const { record, canEdit } = data;
   const canReview = canEdit && record?.status === 'submitted';
@@ -130,9 +131,12 @@ export const EvidenceTab = ({ review, time }) => {
         <Text>No field record yet.</Text>
         {accounts}
         {data.canOpenRecord ? (
-          <Stack>
-            <Label labelFor="open-record">Open one for the outcome</Label>
-            <Select inputId="open-record" isDisabled={busy} options={options(data.outcomes, labelOf)} onChange={(o) => run('openFieldRecord', { outcome: o.value })} />
+          <Stack space="space.100">
+            <Label labelFor="open-record">Outcome of the work</Label>
+            <Select inputId="open-record" value={outcome} onChange={setOutcome} options={options(data.outcomes, labelOf)} />
+            <Inline>
+              <Button appearance="primary" isDisabled={busy || !outcome} onClick={() => run('openFieldRecord', { outcome: outcome.value })}>Open field record</Button>
+            </Inline>
           </Stack>
         ) : null}
         {problem('openFieldRecord', 'reviewLoad')}

@@ -7,7 +7,7 @@ import { Off } from '../pack/Off.jsx';
 import { DemoBanner } from '../demo/Banner.jsx';
 import { labelOf } from '../rules/label.js';
 import { siteTimes } from '../rules/time.js';
-import { Card, Problem, Reveal, Row, Small } from '../ui/parts.jsx';
+import { Card, Problem, Reveal, Row, Small, TabBody } from '../ui/parts.jsx';
 import { byUrgency, headline, limitAt, listNote, lostNote, matching, timeLeft, unread } from './list.js';
 
 const GAP_STATE = { reached: 'removed', warning: 'moved', met: 'success' };
@@ -132,7 +132,7 @@ const App = () => {
           <Tab>{tab('In the field', 'field records', inField)}</Tab>
           <Tab>{tab('As-built owed', 'as-built updates', updates)}</Tab>
         </TabList>
-        <TabPanel>
+        <TabPanel><TabBody>
           <Stack space="space.200">
             {panel('gaps', data.gaps, gaps, (
               <Table
@@ -156,8 +156,8 @@ const App = () => {
               />
             ) : null}
           </Stack>
-        </TabPanel>
-        <TabPanel>
+        </TabBody></TabPanel>
+        <TabPanel><TabBody>
           {panel('field records', data.inField, inField, (
             <Table
               label="Packs in the field"
@@ -171,8 +171,8 @@ const App = () => {
               ]}
             />
           ))}
-        </TabPanel>
-        <TabPanel>
+        </TabBody></TabPanel>
+        <TabPanel><TabBody>
           {panel('as-built updates', data.updates, updates, (
             <Table
               label="As-built updates owed"
@@ -186,7 +186,7 @@ const App = () => {
               ]}
             />
           ))}
-        </TabPanel>
+        </TabBody></TabPanel>
       </Tabs>
     </Stack>
   );

@@ -22,17 +22,17 @@ export const NotifyList = ({ timeZone, visible }) => {
 
   return (
     <Stack space="space.100">
-      <Heading as="h3" size="xsmall">{data ? `Told ${data.items.filter((i) => i.at).length} of ${data.items.length}` : 'Who has been told'}</Heading>
+      <Heading as="h3" size="xsmall">Notify</Heading>
       {data || error ? null : <Text>Loading...</Text>}
       {(data?.items ?? []).map((item) => (
         <Stack key={item.name} space="space.025">
           <Row>
             <Text>{item.name}</Text>
-            {!item.at && data.canEdit ? <Button spacing="compact" onClick={() => run('tick', { name: item.name })}>Told</Button> : null}
+            {!item.at && data.canEdit ? <Button spacing="compact" onClick={() => run('tick', { name: item.name })}>Mark as told</Button> : null}
             {!item.at && !data.canEdit ? <Small>not told yet</Small> : null}
           </Row>
-          {item.at ? <Small>{siteTimes(`Told ${item.at}`, timeZone)}</Small> : null}
           {item.by ? <User accountId={item.by} /> : null}
+          {item.at ? <Small>{siteTimes(`Told ${item.at}`, timeZone)}</Small> : null}
         </Stack>
       ))}
       <Problem text={error} />

@@ -325,7 +325,7 @@ export function createPackHandlers({
             .catch(() => ({ ok: false, error: 'The graph write failed or timed out' }));
           writeError = written.ok ? null : written.error;
         }
-        if (!(await connector.status())) return failed('The graph connector is not connected');
+        if (!(await connector.status())) return { ...failed('The graph connector is not connected'), connected: false };
         const expected = Math.max(inPack.length, (await connector.linkedTo(who.issueKey)).length);
         const { raw, ...result } = await within(graphTimeout, readGraph({
           cloudId: context.cloudId, issueId: who.issueId, expected, now: now(),

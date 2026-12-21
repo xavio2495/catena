@@ -23,6 +23,13 @@ const NO_LIST = 'Jira could not list the people who can open this request, so no
 // The store refuses an id it could never hold with an error that means nothing to a user.
 const isGapId = (v) => typeof v === 'string' && /^GAP-[A-Za-z0-9-]{1,64}$/.test(v);
 
+// What someone who may only look reads instead of a check that names a person's certificate or another work order.
+// C8 and C9 are the checks on certificates and on the person, C2 and C3 those on reused photos.
+function forViewer({ code, text }) {
+  if (code === 'C8' || code === 'C9') return HIDDEN_PROBLEM;
+  return code === 'C2' || code === 'C3' ? text.replace(/^(File reused|Photo looks like one) on .+$/, '$1 on another work order.') : text;
+}
+
 const text = (v, max) => (typeof v === 'string' && v.trim() && v.trim().length <= max ? v.trim() : null);
 
 export function createReviewHandlers({ api, route, store, fos, pack, demoMode, openRecord, now = () => new Date() }) {
@@ -105,9 +112,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     const [gaps, updates] = await Promise.all([store.list('gap'), store.list('update')]);
     const time = at();
     let record = null;
-    // C8 and C9 are the checks on certificates and on the person, and their texts say whose.
-    const checks = (found?.body.result?.checks ?? [])
-      .map((c) => (!who.canEdit && ['C8', 'C9'].includes(c.code) ? { ...c, text: HIDDEN_PROBLEM } : c));
+    const checks = (found?.body.result?.checks ?? []).map((c) => (who.canEdit ? c : { ...c, text: forViewer(c) }));
     if (found) {
       const body = found.body;
       const items = [];

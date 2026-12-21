@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Button, Image, Inline, Link, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, ModalTransition, Stack, Text } from '@forge/react';
+import { Button, Image, Inline, Link, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, ModalTransition, Pressable, Stack, Text, xcss } from '@forge/react';
 import { demoId } from './register.js';
 import riserB from './drawings/FP-105-B.svg';
 import planC from './drawings/FP-201-C.svg';
@@ -8,22 +8,20 @@ import planE from './drawings/FP-201-E.svg';
 
 const PICTURES = { 'FP-105-B': riserB, 'FP-201-C': planC, 'FP-201-D': planD, 'FP-201-E': planE };
 
-// A real drawing opens at its own address. A demo drawing has none, so its picture opens here.
-// The buttons go below the name: the Jira side panel is too narrow for one row.
-export const DrawingLink = ({ url, label, issuedDate, children }) => {
+const plain = xcss({ backgroundColor: 'color.background.neutral.subtle', padding: 'space.0', textAlign: 'left' });
+
+// A real drawing opens at its own address. A demo drawing has none, so its picture opens here: a button that looks like the link.
+export const DrawingLink = ({ url, label, issuedDate }) => {
   const [open, setOpen] = useState(false);
   const id = demoId(url);
   const picture = id && Object.hasOwn(PICTURES, id) ? PICTURES[id] : null;
   const close = () => setOpen(false);
+  let title = <Text>{id ? `${label} (demo drawing, no picture)` : label}</Text>;
+  if (picture) title = <Inline><Pressable xcss={plain} onClick={() => setOpen(true)}><Text color="color.link">{label}</Text></Pressable></Inline>;
+  else if (url && !id) title = <Link href={url} openNewTab>{label}</Link>;
   return (
-    <Stack space="space.050">
-      {url && !id ? <Link href={url} openNewTab>{label}</Link> : <Text>{id && !picture ? `${label} (demo drawing, no picture)` : label}</Text>}
-      {picture || children ? (
-        <Inline space="space.100" shouldWrap>
-          {picture ? <Button onClick={() => setOpen(true)}>View drawing</Button> : null}
-          {children}
-        </Inline>
-      ) : null}
+    <Stack>
+      {title}
       <ModalTransition>
         {open ? (
           <Modal onClose={close} width="x-large">
