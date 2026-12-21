@@ -1,10 +1,113 @@
 modules:
+  graph:connector:
+    - key: catena-register
+      name: Catena drawing register
+      icons:
+        light: https://developer.atlassian.com/favicon.ico
+        dark: https://developer.atlassian.com/favicon.ico
+      objectTypes:
+        - atlassian:design
+      capabilities:
+        replicatesPermissions: false
+        syncFidelity: upsert
+        supportsIncrementalSync: false
+      datasource:
+        onConnectionChange:
+          function: connection-change
+  jira:adminPage:
+    - key: catena-admin
+      title: Catena setup
+      resource: admin-ui
+      render: native
+      resolver:
+        function: admin-resolver
+    - key: catena-probe
+      title: Catena probe
+      useAsConfig: true
+      resource: probe-ui
+      render: native
+      resolver:
+        function: probe-resolver
+  jira:workflowValidator:
+    - key: catena-probe-validator
+      name: Catena probe validator
+      description: Blocks unless the Catena probe snapshot allows the transition.
+      function: probe-validator
+      projectTypes:
+        - company-managed
+        - team-managed
+  jiraServiceManagement:portalRequestDetailPanel:
+    - key: catena-phone-probe
+      title: Catena phone probe
+      resource: portal-probe
+      resolver:
+        function: portal-resolver
+      unlicensedAccess:
+        - customer
+  trigger:
+    - key: portal-attachment-created
+      function: portal-attachment
+      events:
+        - avi:jira:created:attachment
+    - key: migration-on-install
+      function: migration-enqueue
+      events:
+        - avi:forge:installed:app
+  scheduledTrigger:
+    - key: migration-hourly
+      function: migration-enqueue
+      interval: hour
+  consumer:
+    - key: migration-consumer
+      queue: schema-migration
+      function: migration-run
+  objectStore:
+    - key: fos
+      storageClass: standard
+  sql:
+    - key: main
+      engine: mysql
   function:
-    - key: my-function
-      handler: index.run
+    - key: admin-resolver
+      handler: index.admin
+    - key: migration-enqueue
+      handler: index.enqueueMigration
+    - key: migration-run
+      handler: index.runMigration
+      timeoutSeconds: 900
+    - key: portal-resolver
+      handler: portal/index.portalResolver
+    - key: portal-attachment
+      handler: portal/index.onAttachment
+    - key: connection-change
+      handler: index.onConnectionChange
+    - key: probe-resolver
+      handler: index.probe
+    - key: probe-validator
+      handler: index.validateTransition
+resources:
+  - key: admin-ui
+    path: src/admin/ui.jsx
+  - key: probe-ui
+    path: src/probe/ui.jsx
+  - key: portal-probe
+    path: static/portal/build
+permissions:
+  scopes:
+    - read:object:jira
+    - write:object:jira
+    - delete:object:jira
+    - storage:app
+    - read:graph:design:external
+    - read:graph:issue:jira
+    - read:jira-work
+    - read:servicedesk-request
+    - write:servicedesk-request
+    - read:cmdb-schema:jira
+    - read:page:confluence
 app:
   runtime:
-    name: nodejs26.x
+    name: nodejs24.x
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/57328dee-7112-4d75-8228-ce005f67a10f

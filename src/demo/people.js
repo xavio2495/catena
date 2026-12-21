@@ -1,0 +1,16 @@
+// Demo contractors. These records stay in the app's own storage and are never written to the graph.
+const cert = (type, number, issuer) => ({ type, number, issuer, expires: '2027-12-31' });
+
+export const DEMO_PEOPLE = [
+  { id: 'P-SAM', name: 'Sam Okafor', organisation: 'Northside Sprinkler Services', role: 'technician',
+    certificates: [cert('sprinkler-fitter', 'SF-20418', 'Demo Fitters Board')] },
+  { id: 'P-LEE', name: 'Lee Martin', organisation: 'Harbour Fire Watch', role: 'fire-watch',
+    certificates: [cert('fire-watch', 'FW-7731', 'Demo Safety Council')] },
+];
+
+// Returns without writing when people are already stored, so real records are never replaced.
+export async function loadDemoPeople(store) {
+  if (await store.get('people', 'main')) return false;
+  await store.save('people', 'main', { people: DEMO_PEOPLE }, 0);
+  return true;
+}

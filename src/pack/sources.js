@@ -1,0 +1,93 @@
+// What the pack is built from. Each reader returns { state, source, at, items }.
+export const PROCEDURE_SPACE = 'CATENA';
+
+const unread = (source) => ({ state: 'not-connected', source, at: null, items: [] });
+const listed = (source, at, items) => ({ state: items.length ? 'found' : 'none', source, at, items });
+const upper = (s) => String(s).toUpperCase();
+
+// Register, people and gaps live in app storage and are read again every time a release is checked.
+export async function readStored(store) {
+  const [register, people, gaps] = await Promise.all([
+    store.get('register', 'main'), store.get('people', 'main'), store.list('gap'),
+  ]);
+  return { register: register?.body ?? null, people: people?.body.people ?? null, gaps };
+}
+
+const issuedFor = (drawings) => new Map(drawings.filter((d) => d.status === 'issued').map((d) => [upper(d.number), d]));
+
+// Drawings that show the asset, at the revision the pack linked.
+export function drawingsSource(register, assetKey, links) {
+  const source = 'Catena register';
+  if (!Array.isArray(register?.drawings)) return unread(source);
+  const current = issuedFor(register.drawings);
+  const items = Object.entries(links).map(([number, revision]) => {
+    const linked = register.drawings.find((d) => upper(d.number) === number && d.revision === revision);
+    return { ...(linked ?? { number, revision }), currentRevision: current.get(number)?.revision ?? null };
+  });
+  const result = listed(source, register.loadedOn ?? null, items);
+  const unlinked = [...current.values()].some((d) => d.assetKeys.includes(assetKey) && !Object.hasOwn(links, upper(d.number)));
+  return unlinked ? { ...result, state: 'stale' } : result;
+}
+
+// Adds drawings the register now shows for the asset. A revision already linked is never moved here.
+export function linkDrawings(register, assetKey, links) {
+  const added = { ...links };
+  for (const [number, d] of issuedFor(register?.drawings ?? [])) {
+    if (d.assetKeys.includes(assetKey) && !Object.hasOwn(added, number)) added[number] = d.revision;
+  }
+  return added;
+}
+
+export function peopleSource(catalogue, ids) {
+  const source = 'Catena contractor records';
+  if (!Array.isArray(catalogue)) return unread(source);
+  return listed(source, null, catalogue.filter((p) => ids.includes(p.id)));
+}
+
+export const certificateRegister = (catalogue) =>
+  (catalogue ?? []).flatMap((p) => (p.certificates ?? []).map((c) => ({ number: c.number, personId: p.id })));
+
+export function gapsSource(gaps, assetKey) {
+  const source = 'Catena gap records';
+  if (gaps.truncated) return unread(source);
+  const open = gaps.items.map((g) => ({ ...g.body, id: g.id }))
+    .filter((g) => g.status !== 'closed' && upper(g.assetKey) === assetKey);
+  return listed(source, null, open);
+}
+
+// The Confluence fallback: pages in one named space whose title matches the pack's procedure rule.
+// request(path parts) is bound to the caller's Confluence client.
+export async function readProcedure({ api, route, asApp, match }) {
+  const source = 'Confluence (fallback)';
+  try {
+    const client = asApp ? api.asApp() : api.asUser();
+    const spaces = await client.requestConfluence(route`/wiki/api/v2/spaces?keys=${PROCEDURE_SPACE}`);
+    if (!spaces.ok) return unread(source);
+    const space = (await spaces.json()).results?.[0];
+    if (!space) return unread(source);
+    const res = await client.requestConfluence(route`/wiki/api/v2/spaces/${space.id}/pages?status=current&limit=250`);
+    if (!res.ok) return unread(source);
+    const body = await res.json();
+    const wanted = upper(match ?? '');
+    const items = body.results.filter((p) => upper(p.title).includes(wanted)).map((p) => ({
+      id: String(p.id), name: p.title, currentVersion: p.version?.number ?? null,
+      url: p._links?.webui ? `/wiki${p._links.webui}` : null,
+    }));
+    // shortcut: one page of 250. A space with more is reported stale, not "none found"; page through when that happens.
+    const result = listed(source, null, items);
+    return body._links?.next ? { ...result, state: 'stale' } : result;
+  } catch (error) {
+    console.error('Procedure read failed', { name: error.name });
+    return unread(source);
+  }
+}
+
+// Marks each page with the version the pack linked. A linked page that is gone stays, with no current version.
+export function procedureSource(read, links) {
+  if (read.state === 'not-connected') return read;
+  const items = read.items.map((p) => ({ ...p, linkedVersion: links[p.id]?.version ?? null }));
+  for (const [id, link] of Object.entries(links)) {
+    if (!items.some((p) => p.id === id)) items.push({ id, name: link.name, linkedVersion: link.version, currentVersion: null, url: null });
+  }
+  return { ...read, state: read.state === 'stale' ? 'stale' : items.length ? 'found' : 'none', items };
+}
