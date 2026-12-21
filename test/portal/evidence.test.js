@@ -213,7 +213,7 @@ test('one file cannot be named for two items in one submission', async () => {
   await assert.rejects(w.call('submit', 'ana', 'ABC-1', { items }), refused);
 });
 
-test('another contractor cannot make a certificate number unusable by claiming it first', { todo: 'open finding: needs a design decision' }, async () => {
+test('another contractor cannot make a certificate number unusable by claiming it first', async () => {
   const w = await world();
   await w.open('WO-12', 'ben');
   await w.open('ABC-1', 'ana', { outcome: 'replaced' });
@@ -223,5 +223,28 @@ test('another contractor cannot make a certificate number unusable by claiming i
   await w.submit('ben', 'WO-12', [{ itemId: 'valve-certificate', objectKey: w.put('WO-12', Buffer.from('%PDF-1.4 ben')), certificate }]);
   await w.call('printTag', 'ana', 'ABC-1');
   const view = await w.submit('ana', 'ABC-1', [{ itemId: 'valve-certificate', objectKey: w.put('ABC-1', Buffer.from('%PDF-1.4 ana')), certificate }]);
-  assert.ok(!codes(view, 'valve-certificate').includes('C8'));
+  const levels = item(view, 'valve-certificate').problems.filter((p) => p.code === 'C8').map((p) => p.level);
+  assert.deepEqual(levels, ['flag']);
+});
+
+test('a certificate a reviewer accepted for one person rejects the same number for another', async () => {
+  const w = await world();
+  await w.open('WO-12', 'ben', { outcome: 'replaced' });
+  await w.open('ABC-1', 'ana', { outcome: 'replaced' });
+  const certificate = { number: 'SF-ANA', issuer: 'Body', expires: '2027-06-30' };
+  await w.call('printTag', 'ben', 'WO-12');
+  await w.submit('ben', 'WO-12', [{ itemId: 'valve-certificate', objectKey: w.put('WO-12', Buffer.from('%PDF-1.4 ben')), certificate }]);
+  const { version, body } = await w.store.get('evidence', 'WO-12');
+  await w.store.save('evidence', 'WO-12', { ...body, decisions: [{ itemId: 'valve-certificate', decision: 'accept' }] }, version);
+  await w.call('printTag', 'ana', 'ABC-1');
+  const view = await w.submit('ana', 'ABC-1', [{ itemId: 'valve-certificate', objectKey: w.put('ABC-1', Buffer.from('%PDF-1.4 ana')), certificate }]);
+  assert.ok(item(view, 'valve-certificate').problems.some((p) => p.code === 'C8' && p.level === 'reject'));
+});
+
+test('upload grants stop at the cap with a message', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  const payload = { allObjectMetadata: [{ length: 10, checksum: `${'a'.repeat(43)}=`, checksumType: 'SHA256' }] };
+  for (let i = 0; i < 50; i++) await w.call('grantUpload', 'ana', 'ABC-1', payload);
+  await assert.rejects(w.call('grantUpload', 'ana', 'ABC-1', payload), /limit of 50 uploads/);
 });

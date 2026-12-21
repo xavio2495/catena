@@ -138,8 +138,12 @@ function check(submission, pack) {
       if (!Array.isArray(seen?.certificates)) add('C8', 'reject', id, 'Certificate reuse could not be checked.');
       else {
         const uses = seen.certificates.filter((c) => certKey(c.number) === certKey(cert.number));
-        if (uses.some((c) => c.personId !== cert.personId)) {
+        const others = uses.filter((c) => c.personId !== cert.personId);
+        // Anyone can type a number, so only a use a reviewer accepted can reject; a pending one is for the reviewer.
+        if (others.some((c) => c.accepted !== false)) {
           add('C8', 'reject', id, `Certificate ${cert.number} is already used for another person.`);
+        } else if (others.length) {
+          add('C8', 'flag', id, `Certificate ${cert.number} is also on another person's evidence, not yet reviewed.`);
         } else if (uses.some((c) => c.assetKey != null && c.assetKey !== assetKey)) {
           // One person legitimately uses a certificate on many jobs, so this only asks for a look.
           add('C8', 'flag', id, `Certificate ${cert.number} was also used on another asset.`);

@@ -54,6 +54,7 @@ const cases = [
   ['C8 valid certificate', (s) => certItem(s), 'ok'],
   ['C8 expired', (s) => certItem(s, { expires: '2026-12-21' }), 'reject', 'C8'],
   ['C8 number of another person', (s) => certItem(s, {}, [{ number: 'SF-1', personId: 'joe' }]), 'reject', 'C8'],
+  ['C8 pending use by another person only flags', (s) => certItem(s, {}, [{ number: 'SF-1', personId: 'joe', accepted: false }]), 'flag', 'C8'],
   ['C8 number on another asset', (s) => certItem(s, {}, [{ number: 'SF-1', personId: 'sam', assetKey: 'CV-9' }]), 'flag', 'C8'],
   ['C8 another person on another asset', (s) => certItem(s, {}, [{ number: 'SF-1', personId: 'joe', assetKey: 'CV-9' }]), 'reject', 'C8'],
   ['C9 submitter not named', (s) => { s.submitterId = 'joe'; s.items[2].by = 'joe'; }, 'reject', 'C9'],

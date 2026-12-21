@@ -13,6 +13,8 @@ const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 export const newNonce = () => Array.from(randomBytes(10), (b) => ALPHABET[b & 31]).join('');
 
 const STUCK_AFTER_MS = 15 * 60_000;
+// Far above what retakes need, and still a ceiling on what one record can store.
+export const MAX_UPLOADS = 50;
 
 const text = (v, max, what) => {
   if (typeof v !== 'string' || !v.trim() || v.length > max) throw new Error(`${what} is missing or too long`);
@@ -148,7 +150,17 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
       const { key, accountId, stored } = await mine(context);
       if (!stored?.body.people.some((p) => p.id === accountId)) throw new Error(REFUSED);
       assertOpen(stored.body);
+      const record = stored.body;
+      // Saving the count while a check runs would make that check's own save fail.
+      if (record.status === 'submitted' || (record.status === 'checking' && !stuck(record))) {
+        throw new Error('The last submission is still being checked or reviewed.');
+      }
+      const grants = record.grants ?? 0;
+      if (grants >= MAX_UPLOADS) {
+        throw new Error(`This work order has reached its limit of ${MAX_UPLOADS} uploads. Ask the coordinator.`);
+      }
       const file = uploadRequest(payload);
+      await store.save('evidence', key, { ...record, grants: grants + 1 }, stored.version);
       const objectKey = `evidence/${key}/${randomUUID()}`;
       // shortcut: files uploaded but never submitted stay stored; sweep them when storage use matters.
       const options = { ...file, overwrite: false };
@@ -246,7 +258,10 @@ export function createEvidence({ api, route, fos, store, queue, pack, fetch, now
       // shortcut: two records checked at the same moment can both miss each other's photo.
       photos: others.flatMap((r) => r.seenPhotos.map((p) => ({ recordId: r.recordId, ...p }))),
       certificates: others.flatMap((r) => Object.values(r.claims).filter((c) => c.certificate)
-        .map((c) => ({ number: c.certificate.number, personId: c.certificate.personId, assetKey: r.assetKey }))),
+        .map((c) => ({
+          number: c.certificate.number, personId: c.certificate.personId, assetKey: r.assetKey,
+          accepted: r.decisions.some((d) => d.itemId === c.itemId && d.decision === 'accept'),
+        }))),
     };
   }
 

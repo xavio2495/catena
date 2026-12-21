@@ -18,6 +18,20 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
   const recipeFor = (record) => (Object.hasOwn(pack.recipes, record.outcome) ? pack.recipes[record.outcome] : []);
   const details = async (issueId) => (await store.get('pack', issueId))?.body.details ?? null;
 
+  // Gaps are shared by every work order on an asset, so each is checked against its own work order.
+  async function mayBrowse(who, key, seen) {
+    if (key === who.issueKey) return true;
+    if (!seen.has(key)) {
+      let may = false;
+      if (/^[A-Z][A-Z0-9_]*-\d+$/.test(key ?? '')) {
+        const res = await api.asUser().requestJira(route`/rest/api/3/mypermissions?issueKey=${key}&permissions=BROWSE_PROJECTS`);
+        may = res.ok && (await res.json()).permissions?.BROWSE_PROJECTS?.havePermission === true;
+      }
+      seen.set(key, may);
+    }
+    return seen.get(key);
+  }
+
   async function view(who) {
     const found = await store.get('evidence', who.issueKey);
     const site = await details(who.issueId);
@@ -47,22 +61,29 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       };
     }
     const catalogue = (await store.get('people', 'main'))?.body.people ?? [];
+    const seen = new Map();
+    const onAsset = [];
+    for (const g of gaps.items.filter((x) => x.body.status !== 'closed' && x.body.assetKey === site?.assetKey)) {
+      if (!(await mayBrowse(who, g.body.workOrderKey, seen))) {
+        onAsset.push({ type: g.body.type, hidden: true });
+        continue;
+      }
+      const result = evaluate(g.body, register, time);
+      onAsset.push({
+        id: g.id, type: g.body.type, actual: g.body.actual, openedAt: g.body.openedAt,
+        state: result.state, why: result.decidedBy?.text ?? null,
+        limits: g.body.limits.map((l) => ({
+          id: l.id, type: l.type, label: l.label, closes: l.closes === true,
+          text: result.limits.find((r) => r.id === l.id)?.text ?? null,
+        })),
+        escalations: g.body.escalations ?? [],
+      });
+    }
     return {
       people: catalogue.filter((c) => site?.people?.includes(c.id))
         .map((c) => ({ id: c.id, name: c.name, accountId: c.accountId ?? null })),
       record,
-      gaps: gaps.items.filter((g) => g.body.status !== 'closed' && g.body.assetKey === site?.assetKey).map((g) => {
-        const result = evaluate(g.body, register, time);
-        return {
-          id: g.id, type: g.body.type, actual: g.body.actual, openedAt: g.body.openedAt,
-          state: result.state, why: result.decidedBy?.text ?? null,
-          limits: g.body.limits.map((l) => ({
-            id: l.id, type: l.type, label: l.label, closes: l.closes === true,
-            text: result.limits.find((r) => r.id === l.id)?.text ?? null,
-          })),
-          escalations: g.body.escalations ?? [],
-        };
-      }),
+      gaps: onAsset,
       updates: updates.items.filter((u) => u.body.workOrderKey === who.issueKey).map((u) => u.body),
       truncated: gaps.truncated || updates.truncated,
       gapTypes: GAP_TYPES,
@@ -100,6 +121,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
     const site = await details(who.issueId);
     const found = typeof gapId === 'string' && gapId.startsWith('GAP-') ? await store.get('gap', gapId) : null;
     if (!found || found.body.status === 'closed' || found.body.assetKey !== site?.assetKey) return 'That gap is not open on this asset.';
+    if (!(await mayBrowse(who, found.body.workOrderKey, new Map()))) return 'That gap is not open on this asset.';
     const limit = found.body.limits.find((l) => l.id === limitId && l.type === type);
     if (!limit) return 'That limit does not take this entry.';
     const time = at();
