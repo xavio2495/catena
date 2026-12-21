@@ -15,7 +15,7 @@ export function createHandlers({ api, route, fos, kvs, fetch }) {
         requestKey: key,
         serviceDeskId: request.serviceDeskId,
         accountType: context.accountType,
-        accessPath: viaApp ? 'asApp + reporter match' : 'asUser',
+        accessPath: viaApp ? `asApp + ${viaApp} match` : 'asUser',
       };
     },
 
