@@ -1,0 +1,8 @@
+node_modules/
+.idea/
+
+/.forge/
+
+# repo rule: no .md committed except README.md
+*.md
+!/README.md
