@@ -109,6 +109,25 @@ test('a PDF is shown for checking, saved only when confirmed', async () => {
   assert.equal(refused.csv, null);
 });
 
+test('what a CAD PDF does not say is typed, and passes the same checks', async () => {
+  const { admin } = setup();
+  const typed = { url: 'https://example.com/d/e', assetKeys: 'CV-3' };
+  const lines = await admin.previewPdf({ pdf: pdf([[]]).toString('base64'), ...typed });
+  assert.deepEqual([lines.drawing, lines.csv, lines.found], [null, null, {}]);
+  const partly = await admin.previewPdf({ pdf: pdf([[[300, 100, 'DRAWING NO: PID-1'], [300, 60, 'REV: A']]]).toString('base64'), ...typed });
+  assert.equal(partly.drawing, null);
+  assert.deepEqual(partly.found, { number: 'PID-1', revision: 'A' });
+  const row = { ...partly.found, title: 'Paint line, "north"', date: '4 Mar 2026', ...typed };
+  for (const wrong of [{ date: '03/04/2026' }, { date: '2099-01-01' }, { url: 'javascript:alert(1)' }, { number: ' ' }]) {
+    const refused = await admin.previewTyped({ ...row, ...wrong });
+    assert.deepEqual([refused.drawing, refused.csv], [null, null], JSON.stringify(wrong));
+  }
+  const good = await admin.previewTyped(row);
+  assert.deepEqual([good.drawing.title, good.drawing.issuedDate], ['Paint line, "north"', '2026-03-04']);
+  await admin.upload(good.csv);
+  assert.equal((await admin.overview()).drawings, 1);
+});
+
 test('demo mode issues Rev D, then Rev E dated today on the app clock', async () => {
   const { admin, connector, written, store } = setup({ demoMode: true, now: () => new Date('2027-01-05T09:00:00Z') });
   await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' });

@@ -603,6 +603,31 @@ test('a missing Confluence space and refused access block release with different
   assert.match(await reason({ ok: false, status: 500 }), /status 500/);
 });
 
+test('a procedure on a later page of the list is found, and a space past the limit stays stale', async () => {
+  const { readProcedure } = await import('../../src/pack/sources.js');
+  const route = (parts, ...values) => String.raw({ raw: parts }, ...values.map(encodeURIComponent));
+  const run = async (lists, tail = {}) => {
+    const asked = [];
+    const requestConfluence = async (path) => {
+      if (path.includes('spaces?')) return { ok: true, json: async () => ({ results: [{ id: 7 }] }) };
+      asked.push(path);
+      const at = asked.length;
+      const page = { id: at, title: at === lists ? 'Impairment procedure' : `Other ${at}`, version: { number: 2 } };
+      const last = at >= lists;
+      const _links = last ? {} : { next: `https://elsewhere.test/x?cursor=c+${at}%3D` };
+      return last && tail.status ? { ok: false, ...tail } : { ok: true, json: async () => ({ results: [page], _links }) };
+    };
+    return { asked, read: await readProcedure({ api: { asUser: () => ({ requestConfluence }) }, route, asApp: false, match: 'procedure' }) };
+  };
+  const third = await run(3);
+  assert.deepEqual([third.read.state, third.read.items.map((p) => p.id)], ['found', ['3']]);
+  assert.equal(third.asked[1], '/wiki/api/v2/spaces/7/pages?status=current&limit=250&cursor=c%201%3D');
+  assert.equal((await run(4)).read.state, 'found');
+  const long = await run(9);
+  assert.deepEqual([long.read.state, long.asked.length], ['stale', 4]);
+  assert.equal((await run(2, { status: 500 })).read.state, 'not-connected', 'half a list is not trusted');
+});
+
 test('a fresh site with no register, people or Confluence opens the pack and says what is missing', async () => {
   const s = await site({ fresh: true });
   s.jira.confluenceStatus = 403;

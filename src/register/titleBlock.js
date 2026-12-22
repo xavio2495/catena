@@ -46,6 +46,19 @@ async function textItems(bytes) {
   }
 }
 
+// One drawing's values, read or typed, through the same checks as a CSV row.
+export function oneDrawing(row, { url, assetKeys }, today) {
+  const fail = (...errors) => ({ drawings: [], errors, csv: null });
+  if (!isoDate(row.date)) return fail('The issue date must be written like 2026-03-04 or 4 Mar 2026.');
+  const cell = (v) => `"${String(v ?? '').replaceAll('"', '""')}"`;
+  const csv = [
+    'number,title,revision,status,issued date,url,asset keys',
+    [row.number, row.title, row.revision, 'issued', isoDate(row.date), url, assetKeys].map(cell).join(','),
+  ].join('\n');
+  const parsed = parseRegister(csv, today);
+  return { ...parsed, csv: parsed.errors.length ? null : csv };
+}
+
 // The value beside or below a label. Anything that could be read two ways is refused, never guessed.
 function valuesFor(pattern, items) {
   const found = new Set();
@@ -67,8 +80,10 @@ function valuesFor(pattern, items) {
   return [...found];
 }
 
-export async function readTitleBlock(bytes, { url, assetKeys }, today, { timeLimit = TIME_LIMIT_MS } = {}) {
-  const fail = (...errors) => ({ drawings: [], errors, csv: null });
+// found holds what could be read, so a person only types the rest.
+export async function readTitleBlock(bytes, meta, today, { timeLimit = TIME_LIMIT_MS } = {}) {
+  const row = {};
+  const fail = (...errors) => ({ drawings: [], errors, csv: null, found: row });
   if (!(bytes instanceof Uint8Array) || bytes.length > MAX_PDF_BYTES) return fail('The PDF is too large.');
   if (Buffer.from(bytes.subarray(0, 5)).toString('latin1') !== '%PDF-') return fail('This is not a PDF file.');
 
@@ -90,9 +105,8 @@ export async function readTitleBlock(bytes, { url, assetKeys }, today, { timeLim
   } finally {
     clearTimeout(timer);
   }
-  if (!items.length) return fail('This PDF has no text layer (it may be a scan). Add the drawing by CSV instead.');
+  if (!items.length) return fail('This PDF has no text layer (it may be a scan). Type its details instead.');
 
-  const row = {};
   const errors = [];
   for (const [key, [name, pattern]] of Object.entries(FIELDS)) {
     const values = valuesFor(pattern, items);
@@ -101,12 +115,5 @@ export async function readTitleBlock(bytes, { url, assetKeys }, today, { timeLim
   }
   if (row.date && !isoDate(row.date)) errors.push('The issue date must be written like 2026-03-04 or 4 Mar 2026.');
   if (errors.length) return fail(...errors);
-
-  const cell = (v) => `"${String(v ?? '').replaceAll('"', '""')}"`;
-  const csv = [
-    'number,title,revision,status,issued date,url,asset keys',
-    [row.number, row.title, row.revision, 'issued', isoDate(row.date), url, assetKeys].map(cell).join(','),
-  ].join('\n');
-  const parsed = parseRegister(csv, today);
-  return { ...parsed, csv: parsed.errors.length ? null : csv };
+  return { ...oneDrawing(row, meta, today), found: row };
 }

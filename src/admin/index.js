@@ -68,6 +68,8 @@ define('clearStatus', {}, () => admin.clearStatus());
 act('issueDemo', { revision: (value) => value === 'D' || value === 'E' }, (payload) => admin.issueDemo(payload));
 act('upload', { csv: isCsv }, ({ csv }) => admin.upload(csv));
 define('previewPdf', { pdf: isPdf, url: isText, assetKeys: isText }, (payload) => admin.previewPdf(payload));
+define('previewTyped', { number: isText, title: isText, revision: isText, date: isText, url: isText, assetKeys: isText },
+  ({ number, title, revision, date, url, assetKeys }) => admin.previewTyped({ number, title, revision, date, url, assetKeys }));
 act('publish', {}, () => admin.publish());
 // people.js checks each value and says which one is wrong; here only the shape matters.
 const isId = (value) => typeof value === 'string' && value.length > 0 && value.length <= 100;

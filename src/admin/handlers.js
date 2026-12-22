@@ -4,7 +4,7 @@ import { loadDemoPeople } from '../demo/people.js';
 import { atSite, DEMO_REGISTER, DEMO_REV_D, demoId, demoRevE } from '../demo/register.js';
 import { listProjects, turnOff, turnOn } from '../projects.js';
 import { loadRegister } from '../register/loadRegister.js';
-import { readTitleBlock } from '../register/titleBlock.js';
+import { oneDrawing, readTitleBlock } from '../register/titleBlock.js';
 import { Refused } from './guards.js';
 
 // Every handler here runs only after the caller was confirmed as a Jira administrator.
@@ -91,7 +91,13 @@ export function createAdmin({
 
   // Reads and saves nothing. The admin confirms by sending the returned CSV through upload, which checks it again.
   async function previewPdf({ pdf, url, assetKeys }) {
-    const { drawings: read, errors, csv } = await readTitleBlock(Buffer.from(pdf, 'base64'), { url, assetKeys }, today());
+    const { drawings: read, errors, csv, found } = await readTitleBlock(Buffer.from(pdf, 'base64'), { url, assetKeys }, today());
+    return { drawing: errors.length ? null : read[0], errors, csv, found };
+  }
+
+  // Many CAD files draw their text as lines or label nothing, so a person can type what the PDF does not say.
+  async function previewTyped({ url, assetKeys, ...row }) {
+    const { drawings: read, errors, csv } = oneDrawing(row, { url, assetKeys }, today());
     return { drawing: errors.length ? null : read[0], errors, csv };
   }
 
@@ -140,5 +146,5 @@ export function createAdmin({
     return loaded;
   }
 
-  return { overview, loadDemo, previewClear, clearDemo, clearStatus: clearJob.status, issueDemo, upload: load, previewPdf, publish: connector.publishRegister, listDrawings, chooseStep, turnOnProject, turnOffProject };
+  return { overview, loadDemo, previewClear, clearDemo, clearStatus: clearJob.status, issueDemo, upload: load, previewPdf, previewTyped, publish: connector.publishRegister, listDrawings, chooseStep, turnOnProject, turnOffProject };
 }

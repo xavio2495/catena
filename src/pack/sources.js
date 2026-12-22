@@ -3,6 +3,7 @@ import { needsConsent } from '../errors.js';
 import { belongs, keysOf } from '../workOrder.js';
 
 export const PROCEDURE_SPACE = 'CATENA';
+const MAX_LISTS = 4; // of 250 pages each
 
 const unread = (source, reason) => ({ state: 'not-connected', source, at: null, items: [], reason });
 const listed = (source, at, items) => ({ state: items.length ? 'found' : 'none', source, at, items });
@@ -84,17 +85,27 @@ export async function readProcedure({ api, route, asApp, match }) {
     if (!spaces.ok) return refused(spaces);
     const space = (await spaces.json()).results?.[0];
     if (!space) return failed(`The Confluence space ${PROCEDURE_SPACE} was not found or you cannot see it`);
-    const res = await client.requestConfluence(route`/wiki/api/v2/spaces/${space.id}/pages?status=current&limit=250`);
-    if (!res.ok) return refused(res);
-    const body = await res.json();
+    const pages = [];
+    let next = null;
+    for (let i = 0; i < MAX_LISTS; i += 1) {
+      const res = await client.requestConfluence(next
+        ? route`/wiki/api/v2/spaces/${space.id}/pages?status=current&limit=250&cursor=${next}`
+        : route`/wiki/api/v2/spaces/${space.id}/pages?status=current&limit=250`);
+      if (!res.ok) return refused(res);
+      const body = await res.json();
+      pages.push(...body.results);
+      // Only the cursor is taken from the link, never its address.
+      next = body._links?.next ? new URL(body._links.next, 'https://confluence.invalid').searchParams.get('cursor') ?? 'unreadable' : null;
+      if (!next) break;
+    }
     const wanted = upper(match ?? '');
-    const items = body.results.filter((p) => upper(p.title).includes(wanted)).map((p) => ({
+    const items = pages.filter((p) => upper(p.title).includes(wanted)).map((p) => ({
       id: String(p.id), name: p.title, currentVersion: p.version?.number ?? null,
       url: p._links?.webui ? `/wiki${p._links.webui}` : null,
     }));
-    // shortcut: one page of 250. A space with more is reported stale, not "none found"; page through when that happens.
+    // shortcut: 1,000 pages. A larger space is reported stale, not "none found"; raise MAX_LISTS when that happens.
     const result = listed(source, null, items);
-    return body._links?.next ? { ...result, state: 'stale' } : result;
+    return next ? { ...result, state: 'stale' } : result;
   } catch (error) {
     if (needsConsent(error)) throw error;
     console.error('Procedure read failed', { name: error.name });
