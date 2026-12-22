@@ -19,6 +19,7 @@ export const getWorkPack = clock.wrap(handlers.getWorkPack);
 export const findDrawings = clock.wrap(handlers.findDrawings);
 export const listOpenItems = clock.wrap(handlers.listOpenItems);
 export const findAffectedWorkOrders = clock.wrap(handlers.findAffectedWorkOrders);
+export const previewChange = clock.wrap(handlers.previewChange);
 export const setWorkDetails = clock.wrap(handlers.setWorkDetails);
 export const useCurrentRevision = clock.wrap(handlers.useCurrentRevision);
 export const reportGap = clock.wrap(handlers.reportGap);

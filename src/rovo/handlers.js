@@ -16,6 +16,7 @@ import { labelOf } from '../rules/label.js';
 import { STATE_LABEL } from '../rules/release.js';
 import { siteTimes } from '../rules/time.js';
 import { remember } from '../storage/remember.js';
+import { findRecord, keysOf } from '../workOrder.js';
 import { createChanges } from './changes.js';
 
 const NOT_FOUND = 'No work order with this key was found, or you cannot see it.';
@@ -200,12 +201,19 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
     try {
       const [packs, enabled, register] = await Promise.all([db.list('pack'), enabledIds(db), db.get('register', 'main')]);
       const byKey = new Map(packs.items.filter((p) => Object.hasOwn(p.body.drawings ?? {}, number))
-        .map((p) => [p.id, [{ number, revision: p.body.drawings[number] }]]));
+        .map((p) => [p.id, [{ number, revision: p.body.drawings[number], pack: p }]]));
       const { items, finished, partial } = await nameOrders({ client: api.asUser(), route, enabled, graph: { items: [] }, stored: { byKey, partial: packs.truncated } });
       const all = register?.body.drawings;
       const current = Array.isArray(all) ? issuedFor(all).get(number)?.revision ?? null : null;
+      // Jira can still have an order open whose work is closed here. Only those listed are looked up, in one read.
+      const listed = items.slice(0, MAX_ROWS);
+      await db.getMany('evidence', listed.flatMap(({ key, stored: [held] }) => keysOf(held.pack.body, key)));
+      const closed = new Set();
+      for (const { key, stored: [held] } of listed) {
+        if ((await findRecord(db, held.pack.id, key, held.pack.body))?.body.status === 'accepted') closed.add(key);
+      }
       const rows = items.map(({ key, stored: [held] }) => ({
-        workOrder: key, revisionHeld: held.revision, currentRevision: current, isCurrent: current === null ? null : upper(held.revision) === upper(current),
+        workOrder: key, state: closed.has(key) ? 'work closed in Catena' : 'open', revisionHeld: held.revision, currentRevision: current, isCurrent: current === null ? null : upper(held.revision) === upper(current),
       }));
       const notes = [
         partial && 'There are too many work orders to look at all of them, so some may be missing.',
@@ -241,15 +249,15 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
 
   const changes = createChanges({ api, route, pack, demoMode, now, checkEvidence });
 
-  // Only these get the store that can save.
-  const changing = (name) => async (payload, accountId) => {
+  // Only the changes get the store that can save. A preview reads through one that cannot, and never passes a code on.
+  const changing = (name, previewOnly = false) => async (payload, accountId) => {
     const order = await orderIn(payload);
     const { issue, elsewhere } = order;
-    const db = remember(store);
+    const db = previewOnly ? readOnly(store) : remember(store);
     const context = { accountId, extension: { issue } };
     const data = await loadPack(readOnly(db), context);
     if (data.off) return { workOrder: issue.key, changed: false, error: OFF };
-    const answer = await changes[name](payload, { db, readOnly, data, context, issue });
+    const answer = await changes[name](previewOnly ? { ...payload, confirmCode: null } : payload, { db, readOnly, data, context, issue });
     const note = [elsewhere, clockNote()].filter(Boolean).join(' ') || null;
     if (!answer.changed) return { workOrder: issue.key, ...answer, note };
     const after = await workPack(order, accountId).catch((error) => {
@@ -258,6 +266,12 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
     });
     return { workOrder: issue.key, ...answer, note, workPack: after };
   };
+
+  async function previewChange(payload, accountId) {
+    const name = String(payload.change ?? '').trim().toLowerCase();
+    if (!Object.hasOwn(changes, name)) throw new UserError(`Only these changes can be made here: ${Object.keys(changes).join(', ')}. A person does everything else on the Catena panel or in Jira.`);
+    return changing(name, true)(payload, accountId);
+  }
 
   // The agent gets a refusal as an answer it can repeat. Only a consent request may leave as an error.
   const action = (name, run) => async (payload, context) => {
@@ -279,6 +293,11 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
     findDrawings: action('findDrawings', findDrawings),
     listOpenItems: action('listOpenItems', listOpenItems),
     findAffectedWorkOrders: action('findAffectedWorkOrders', findAffectedWorkOrders),
-    ...Object.fromEntries(Object.keys(changes).map((name) => [name, action(name, changing(name))])),
+    previewChange: action('previewChange', previewChange),
+    setWorkDetails: action('setWorkDetails', changing('set-work-details')),
+    useCurrentRevision: action('useCurrentRevision', changing('use-current-revision')),
+    reportGap: action('reportGap', changing('report-gap')),
+    escalateGap: action('escalateGap', changing('escalate-gap')),
+    recordFieldChange: action('recordFieldChange', changing('record-field-change')),
   };
 }

@@ -1,8 +1,9 @@
 // The few changes the Rovo agent may make, each through the panel's own handler and as the person asking.
 //
 // Nothing changes without a code from a preview, and the code only fits the same person, the same change and the same
-// stored versions. That guards against stale and altered changes. It does not prove that a person said yes: a model
-// could skip the wait and send the code by itself. So only changes that can be set again on the panel, or that make
+// stored facts. That guards against stale and altered changes. It does not prove that a person said yes: a model could
+// skip the wait and send the code by itself. Rovo Chat was seen to ask the person before each action that changes
+// something, but Atlassian does not promise it. So only changes that can be set again on the panel, or that make
 // Catena stricter, belong here: never a release, an approval, an override, a review decision, a closure or a "yes".
 import { createHash } from 'node:crypto';
 import { UserError, needsConsent } from '../errors.js';
@@ -12,10 +13,10 @@ import { createReviewHandlers } from '../review/handlers.js';
 import { labelOf } from '../rules/label.js';
 import { siteTimes } from '../rules/time.js';
 import { remember } from '../storage/remember.js';
-import { findRecord } from '../workOrder.js';
+import { belongs, findRecord, keysOf } from '../workOrder.js';
 
 const CHANGED = 'This changed since the preview, or the code is not from this preview. Nothing was changed. Here is the present preview.';
-const NEXT = 'Nothing has changed yet. Show this preview to the person and wait. Only after they answer yes in a new message, call this action again with the same inputs and this confirmCode.';
+const next = (action) => `Nothing has changed yet. Show this preview to the person and wait. Only after they answer yes in a new message, call ${action} with the same inputs and this confirmCode.`;
 const UNSURE = 'Catena could not confirm that the change was saved. Look at the work pack before you try again.';
 const PERSON_ONLY = 'Only a person can answer yes, on the Catena panel of the work order. Here the answer can only be no.';
 
@@ -42,14 +43,20 @@ async function firstSave(db, run) {
   return planned;
 }
 
-// Each change gives run(db), the handler's call, and tell(planned): what changes, what follows from it, and what the
+// Each change gives run(db, newId), the handler's call, and tell(planned): what changes, what follows from it, and what the
 // code must fit besides the version of the saved document.
 export function createChanges({ api, route, pack, demoMode, now, checkEvidence }) {
   const packOn = (store) => createPackHandlers({ api, route, store, pack, demoMode, now, checkEvidence });
   // The agent never gets a link to an evidence file.
-  const reviewOn = (store) => createReviewHandlers({ api, route, store, pack, demoMode, now, fos: { createDownloadUrl: async () => null } });
+  const reviewOn = (store, newId) => createReviewHandlers({ api, route, store, pack, demoMode, now, newId, fos: { createDownloadUrl: async () => null } });
 
   const recordOf = (db, issue) => findRecord(db, issue.id, issue.key);
+
+  // Every gap or update this work order has had. One that has closed since makes another code, and so another new row.
+  async function historyOf({ db, issue }, kind) {
+    const keys = keysOf((await db.get('pack', issue.id))?.body, issue.key);
+    return (await db.list(kind)).items.filter((r) => belongs(r.body, issue.id, keys)).map((r) => [r.id, r.body.status]);
+  }
 
   async function setWorkDetails(payload, { data, db, context, issue }) {
     const old = data.details;
@@ -59,10 +66,11 @@ export function createChanges({ api, route, pack, demoMode, now, checkEvidence }
       if (found.length !== 1) throw new UserError(`${found.length ? 'More than one contractor record has' : 'No contractor record has'} the name "${typed(name)}". Give the full name as recorded, or choose the person on the panel.`);
       return found[0].id;
     });
+    const time = (v) => String(v).trim().replace(/^(\d{4}-\d\d-\d\d)T/, '$1 ');
     const input = {
       assetKey: blank(payload.asset) ? old?.assetKey : payload.asset,
-      start: blank(payload.start) ? old?.local.start : payload.start,
-      end: blank(payload.end) ? old?.local.end : payload.end,
+      start: blank(payload.start) ? old?.local.start : time(payload.start),
+      end: blank(payload.end) ? old?.local.end : time(payload.end),
       timeZone: blank(payload.timeZone) ? old?.timeZone : payload.timeZone,
       people, updatedAt: old?.updatedAt ?? null,
     };
@@ -85,7 +93,7 @@ export function createChanges({ api, route, pack, demoMode, now, checkEvidence }
             ...(old ? ['An approval or an override given before this change no longer counts.'] : []),
             ...(record ? ['The open field record takes the new window and keeps its asset and people. Evidence that is in may be checked again.'] : []),
           ],
-          fits: [details, record?.version ?? 0],
+          fits: [details, old?.assetKey === details.assetKey ? null : links, record?.version ?? 0],
         };
       },
     };
@@ -99,7 +107,7 @@ export function createChanges({ api, route, pack, demoMode, now, checkEvidence }
       })),
       ...data.procedure.map((p) => ({
         name: `Procedure "${p.name}"`, asked: p.name, from: `version ${p.linkedVersion}`, to: p.currentVersion && `version ${p.currentVersion}`,
-        run: (store) => packOn(store).relinkProcedure({ payload: { id: p.id }, context }),
+        run: (store) => packOn(store).relinkProcedure({ payload: { id: p.id, expectedVersion: p.currentVersion }, context }),
       })),
     ];
     const old = all.filter((x) => x.to && x.to !== x.from);
@@ -128,18 +136,20 @@ export function createChanges({ api, route, pack, demoMode, now, checkEvidence }
 
   async function reportGap(payload, at) {
     const own = await ownGaps(at);
+    const history = await historyOf(at, 'gap');
     const record = await recordOf(at.db, at.issue);
-    const input = { type: String(payload.type ?? '').trim().toLowerCase().replace(/\s+/g, '-'), actual: payload.actual };
+    const input = { type: String(payload.gap ?? '').trim().toLowerCase().replace(/\s+/g, '-'), actual: payload.description };
     return {
-      run: (store) => reviewOn(store).openGap({ payload: input, context: at.context }),
+      run: (store, newId) => reviewOn(store, newId).openGap({ payload: input, context: at.context }),
       tell: ({ body }) => ({
         changes: [`New open gap on ${body.assetKey}: ${labelOf(body.type)}, "${body.actual}"`],
         effects: [
           `It has these limits: ${body.limits.map((l) => l.label).join('; ')}.`,
           'It stays open until a reviewer accepts evidence that closes it. It cannot be taken back here.',
+          ...(pack.conflictingGapTypes.includes(body.type) ? [`While it is open, other work orders on ${body.assetKey} cannot be released.`] : []),
           ...own.map((g) => `Already open on this work order: ${labelOf(g.type)}, "${g.actual}".`),
         ],
-        fits: [body.type, body.actual, body.assetKey, own.map((g) => g.id), record?.version ?? 0],
+        fits: [body.type, body.actual, body.assetKey, history, record?.version ?? 0],
       }),
     };
   }
@@ -165,21 +175,22 @@ export function createChanges({ api, route, pack, demoMode, now, checkEvidence }
     };
   }
 
-  async function recordFieldChange(payload, { db, context, issue }) {
-    const record = await recordOf(db, issue);
+  async function recordFieldChange(payload, at) {
+    const history = await historyOf(at, 'update');
+    const record = await recordOf(at.db, at.issue);
     return {
-      run: (store) => reviewOn(store).fieldChange({ payload: { number: payload.drawingNumber, note: payload.note }, context }),
+      run: (store, newId) => reviewOn(store, newId).fieldChange({ payload: { number: payload.document, note: payload.description }, context: at.context }),
       tell: ({ body }) => ({
         changes: [`New as-built update owed for ${body.number} Rev ${body.revision}, due ${body.dueDate}: "${body.note}"`],
         effects: ['It stays owed until a newer revision of the drawing is issued. It cannot be taken back here.'],
-        fits: [body.number, body.revision, body.note, body.dueDate, record?.version ?? 0],
+        fits: [body.number, body.revision, body.assetKey, body.note, body.dueDate, history, record?.version ?? 0],
       }),
     };
   }
 
   // at is { db, readOnly, data, context, issue }. db has read each row once, so the preview, the code and the change
   // itself go by the same versions, and a save made by anyone else in between is refused.
-  const change = (name, prepare) => async (payload, at) => {
+  const change = (action, prepare) => async (payload, at) => {
     const { db, data, issue, context } = at;
     if (!data.canEdit) throw new UserError('You do not have permission to change this work order.');
     if (data.evidence === 'accepted') throw new UserError('This work is closed, so nothing on it can be changed here.');
@@ -188,25 +199,29 @@ export function createChanges({ api, route, pack, demoMode, now, checkEvidence }
     const planned = await firstSave(db, run);
     const { changes, effects, fits } = tell(planned);
     if (!changes.length) return { changed: false, message: 'Nothing to change: the work order already has this.' };
-    const confirmCode = `C-${createHash('sha256').update(JSON.stringify([context.accountId, name, issue.id, planned.kind, planned.version, fits])).digest('hex').slice(0, 12).toUpperCase()}`;
+    // Opening the panel saves the pack again with a new check. That voids no preview, so a pack counts by its facts.
+    const { details, drawings, procedure, overrides } = (planned.kind === 'pack' && (await db.get('pack', issue.id))?.body) || {};
+    const stored = planned.kind === 'pack' ? [details, drawings, procedure, overrides] : planned.version;
+    const confirmCode = `C-${createHash('sha256').update(JSON.stringify([context.accountId, action, issue.id, planned.kind, stored, fits])).digest('hex').slice(0, 12).toUpperCase()}`;
     if (upper(payload.confirmCode) !== confirmCode) {
-      return { changed: false, ...(blank(payload.confirmCode) ? {} : { message: CHANGED }), changes, effects, confirmCode, next: NEXT };
+      return { changed: false, ...(blank(payload.confirmCode) ? {} : { message: CHANGED }), changes, effects, confirmCode, next: next(action) };
     }
     // Every check has passed by now, so any failure here may have come after a save.
-    const failed = await run(db).then((answer) => answer?.error, (error) => {
+    const failed = await run(db, () => confirmCode).then((answer) => answer?.error, (error) => {
       if (needsConsent(error)) throw error;
-      console.error('Change not confirmed', { action: name, name: error?.name });
+      console.error('Change not confirmed', { action, name: error?.name });
       return true;
     });
-    if (failed) throw new UserError(UNSURE);
+    if (failed) throw new UserError(failed === true ? UNSURE : `${failed} ${UNSURE}`);
     return { changed: true, changes };
   };
 
+  // By the name each has in the manifest.
   return {
-    setWorkDetails: change('setWorkDetails', setWorkDetails),
-    useCurrentRevision: change('useCurrentRevision', useCurrentRevision),
-    reportGap: change('reportGap', reportGap),
-    escalateGap: change('escalateGap', escalateGap),
-    recordFieldChange: change('recordFieldChange', recordFieldChange),
+    'set-work-details': change('set-work-details', setWorkDetails),
+    'use-current-revision': change('use-current-revision', useCurrentRevision),
+    'report-gap': change('report-gap', reportGap),
+    'escalate-gap': change('escalate-gap', escalateGap),
+    'record-field-change': change('record-field-change', recordFieldChange),
   };
 }

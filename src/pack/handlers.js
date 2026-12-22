@@ -338,12 +338,13 @@ export function createPackHandlers({
       return assemble(who, { doc: next, version: saved });
     },
 
-    // The same for a procedure page: link the version that is current now.
+    // The same for a procedure page: link the version that is current now, or only the expected one if it is given.
     async relinkProcedure({ payload, context }) {
       const who = await authorise(context, 'EDIT_ISSUES');
       const { doc, version } = await read(who.issueId, who.issueKey);
       const page = (await readPages(false)).items.find((p) => p.id === payload?.id);
       if (!page) return { error: 'That procedure page cannot be read.' };
+      if (payload.expectedVersion != null && payload.expectedVersion !== page.currentVersion) return { error: `That procedure page is at version ${page.currentVersion} by now.` };
       const next = { ...doc, procedure: { ...doc.procedure, [page.id]: { name: page.name, version: page.currentVersion } } };
       const saved = await store.save('pack', who.issueId, next, version);
       return assemble(who, { doc: next, version: saved });

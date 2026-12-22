@@ -32,7 +32,8 @@ function forViewer({ code, text }) {
 
 const text = (v, max) => (typeof v === 'string' && v.trim() && v.trim().length <= max ? v.trim() : null);
 
-export function createReviewHandlers({ api, route, store, fos, pack, demoMode, openRecord, now = () => new Date() }) {
+// newId names a new gap or update. The same name twice is refused, so a caller can make one request count once.
+export function createReviewHandlers({ api, route, store, fos, pack, demoMode, openRecord, now = () => new Date(), newId = randomUUID }) {
   const authorise = createIssueAccess({ api, route, store });
   const at = () => now().toISOString();
   const notify = createNotifier({ api, route, store, now });
@@ -398,7 +399,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       if (!site) return 'Set the work order details first.';
       if (!GAP_TYPES.includes(p.type) || !actual) return 'Choose the type and describe the actual state.';
       const gapId = await openGap(who.store, {
-        type: p.type, assetKey: site.assetKey, issueId: who.issueId, workOrderKey: who.issueKey, timeZone: site.timeZone,
+        rowId: newId(), type: p.type, assetKey: site.assetKey, issueId: who.issueId, workOrderKey: who.issueKey, timeZone: site.timeZone,
         recorded: text(p.recorded, 500), actual, accountId: who.accountId, at: at(), limits: pack.limits,
       });
       await showOnPortal(who, gapId);
@@ -465,7 +466,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
         accountId: who.accountId,
       }, pack.asBuiltDueDays);
       if (error) return error;
-      await who.store.save('update', `AB-${randomUUID()}`, { ...item, issueId: who.issueId, workOrderKey: who.issueKey, assetKey: doc.details.assetKey, timeZone: doc.details.timeZone }, 0);
+      await who.store.save('update', `AB-${newId()}`, { ...item, issueId: who.issueId, workOrderKey: who.issueKey, assetKey: doc.details.assetKey, timeZone: doc.details.timeZone }, 0);
       return null;
     }),
   };

@@ -28,16 +28,16 @@ const CHANGES = {
     other: null, done: async (s) => (await read(s, 'pack', '10031')).drawings['FP-201'] === 'D',
   },
   reportGap: {
-    input: { type: 'Temporary repair', actual: 'Clamp on the riser' }, before: async () => {}, line: /^New open gap on CV-3: Temporary repair, "Clamp on the riser"$/,
-    other: { type: 'bypass', actual: 'Clamp on the riser' }, done: async (s) => (await all(s, 'gap')).length === 1 && (await all(s, 'gap'))[0].type === 'temporary-repair',
+    input: { gap: 'Temporary repair', description: 'Clamp on the riser' }, before: async () => {}, line: /^New open gap on CV-3: Temporary repair, "Clamp on the riser"$/,
+    other: { gap: 'bypass', description: 'Clamp on the riser' }, done: async (s) => (await all(s, 'gap')).length === 1 && (await all(s, 'gap'))[0].type === 'temporary-repair',
   },
   escalateGap: {
     input: { gap: 'impairment' }, before: gapOn, line: /^Impairment, "Zone 3 valve closed", opened 2026-12-22 08:00 \(Europe\/London\): Fire watch in place\? The answer "no" is recorded in your name\.$/,
     other: null, done: async (s) => { const [g] = await all(s, 'gap'); return g.attestations.length === 1 && g.attestations[0].answer === 'no' && g.attestations[0].by === 'acc-priya' && g.escalations.length === 1; },
   },
   recordFieldChange: {
-    input: { drawingNumber: 'FP-201', note: 'Valve moved 2 m' }, before: async () => {}, line: /^New as-built update owed for FP-201 Rev C, due \d{4}-\d\d-\d\d: "Valve moved 2 m"$/,
-    other: { drawingNumber: 'FP-201', note: 'Valve moved 3 m' }, done: async (s) => (await all(s, 'update')).length === 1,
+    input: { document: 'FP-201', description: 'Valve moved 2 m' }, before: async () => {}, line: /^New as-built update owed for FP-201 Rev C, due \d{4}-\d\d-\d\d: "Valve moved 2 m"$/,
+    other: { document: 'FP-201', description: 'Valve moved 3 m' }, done: async (s) => (await all(s, 'update')).length === 1,
   },
 };
 const names = Object.keys(CHANGES);
@@ -89,7 +89,7 @@ for (const [name, c] of Object.entries(CHANGES)) {
     if (name === 'escalateGap') await edit(s.store, 'gap', (await s.store.list('gap')).items[0].id, (g) => { g.note = 1; });
     else if (name === 'reportGap') await gapOn(s);
     else if (name === 'recordFieldChange') await edit(s.store, 'pack', '10031', (p) => { p.drawings['FP-201'] = 'B'; });
-    else await edit(s.store, 'pack', '10031', (p) => { p.note = 1; });
+    else await edit(s.store, 'pack', '10031', (p) => { p.overrides.push({ reason: 'new' }); });
     s.writes.length = 0;
     const late = await s.call({ confirmCode });
     assert.match(late.message, /^This changed since the preview/);
@@ -148,10 +148,10 @@ test('what was read for the preview is what the save is checked against', async 
   assert.equal((await read(s, 'pack', '10031')).details.local.end, '2026-12-22 15:00');
 });
 
-test('the agent has these nine actions and no other, and the manifest names the same', () => {
+test('the agent has these ten actions and no other, and the manifest names the same', () => {
   const api = { asUser: () => ({}), asApp: () => ({}) };
   const actions = Object.keys(createRovoHandlers({ api, route, store: {}, pack: fire }));
-  assert.deepEqual(actions.toSorted(), ['escalateGap', 'findAffectedWorkOrders', 'findDrawings', 'getWorkPack', 'listOpenItems', 'recordFieldChange', 'reportGap', 'setWorkDetails', 'useCurrentRevision']);
+  assert.deepEqual(actions.toSorted(), ['escalateGap', 'findAffectedWorkOrders', 'findDrawings', 'getWorkPack', 'listOpenItems', 'previewChange', 'recordFieldChange', 'reportGap', 'setWorkDetails', 'useCurrentRevision']);
   const manifest = readFileSync(new URL('../../manifest.yml', import.meta.url), 'utf8');
   const listed = /\n {6}actions:\n((?: {8}- .+\n)+)/.exec(manifest)[1].match(/[\w-]+(?=\n)/g);
   const defined = [...manifest.matchAll(/- key: ([\w-]+)\n {6}name: .+\n {6}function: (rovo-[\w-]+)\n {6}actionVerb: (\w+)/g)];
@@ -268,12 +268,12 @@ test('text in a record stays text: it names no action, passes no check and reach
 test('a preview about another work order than the one on screen says so, and no key means the one on screen', async () => {
   const s = await site();
   const context = { jira: { issueKey: 'WO-32' } };
-  const input = { type: 'bypass', actual: 'x' };
+  const input = { gap: 'bypass', description: 'x' };
   assert.match((await s.rovo.reportGap({ ...KEY, ...input, context }, caller)).note, /^This is about WO-31\. The work order on screen is WO-32\./);
   assert.match((await s.rovo.reportGap({ ...input, context }, caller)).error, /work order details first/);
   assert.match((await s.rovo.reportGap(input, caller)).error, /Give the key/);
-  assert.match((await s.rovo.reportGap({ ...KEY, type: 'broken', actual: 'x' }, caller)).error, /Choose the type/);
-  assert.match((await s.rovo.recordFieldChange({ ...KEY, drawingNumber: 'FP-999', note: 'x' }, caller)).error, /Choose a drawing from this pack/);
+  assert.match((await s.rovo.reportGap({ ...KEY, gap: 'broken', description: 'x' }, caller)).error, /Choose the type/);
+  assert.match((await s.rovo.recordFieldChange({ ...KEY, document: 'FP-999', description: 'x' }, caller)).error, /Choose a drawing from this pack/);
 });
 
 test('no answer of a change holds an account id, a certificate number or a contractor id', async () => {
@@ -299,8 +299,8 @@ test('affected work orders: only open ones the person can see, with the revision
   const answer = await find();
   assert.deepEqual([answer.state, answer.currentRevision, answer.note], ['found', 'D', null]);
   assert.deepEqual(answer.items.toSorted((a, b) => (a.workOrder < b.workOrder ? -1 : 1)), [
-    { workOrder: 'WO-31', revisionHeld: 'C', currentRevision: 'D', isCurrent: false },
-    { workOrder: 'WO-32', revisionHeld: 'D', currentRevision: 'D', isCurrent: true },
+    { workOrder: 'WO-31', state: 'open', revisionHeld: 'C', currentRevision: 'D', isCurrent: false },
+    { workOrder: 'WO-32', state: 'open', revisionHeld: 'D', currentRevision: 'D', isCurrent: true },
   ]);
   s.jira.done = ['WO-31'];
   const rest = await find();
@@ -376,4 +376,146 @@ test('a work order the person cannot see is not among the affected, nor counted'
   s.jira.seen = ['WO-31'];
   const answer = await s.rovo.findAffectedWorkOrders({ drawingNumber: 'FP-201' }, caller);
   assert.deepEqual([answer.items.map((o) => o.workOrder), answer.total, answer.note], [['WO-31'], 1, null]);
+});
+
+const ACTION = { setWorkDetails: 'set-work-details', useCurrentRevision: 'use-current-revision', reportGap: 'report-gap', escalateGap: 'escalate-gap', recordFieldChange: 'record-field-change' };
+
+test('preview-change gives the preview of all five changes, and never saves, not even with a valid code', async () => {
+  for (const [name, c] of Object.entries(CHANGES)) {
+    const s = await site();
+    await c.before(s);
+    s.writes.length = 0;
+    const input = { ...KEY, ...c.input };
+    const { save } = s.store;
+    let saves = 0;
+    s.store.save = async (...args) => { saves += 1; return save(...args); };
+    const preview = await s.rovo.previewChange({ change: ACTION[name], ...input }, caller);
+    assert.match(preview.changes[0], c.line);
+    assert.match(preview.next, new RegExp(`call ${ACTION[name]} with the same inputs`));
+    assert.deepEqual(await s.rovo.previewChange({ change: ACTION[name], ...input, confirmCode: preview.confirmCode }, caller), preview);
+    assert.deepEqual([saves, s.writes, s.jira.comments, s.checks], [0, [], [], []], name);
+    assert.deepEqual(await s.rovo[name](input, caller), preview, 'the change itself still refuses without a code');
+    assert.equal((await s.rovo[name]({ ...input, confirmCode: preview.confirmCode }, caller)).changed, true, 'the code is good for the change');
+  }
+  const s = await site();
+  for (const change of [undefined, 'release', 'override', 'close', 'constructor', 'getWorkPack']) {
+    assert.match((await s.rovo.previewChange({ ...KEY, change }, caller)).error, /^Only these changes can be made here/);
+  }
+  assert.match((await s.rovo.previewChange({ ...KEY, change: 'escalate-gap', answer: 'yes' }, caller)).error, /Only a person can answer yes/);
+});
+
+test('the manifest gives every change and its preview the same input names, ten at most', () => {
+  const manifest = readFileSync(new URL('../../manifest.yml', import.meta.url), 'utf8');
+  const inputsOf = (key) => [...new RegExp(`- key: ${key}\\n {6}name[^]*?inputs:\\n((?: {8}.*\\n)+)`).exec(manifest)[1].matchAll(/^ {8}(\w+):$/gm)].map((m) => m[1]);
+  const preview = inputsOf('preview-change');
+  assert.ok(preview.length <= 10, String(preview.length));
+  const used = new Set(['change', ...Object.values(ACTION).flatMap(inputsOf)]);
+  used.delete('confirmCode');
+  assert.deepEqual([...used].toSorted(), preview.toSorted());
+  for (const c of Object.values(CHANGES)) for (const name of Object.keys(c.input)) assert.ok(used.has(name), name);
+});
+
+test('the same confirmed report twice at once saves one row, and only one answer claims it', async () => {
+  for (const [name, kind] of [['reportGap', 'gap'], ['recordFieldChange', 'update']]) {
+    const s = await site();
+    const input = { ...KEY, ...CHANGES[name].input };
+    const { confirmCode } = await s.rovo[name](input, caller);
+    const answers = await Promise.all([1, 2, 3].map(() => s.rovo[name]({ ...input, confirmCode }, caller)));
+    assert.equal(answers.filter((a) => a.changed === true).length, 1, name);
+    assert.equal((await all(s, kind)).length, 1, name);
+    // Once that one has closed, the same report is a new one.
+    await edit(s.store, kind, (await s.store.list(kind)).items[0].id, (row) => { row.status = 'closed'; });
+    const later = await s.rovo[name](input, caller);
+    assert.notEqual(later.confirmCode, confirmCode);
+    assert.equal((await s.rovo[name]({ ...input, confirmCode: later.confirmCode }, caller)).changed, true, name);
+    assert.equal((await all(s, kind)).length, 2, name);
+  }
+});
+
+test('the preview of a gap says when it keeps other work orders from release', async () => {
+  const s = await site();
+  const effects = async (gap) => (await s.rovo.previewChange({ ...KEY, change: 'report-gap', gap, description: 'x' }, caller)).effects;
+  const line = 'While it is open, other work orders on CV-3 cannot be released.';
+  assert.deepEqual([(await effects('impairment')).includes(line), (await effects('temporary-repair')).includes(line)], [true, false]);
+});
+
+test('opening the panel between the preview and the yes does not void the code', async () => {
+  for (const name of ['setWorkDetails', 'useCurrentRevision']) {
+    const s = await site();
+    await CHANGES[name].before(s);
+    const input = { ...KEY, ...CHANGES[name].input };
+    const { confirmCode } = await s.rovo[name](input, caller);
+    const { version } = await s.store.get('pack', '10031');
+    await s.open();
+    assert.notEqual((await s.store.get('pack', '10031')).version, version);
+    assert.equal((await s.rovo[name]({ ...input, confirmCode }, caller)).changed, true, name);
+  }
+});
+
+test('every fact of the pack is in the code', async () => {
+  const facts = {
+    details: (p) => { p.details.updatedAt = '2026-12-22T08:44:00Z'; }, drawings: (p) => { p.drawings['FP-105'] = 'A'; },
+    procedure: (p) => { p.procedure['77'].version = 3; }, overrides: (p) => { p.overrides.push({ reason: 'x' }); },
+  };
+  for (const [fact, change] of Object.entries(facts)) {
+    const s = await site();
+    const input = { ...KEY, end: '2026-12-22 18:00' };
+    const { confirmCode } = await s.rovo.setWorkDetails(input, caller);
+    await edit(s.store, 'pack', '10031', change);
+    assert.match((await s.rovo.setWorkDetails({ ...input, confirmCode }, caller)).message, /^This changed since/, fact);
+  }
+});
+
+test('a procedure page that moves on at any moment is never linked at a version nobody confirmed', async () => {
+  for (let moves = 0; moves < 6; moves += 1) {
+    const s = await site();
+    await s.open();
+    s.jira.page = 5;
+    const { confirmCode } = await s.rovo.useCurrentRevision(KEY, caller);
+    let reads = 0;
+    Object.defineProperty(s.jira, 'page', { get: () => ((reads += 1) > moves ? 6 : 5) });
+    const answer = await s.rovo.useCurrentRevision({ ...KEY, confirmCode }, caller);
+    const { version } = (await read(s, 'pack', '10031')).procedure['77'];
+    assert.equal(version, answer.changed ? 5 : 4, `after ${moves}`);
+  }
+  // The panel gives no version and links what is current.
+  const s = await site();
+  s.jira.page = 7;
+  await s.panel.relinkProcedure({ payload: { id: '77' }, context: s.context });
+  assert.equal((await read(s, 'pack', '10031')).procedure['77'].version, 7);
+  assert.match((await s.panel.relinkProcedure({ payload: { id: '77', expectedVersion: 6 }, context: s.context })).error, /at version 7 by now/);
+});
+
+test('a new asset is confirmed with the drawings it links', async () => {
+  const s = await site();
+  const input = { workOrderKey: 'WO-32', asset: 'CV-3', start: details.start, end: details.end, timeZone: 'Europe/London', people: 'Lee Martin' };
+  const same = { ...KEY, end: '2026-12-22 18:00' };
+  const [first, other] = [await s.rovo.setWorkDetails(input, caller), await s.rovo.setWorkDetails(same, caller)];
+  assert.match(first.effects.join(), /FP-201 Rev C/);
+  await revD(s);
+  const again = await s.rovo.setWorkDetails({ ...input, confirmCode: first.confirmCode }, caller);
+  assert.match(again.message, /^This changed since/);
+  assert.match(again.effects.join(), /FP-201 Rev D/);
+  assert.equal((await s.rovo.setWorkDetails({ ...same, confirmCode: other.confirmCode }, caller)).changed, true, 'without a new asset the register does not matter');
+});
+
+test('a time with a T is the same time', async () => {
+  const s = await site();
+  const { message } = await s.rovo.setWorkDetails({ ...KEY, start: '2026-12-22T10:00', end: '2026-12-22T16:00' }, caller);
+  assert.match(message, /^Nothing to change/);
+  assert.deepEqual((await s.rovo.setWorkDetails({ ...KEY, end: '2026-12-22T18:00' }, caller)).changes, ['End: 2026-12-22 16:00 -> 2026-12-22 18:00']);
+});
+
+test('an affected work order whose work is closed in Catena says so, also under an earlier key', async () => {
+  const s = await site();
+  await s.store.save('pack', '10032', { issueKey: 'WO-32', formerKeys: ['OLD-2'], drawings: { 'FP-201': 'C' } }, 0);
+  await s.store.save('evidence', 'OLD-2', { issueId: '10032', status: 'accepted' }, 0);
+  await s.store.save('evidence', 'WO-31', { issueId: '10031', status: 'submitted' }, 0);
+  const states = async () => Object.fromEntries((await s.rovo.findAffectedWorkOrders({ drawingNumber: 'FP-201' }, caller)).items.map((o) => [o.workOrder, o.state]));
+  assert.deepEqual(await states(), { 'WO-31': 'open', 'WO-32': 'work closed in Catena' });
+  // A record of another work order that had this key before does not count.
+  await edit(s.store, 'evidence', 'WO-31', (r) => { Object.assign(r, { issueId: '555', status: 'accepted' }); });
+  assert.equal((await states())['WO-31'], 'open');
+  s.store.getMany = async () => { throw new Error('down'); };
+  assert.equal((await s.rovo.findAffectedWorkOrders({ drawingNumber: 'FP-201' }, caller)).state, 'not connected', 'never "open" when that could not be read');
 });

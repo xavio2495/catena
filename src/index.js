@@ -8,6 +8,6 @@ export { handler as admin, clearDemoData } from './admin/index.js';
 export { enqueueMigration, runMigration } from './storage/migration.js';
 export {
   getWorkPack, findDrawings, listOpenItems, findAffectedWorkOrders,
-  setWorkDetails, useCurrentRevision, reportGap, escalateGap, recordFieldChange,
+  previewChange, setWorkDetails, useCurrentRevision, reportGap, escalateGap, recordFieldChange,
 } from './rovo/index.js';
 export { reportPersonalData } from './privacy/index.js';

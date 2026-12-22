@@ -5,8 +5,8 @@ import { evaluateGap } from '../rules/limits.js';
 export const GAP_TYPES = ['impairment', 'bypass', 'temporary-repair', 'temporary-change'];
 export const CLOSURES = ['restored', 'replaced', 'made-permanent', 'accepted-as-is'];
 
-export async function openGap(store, { type, assetKey, issueId, workOrderKey, timeZone, recorded, actual, accountId, at, limits }) {
-  const id = `GAP-${randomUUID()}`;
+export async function openGap(store, { rowId = randomUUID(), type, assetKey, issueId, workOrderKey, timeZone, recorded, actual, accountId, at, limits }) {
+  const id = `GAP-${rowId}`;
   await store.save('gap', id, {
     type, assetKey, issueId, workOrderKey, timeZone, recorded, actual, limits,
     status: 'open', openedAt: at, openedBy: accountId,
