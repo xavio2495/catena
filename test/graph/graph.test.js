@@ -302,5 +302,5 @@ test('a bad key, a bad row and a design of another app are skipped, and finished
     row('figma-1', 'WO-4'), row(drawing, 'WO-5', { category: 'done' }), row(second, 'WO-5', { category: 'done' }),
     row(drawing, 'WO-6', { category: null, summary: { html: 1 } }),
   ]]);
-  assert.deepEqual([out.items.map((i) => [i.key, i.summary]), out.finished], [[['WO-6', '']], 1]);
+  assert.deepEqual([out.items.map((i) => [i.key, i.summary]), out.finished], [[['WO-6', '']], ['WO-5']]);
 });

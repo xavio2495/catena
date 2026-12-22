@@ -11,6 +11,7 @@ import { ConflictError } from '../storage/documents.js';
 import { belongs, findRecord, keysOf, moveWindow } from '../workOrder.js';
 import { OFF, enabledIds, projectOf } from '../projects.js';
 import { createIssueAccess, createTurnOn, orOff } from './access.js';
+import { joinShared, readOtherRevisions } from './otherRevisions.js';
 
 const UNCHECKED = 'Catena could not check this pack, so release is refused. Open the pack panel and try again.';
 const RELEASE_OFF = `${OFF} Release is refused until a Jira administrator turns it on.`;
@@ -220,6 +221,53 @@ export function createPackHandlers({
     });
   });
 
+  // reading is the promise of the pack and of every drawing in the register.
+  async function fromGraph(who, cloudId, reading) {
+    const failed = (error) => ({ state: 'not-connected', source: 'Catena register', at: now().toISOString(), items: [], error });
+    const failedShared = (error) => ({ items: [], finished: [], error });
+    const orFailed = (fallback) => (error) => {
+      if (needsConsent(error)) throw error;
+      console.error('Graph read-back failed', { name: error.name });
+      return fallback('The graph read failed or timed out');
+    };
+    let writeError = null;
+    try {
+      const { doc, all } = await reading;
+      const inPack = Object.entries(doc.drawings);
+      if (who.canEdit && inPack.length) {
+        const drawings = all.filter((d) => inPack.some(([number, revision]) => upper(d.number) === number && d.revision === revision));
+        const written = await within(graphTimeout, connector.link(drawings, who.issueKey, all))
+          .catch(() => ({ ok: false, error: 'The graph write failed or timed out' }));
+        writeError = written.ok ? null : written.error;
+      }
+      const [connection, linked] = await Promise.all([connector.status(), connector.linkedTo(who.issueKey)]);
+      if (!connection) {
+        const error = 'The graph connector is not connected';
+        return { ...failed(error), connected: false, shared: failedShared(error) };
+      }
+      // Links are only added, so a drawing swapped for a new revision stays linked. Only the pack's own must be there.
+      const expected = inPack.length ? inPack.map(([number, revision]) => designId({ number, revision })) : linked;
+      const earlier = new Set(all.filter((d) => ![undefined, d.revision].includes(doc.drawings[upper(d.number)])).map(designId));
+      const query = { cloudId, issueId: who.issueId, now: now() };
+      const linkedRead = async () => {
+        const answer = await within(graphTimeout, readGraph({ ...query, expected }));
+        // The graph may still be catching up, or have lost a drawing. Writing again next time repairs that.
+        if (answer.state === 'not-connected' && who.canEdit) await connector.writeAgain(who.issueKey);
+        return answer;
+      };
+      const sharedRead = async () => within(graphTimeout, readShared({ ...query, issueKey: who.issueKey, register: all }));
+      const [result, others] = await Promise.all([linkedRead().catch(orFailed(failed)), sharedRead().catch(orFailed(failedShared))]);
+      // An empty list means nothing while the pack's own drawings could not be read from the graph.
+      const shared = others.state === 'none' && result.state === 'not-connected'
+        ? { ...others, state: 'not-connected', error: 'The pack drawings could not be confirmed in the graph' } : others;
+      const current = new Set(inPack.length ? expected : []);
+      const items = result.items.map((item) => ({ ...item, earlier: earlier.has(item?.externalId), inPack: current.has(item?.externalId) }));
+      return { ...result, items, writeError, shared };
+    } catch (error) {
+      return { ...orFailed(failed)(error), writeError, shared: failedShared('The graph read failed or timed out') };
+    }
+  }
+
   return {
     load,
 
@@ -320,54 +368,27 @@ export function createPackHandlers({
       return assemble(who, { doc: next, version: saved });
     },
 
-    // The pack's drawings in the Teamwork Graph, and the other work orders on them. Two reads, so one can fail alone.
+    // The pack's drawings in the Teamwork Graph, and the other work orders on them. Each read can fail alone.
     // Kept apart from load so it can never change the release verdict.
     async graph({ context }) {
       const who = await authorise(context, 'BROWSE_PROJECTS');
-      const failed = (error) => ({ state: 'not-connected', source: 'Catena register', at: now().toISOString(), items: [], error });
-      const failedShared = (error) => ({ ...failed(error), source: 'Teamwork Graph', finished: 0 });
-      const orFailed = (fallback) => (error) => {
-        if (needsConsent(error)) throw error;
-        console.error('Graph read-back failed', { name: error.name });
-        return fallback('The graph read failed or timed out');
+      const reading = Promise.all([read(who.issueId, who.issueKey), store.get('register', 'main')])
+        .then(([{ doc }, register]) => ({ doc, all: register?.body.drawings ?? [] }));
+      const others = async () => {
+        const { doc, all } = await reading;
+        return within(graphTimeout, readOtherRevisions({
+          client: api.asUser(), route, linksOf: connector.linksOf, issueId: who.issueId, inPack: doc.drawings, register: all,
+        }));
       };
-      let writeError = null;
-      try {
-        const [{ doc }, register] = await Promise.all([read(who.issueId, who.issueKey), store.get('register', 'main')]);
-        const inPack = Object.entries(doc.drawings);
-        const all = register?.body.drawings ?? [];
-        if (who.canEdit && inPack.length) {
-          const drawings = all.filter((d) => inPack.some(([number, revision]) => upper(d.number) === number && d.revision === revision));
-          const written = await within(graphTimeout, connector.link(drawings, who.issueKey, all))
-            .catch(() => ({ ok: false, error: 'The graph write failed or timed out' }));
-          writeError = written.ok ? null : written.error;
-        }
-        const [connection, linked] = await Promise.all([connector.status(), connector.linkedTo(who.issueKey)]);
-        if (!connection) {
-          const error = 'The graph connector is not connected';
-          return { ...failed(error), connected: false, shared: failedShared(error) };
-        }
-        // Links are only added, so a drawing swapped for a new revision stays linked. Only the pack's own must be there.
-        const expected = inPack.length ? inPack.map(([number, revision]) => designId({ number, revision })) : linked;
-        const earlier = new Set(all.filter((d) => ![undefined, d.revision].includes(doc.drawings[upper(d.number)])).map(designId));
-        const query = { cloudId: context.cloudId, issueId: who.issueId, now: now() };
-        const linkedRead = async () => {
-          const answer = await within(graphTimeout, readGraph({ ...query, expected }));
-          // The graph may still be catching up, or have lost a drawing. Writing again next time repairs that.
-          if (answer.state === 'not-connected' && who.canEdit) await connector.writeAgain(who.issueKey);
-          return answer;
-        };
-        const sharedRead = async () => within(graphTimeout, readShared({ ...query, issueKey: who.issueKey, register: all }));
-        const [result, others] = await Promise.all([linkedRead().catch(orFailed(failed)), sharedRead().catch(orFailed(failedShared))]);
-        // An empty list means nothing while the pack's own drawings could not be read from the graph.
-        const shared = others.state === 'none' && result.state === 'not-connected'
-          ? { ...others, state: 'not-connected', error: 'The pack drawings could not be confirmed in the graph, so other work orders on them may be missing' } : others;
-        const current = new Set(inPack.length ? expected : []);
-        const items = result.items.map((item) => ({ ...item, earlier: earlier.has(item?.externalId), inPack: current.has(item?.externalId) }));
-        return { ...result, items, writeError, shared };
-      } catch (error) {
-        return { ...orFailed(failed)(error), writeError, shared: failedShared('The graph read failed or timed out') };
-      }
+      const [{ shared, ...result }, other] = await Promise.all([
+        fromGraph(who, context.cloudId, reading),
+        others().catch((error) => {
+          if (needsConsent(error)) throw error;
+          console.error('Other revisions not read', { name: error.name });
+          return { items: [], finished: [], partial: false, error: 'The links Catena keeps could not be read' };
+        }),
+      ]);
+      return { ...result, shared: joinShared(shared, other) };
     },
 
     async validate(event) {

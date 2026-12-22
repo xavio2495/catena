@@ -106,7 +106,7 @@ const ISSUE_KEY = /^[A-Z][A-Z0-9_]{0,99}-\d{1,19}$/;
 
 // Other work orders linked to the same drawings, one item each, as the person may see them.
 // register is every drawing the register knows. Its number and revision are shown, never the graph's own text, and a
-// design of another app is left out. Finished work orders are only counted.
+// design of another app is left out. finished holds the keys of finished work orders.
 export async function readSharedDrawings({ requestGraph, queryKey = SHARED_DRAWINGS_KEY, cloudId, issueId, issueKey, register, now = new Date() }) {
   const self = issueAri(cloudId, issueId);
   const { nodes, error } = await readPages(requestGraph, SHARED_DRAWINGS_QUERY, { queryKey, queryParams: { id: self } }, 'customQuery');
@@ -130,5 +130,5 @@ export async function readSharedDrawings({ requestGraph, queryKey = SHARED_DRAWI
   }
   const items = [...orders.values()].map((order) => ({ ...order, drawings: [...order.drawings.values()] }));
   const state = error ? 'not-connected' : items.length ? 'found' : 'none';
-  return { state, source: 'Teamwork Graph', at: now.toISOString(), items, finished: finished.size, ...(error && { error }) };
+  return { state, source: 'Teamwork Graph', at: now.toISOString(), items, finished: [...finished], ...(error && { error }) };
 }

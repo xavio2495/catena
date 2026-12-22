@@ -29,13 +29,19 @@ async function site({ demoMode = false, fresh = false, migrated = true, ...extra
     fail: null, // part of a Jira path that answers 500
     pages: null, // replaces the page list; a function is given who asks
     more: false,
+    issues: [], // the work orders this person may see
     confluenceStatus: 200,
   };
   const asked = [];
   const client = (who) => ({
-    requestJira: async (path) => {
+    requestJira: async (path, options) => {
       asked.push(`${who} ${path}`);
       if (jira.fail && path.includes(jira.fail)) return reply({}, 500);
+      if (path.endsWith('/bulkfetch')) {
+        const { issueIdsOrKeys: wanted, fields } = JSON.parse(options.body);
+        assert.ok(['summary', 'status'].every((f) => fields.includes(f)));
+        return reply({ issues: jira.issues.filter((i) => wanted.includes(i.asked ?? i.key)) });
+      }
       if (path.includes('mypermissions')) {
         return reply({ permissions: Object.fromEntries(jira.permissions.map((p) => [p, { havePermission: true }])) });
       }
@@ -216,7 +222,7 @@ test('bad details are refused with a message', async () => {
   }
 });
 
-const noOthers = async () => ({ state: 'none', items: [], finished: 0 });
+const noOthers = async () => ({ state: 'none', items: [], finished: [] });
 
 function fakeGraph({ link = async () => ({ ok: true }), read = async ({ expected }) => ({ state: 'found', items: [], expected }), shared = noOthers } = {}) {
   const linked = [];
@@ -225,6 +231,7 @@ function fakeGraph({ link = async () => ({ ok: true }), read = async ({ expected
     connector: {
       status: async () => ({ connectionId: 'c1' }),
       linkedTo: async () => linked.map(designId),
+      linksOf: async () => new Map(),
       writeAgain: async () => {},
       link: async (drawings) => { linked.push(...drawings); return link(); },
     },
@@ -348,7 +355,7 @@ test('a failed or slow graph shows its state and leaves the verdict alone', asyn
 
 test('linked drawings and other work orders are read apart: one can fail alone, and neither moves the verdict', async () => {
   const items = [{ key: 'WO-2', summary: 'Valve', drawings: [] }];
-  const others = async () => ({ state: 'found', items, finished: 0 });
+  const others = async () => ({ state: 'found', items, finished: [] });
   const breaks = [() => new Promise(() => {}), async () => { throw new Error('no'); }, () => { throw new Error('no'); }];
   for (const broken of breaks) {
     for (const [parts, linked, shared] of [[{ read: broken, shared: others }, 'not-connected', 'found'], [{ shared: broken }, 'found', 'not-connected']]) {
@@ -356,8 +363,8 @@ test('linked drawings and other work orders are read apart: one can fail alone, 
       const before = (await s.assembled()).result;
       const out = await s.handlers.graph({ context });
       assert.deepEqual([out.state, out.shared.state], [linked, shared]);
-      if (shared === 'found') assert.deepEqual(out.shared.items, items);
-      else assert.ok(out.shared.error);
+      if (shared === 'found') assert.deepEqual(out.shared.items, items.map((i) => ({ ...i, others: [] })));
+      else assert.ok(out.shared.graphError);
       assert.deepEqual((await s.open()).result, before);
       assert.deepEqual(await s.release(), { result: true });
     }
@@ -369,12 +376,85 @@ test('no other work orders is only said when the pack drawings were confirmed in
   const s = await site(fakeGraph({ read: lost }));
   await s.assembled();
   const { shared } = await s.handlers.graph({ context });
-  assert.deepEqual([shared.state, /may be missing/.test(shared.error)], ['not-connected', true]);
+  assert.deepEqual([shared.state, /could not be confirmed/.test(shared.graphError)], ['not-connected', true]);
   const off = fakeGraph();
   off.connector.status = async () => null;
   const t = await site(off);
   await t.assembled();
   assert.equal((await t.handlers.graph({ context })).shared.state, 'not-connected');
+});
+
+const issue = (id, key, category = 'new', more = {}) => ({ id, key, fields: { project: PROJECT, summary: `Work ${key}`, status: { statusCategory: { key: category } } }, ...more });
+
+// WO-31 only ever had FP-201 Rev D. The other work orders are linked to Rev C.
+async function revisions({ connected = true, links = ['WO-7'], ...extra } = {}) {
+  const kvs = memoryKvs(new Map(connected ? [['graph:connection', { connectionId: 'c1' }]] : []));
+  kvs.data.set(`graph:links:${designId({ number: 'FP-201', revision: 'C' })}`, links);
+  const connector = createConnector({ kvs, register: async () => [], graph: { setObjects: async () => ({ success: true }) } });
+  const s = await site({ ...fakeGraph(extra), connector });
+  await loadRegister(s.store, DEMO_REV_D, '2026-12-22');
+  await s.assembled();
+  assert.equal((await s.store.get('pack', '10031')).body.drawings['FP-201'], 'D');
+  return { ...s, kvs, shared: async () => (await s.handlers.graph({ context })).shared };
+}
+const REV_C = { number: 'FP-201', revision: 'C', superseded: true };
+
+test('a crew on Rev C is named in a pack that only ever had Rev D, with or without the graph', async () => {
+  for (const connected of [true, false]) {
+    const s = await revisions({ connected });
+    // The same revision is the graph's to answer for.
+    s.kvs.data.set(`graph:links:${designId({ number: 'FP-201', revision: 'D' })}`, ['WO-6']);
+    s.jira.issues = [issue('6', 'WO-6'), issue('7', 'WO-7')];
+    const out = await s.shared();
+    assert.equal(out.state, 'found');
+    assert.deepEqual(out.items, [{ key: 'WO-7', summary: 'Work WO-7', drawings: [], others: [REV_C] }]);
+    assert.deepEqual([Boolean(out.graphError), out.otherError], [!connected, null]);
+    assert.ok(s.asked.filter((a) => a.includes('bulkfetch')).every((a) => a.startsWith('user ')));
+  }
+});
+
+test('other revisions leave out this work order, finished work and what the person may not see', async () => {
+  const s = await revisions({ links: ['WO-31', 'WO-7', 'WO-8', 'HIDDEN-1', 'OLD-2'] });
+  s.jira.issues = [issue('10031', 'WO-31'), issue('7', 'WO-7'), issue('8', 'WO-8', 'done'), issue('9', 'NEW-2', 'new', { asked: 'OLD-2' })];
+  const out = await s.shared();
+  assert.deepEqual(out.items.map((i) => [i.key, i.others]), [['WO-7', [REV_C]], ['NEW-2', []]]);
+  assert.equal(out.finished, 1);
+  assert.ok(!JSON.stringify(out).includes('HIDDEN'));
+});
+
+test('one work order from both reads is one item, and Jira decides whether it is finished', async () => {
+  const D = { number: 'FP-201', revision: 'D', superseded: false };
+  const shared = async () => ({ state: 'found', items: [{ key: 'WO-7', summary: 'old', drawings: [D, REV_C] }, { key: 'WO-8', summary: '', drawings: [D] }], finished: ['WO-9'] });
+  const s = await revisions({ shared, links: ['WO-7', 'WO-8', 'WO-9'] });
+  s.jira.issues = [issue('7', 'WO-7'), issue('8', 'WO-8', 'done'), issue('9', 'WO-9')];
+  const out = await s.shared();
+  assert.deepEqual(out.items, [
+    { key: 'WO-7', summary: 'Work WO-7', drawings: [D, REV_C], others: [] },
+    { key: 'WO-9', summary: 'Work WO-9', drawings: [], others: [REV_C] },
+  ]);
+  assert.equal(out.finished, 1);
+});
+
+test('links that cannot be read are never "none found", and a long list says it is not complete', async () => {
+  const s = await revisions();
+  s.jira.fail = 'bulkfetch';
+  const before = (await s.open()).result;
+  const failed = await s.shared();
+  assert.deepEqual([failed.state, Boolean(failed.otherError), failed.graphError], ['not-connected', true, null]);
+  assert.deepEqual((await s.open()).result, before);
+
+  const orders = await revisions({ links: Array.from({ length: 201 }, (_, i) => `WO-${i + 100}`) });
+  assert.equal((await orders.shared()).partial, true);
+
+  const many = await revisions();
+  const { body, version } = await many.store.get('register', 'main');
+  const old = Array.from({ length: 60 }, (_, i) => ({ ...body.drawings.find((d) => d.number === 'FP-201'), revision: `A${i}`, status: 'superseded', issuedDate: '2001-01-01' }));
+  await many.store.save('register', 'main', { ...body, drawings: [...old, ...body.drawings] }, version);
+  many.jira.issues = [issue('7', 'WO-7')];
+  many.kvs.calls.length = 0;
+  const out = await many.shared();
+  assert.deepEqual([out.partial, out.items.length], [true, 1], 'the newest revisions are read first');
+  assert.ok(many.kvs.calls.filter((c) => c === 'batchGet').length <= 4);
 });
 
 test('a missing Confluence space and refused access block release with different reasons', async () => {

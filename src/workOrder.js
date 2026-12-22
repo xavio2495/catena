@@ -46,19 +46,20 @@ export async function moveWindow(store, issueId, key, { window, timeZone }, { re
   }
 }
 
-// { key, projectId } by issue id, of the work orders Jira shows to this client. Jira leaves out the others.
-export async function currentIssues(client, route, ids) {
+// { key, projectId, fields } by issue id, of the work orders Jira shows to this client. Jira leaves out the others.
+// more names further fields to read.
+export async function currentIssues(client, route, ids, more = []) {
   const found = new Map();
   for (let i = 0; i < ids.length; i += 1000) {
     const res = await client.requestJira(route`/rest/api/3/issue/bulkfetch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ issueIdsOrKeys: ids.slice(i, i + 1000), fields: ['project'] }),
+      body: JSON.stringify({ issueIdsOrKeys: ids.slice(i, i + 1000), fields: ['project', ...more] }),
     });
     const { issues, issueErrors } = res.ok ? await res.json() : {};
     // Issue errors are failed reads, not refusals, so their rows must not quietly drop off.
     if (!Array.isArray(issues) || issueErrors?.length) throw new UserError('Jira could not read every work order just now. Reload the page.');
-    for (const issue of issues) found.set(String(issue.id), { key: issue.key, projectId: issue.fields?.project?.id });
+    for (const issue of issues) found.set(String(issue.id), { key: issue.key, projectId: issue.fields?.project?.id, fields: issue.fields ?? {} });
   }
   return found;
 }
