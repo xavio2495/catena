@@ -414,11 +414,15 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
     let stored = await store.get('evidence', requestKey);
     const sentAt = stored?.body.checkingAt;
     let read;
+    let readFrom;
     // The work window can change while this runs. Then the same files are judged again on the new window.
     for (let tries = 5; stored?.body.status === 'checking' && stored.body.checkingAt === sentAt; tries--) {
       let outcome;
       try {
-        read ??= await readClaims(stored.body);
+        // A claim can be erased meanwhile, and must not come back from the first reading.
+        const from = JSON.stringify([stored.body.claims, stored.body.people]);
+        if (from !== readFrom) read = await readClaims(stored.body);
+        readFrom = from;
         outcome = await judge(requestKey, stored.body, read);
       } catch (error) {
         console.error('evidence check failed', error?.name);

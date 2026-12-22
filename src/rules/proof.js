@@ -146,7 +146,7 @@ function check(submission, pack) {
         const uses = seen.certificates.filter((c) => certKey(c.number) === certKey(cert.number));
         const others = uses.filter((c) => c.personId !== cert.personId);
         // Anyone can type a number, so only a use a reviewer accepted can reject; a pending one is for the reviewer.
-        if (others.some((c) => c.accepted !== false)) {
+        if (cert.reused || others.some((c) => c.accepted !== false)) {
           add('C8', 'reject', id, `Certificate ${cert.number} is already used for another person.`);
         } else if (others.length) {
           add('C8', 'flag', id, `Certificate ${cert.number} is also on another person's evidence, not yet reviewed.`);

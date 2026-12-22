@@ -129,7 +129,8 @@ function check(snapshot, pack, now) {
     for (const c of p.certificates ?? []) {
       const key = certKey(c.number);
       const others = key ? register.filter((o) => certKey(o.number) === key && o.personId !== p.id).map((o) => o.personId) : [];
-      if (others.length) {
+      // Marked when the other person's account was closed and their number erased.
+      if (others.length || c.reused) {
         block('people', `${p.id}-reuse-${key}`, `${p.name}: certificate ${c.number} is already used for another person.`, [...new Set(others)].sort());
       }
     }

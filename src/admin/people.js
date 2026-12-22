@@ -69,6 +69,7 @@ export function createPeople({ store, pack, now = () => new Date() }) {
       changedAt: now().toISOString(),
     };
     const others = new Set(people.filter((p) => p !== existing).flatMap((p) => (p.certificates ?? []).map((c) => certKey(c.number))));
+    for (const c of existing?.certificates ?? []) if (c.reused) others.add(certKey(c.number));
     const own = new Set();
     for (const { type, number } of person.certificates) {
       if (others.has(certKey(number))) throw new Refused(`Certificate ${number} is already recorded for another person`);

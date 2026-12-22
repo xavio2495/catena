@@ -1,4 +1,5 @@
 // Finds account ids in what Catena stores, and takes a closed account out of it. Pure: nothing here reads or writes.
+import { certKey } from '../rules/certificates.js';
 
 const CLOSED_NAME = 'A closed account';
 
@@ -11,11 +12,15 @@ const FIELDS = {
 const NOBODY = ['unknown', 'transition', 'demo-second-person'];
 const isAccount = (v) => typeof v === 'string' && /^[\w:-]{1,128}$/.test(v) && !NOBODY.includes(v) && !v.startsWith('closed:');
 
+const approvalIds = (key) => (key.startsWith('approval|') ? [...key.matchAll(/"([^"]+)"/g)].slice(1).map((m) => m[1]) : []);
+
 // Every [account id, time] in a document. The time is missing where an older version of the app did not store one.
 export function* accountsIn(kind, node, since) {
   if (!node || typeof node !== 'object') return;
   const from = node.openedAt ?? node.takenAt ?? node.changedDate ?? since;
   for (const [key, value] of Object.entries(node)) {
+    // The problem "approved by the requester" is named by both their ids.
+    if (key === 'covers') for (const id of value.flatMap(approvalIds).filter(isAccount)) yield [id, node.at ?? from];
     // The people on an evidence record are listed by account id.
     const holds = Object.hasOwn(FIELDS, key) || (kind === 'evidence' && key === 'id');
     if (holds && isAccount(value)) yield [value, node[FIELDS[key]] ?? from];
@@ -24,7 +29,10 @@ export function* accountsIn(kind, node, since) {
 }
 
 function swap(node, closed) {
-  if (typeof node === 'string') return closed.get(node) ?? node;
+  if (typeof node === 'string') {
+    if (approvalIds(node).some((id) => closed.has(id))) return node.replace(/"([^"]+)"/g, (whole, id) => (closed.has(id) ? `"${closed.get(id)}"` : whole));
+    return closed.get(node) ?? node;
+  }
   if (Array.isArray(node)) return node.map((x) => swap(x, closed));
   if (!node || typeof node !== 'object') return node;
   return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, swap(value, closed)]));
@@ -33,11 +41,24 @@ function swap(node, closed) {
 // The certificate claims of a closed account, by item.
 const certificatesOf = (record, closed) => Object.entries(record.claims).filter(([, c]) => c.certificate && closed.has(c.submittedBy));
 
-// Files to delete: those certificates, and uploads on the same record that no item uses, which can be earlier copies.
-export function filesToDelete(record, closed) {
-  if (!record.people.some((p) => closed.has(p.id))) return [];
-  const used = new Set(Object.values(record.claims).map((c) => c.objectKey));
-  return [...certificatesOf(record, closed).map(([, c]) => c.objectKey).filter(Boolean), ...(record.files ?? []).filter((key) => !used.has(key))];
+const personOf = (record, id) => record.people.find((p) => p.id === id)?.personId ?? id;
+
+// The certificate numbers that go when these accounts are erased. In evidence only an accepted use refuses another.
+export function numbersIn(kind, id, body, closed) {
+  if (kind === 'people') {
+    return body.people.filter((p) => closed.has(p.accountId)).flatMap((p) => (p.certificates ?? []).map((c) => ({ key: certKey(c.number), personId: p.id })));
+  }
+  return certificatesOf(body, closed).filter(([item]) => body.decisions?.some((d) => d.itemId === item && d.decision === 'accept'))
+    .map(([, c]) => ({ key: certKey(c.certificate.number), personId: personOf(body, c.certificate.personId), record: id }));
+}
+
+// Marks the same number where another person holds it, so that what was refused as reuse stays refused without the number.
+export function markReused(kind, id, body, numbers) {
+  const mark = (certificate, personId) => (numbers.some((n) => n.key && n.key === certKey(certificate.number) && n.personId !== personId && (!n.record || n.record !== id))
+    ? { ...certificate, reused: true } : certificate);
+  if (kind === 'people') return { ...body, people: body.people.map((p) => (p.certificates ? { ...p, certificates: p.certificates.map((c) => mark(c, p.id)) } : p)) };
+  return { ...body, claims: Object.fromEntries(Object.entries(body.claims).map(([item, c]) => (
+    [item, c.certificate ? { ...c, certificate: mark(c.certificate, personOf(body, c.certificate.personId)) } : c]))) };
 }
 
 function eraseEvidence(record, next, { closed, names }) {
@@ -45,14 +66,16 @@ function eraseEvidence(record, next, { closed, names }) {
   if (closed.has(record.coordinatorId)) out.coordinator = CLOSED_NAME;
   else if (names.has(record.coordinatorId)) out.coordinator = names.get(record.coordinatorId) ?? 'Site coordinator';
   const gone = record.people.filter((p) => closed.has(p.id));
-  if (!gone.length) return out;
   out.people = next.people.map((p, i) => (gone.includes(record.people[i]) ? { ...p, name: CLOSED_NAME, certificates: [] } : p));
+  // By who sent them: the person may be gone from the record already.
   const mine = certificatesOf(record, closed);
+  if (!gone.length && !mine.length) return out;
   const numbers = [...gone.flatMap((p) => p.certificates ?? []), ...mine.map(([, c]) => c.certificate)].map((c) => c.number).filter(Boolean);
   out.claims = { ...next.claims };
   for (const [id] of mine) out.claims[id] = { ...next.claims[id], objectKey: null, certificate: { personId: next.claims[id].certificate.personId } };
-  const deleted = filesToDelete(record, closed);
-  if (record.files) out.files = record.files.filter((key) => !deleted.includes(key));
+  // Deleted once this is saved, and named here until then. Uploads that no item names could be anybody's, so they stay.
+  const files = mine.map(([, c]) => c.objectKey).filter(Boolean);
+  if (files.length) out.toDelete = [...(record.toDelete ?? []), ...files];
   const tells = (text) => gone.some((p) => text.startsWith(`${p.name}:`)) || numbers.some((n) => text.includes(n));
   if (record.result?.checks) {
     out.result = { ...next.result, checks: next.result.checks.map((c) => (tells(c.text) ? { ...c, text: `${CLOSED_NAME}: a problem with this person or a certificate.` } : c)) };
