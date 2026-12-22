@@ -39,7 +39,7 @@ function swap(node, closed) {
 }
 
 // The certificate claims of a closed account, by item.
-const certificatesOf = (record, closed) => Object.entries(record.claims).filter(([, c]) => c.certificate && closed.has(c.submittedBy));
+const certificatesOf = (record, closed) => Object.entries(record.claims ?? {}).filter(([, c]) => c.certificate && closed.has(c.submittedBy));
 
 const personOf = (record, id) => record.people.find((p) => p.id === id)?.personId ?? id;
 
@@ -57,6 +57,8 @@ export function markReused(kind, id, body, numbers) {
   const mark = (certificate, personId) => (numbers.some((n) => n.key && n.key === certKey(certificate.number) && n.personId !== personId && (!n.record || n.record !== id))
     ? { ...certificate, reused: true } : certificate);
   if (kind === 'people') return { ...body, people: body.people.map((p) => (p.certificates ? { ...p, certificates: p.certificates.map((c) => mark(c, p.id)) } : p)) };
+  // One damaged record must not stop the erasure of everything else.
+  if (!body.claims) return body;
   return { ...body, claims: Object.fromEntries(Object.entries(body.claims).map(([item, c]) => (
     [item, c.certificate ? { ...c, certificate: mark(c.certificate, personOf(body, c.certificate.personId)) } : c]))) };
 }

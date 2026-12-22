@@ -9,6 +9,7 @@ import { OffError, REFUSED, createAccess } from './access.js';
 import { readPhoto } from './image.js';
 import { findRecord } from '../workOrder.js';
 import { findAsset } from '../assets/index.js';
+import { certKey } from '../rules/certificates.js';
 import { checkProof } from '../rules/proof.js';
 import { evaluateGap } from '../rules/limits.js';
 import { instant, isDate, isTimeZone } from '../rules/time.js';
@@ -275,6 +276,9 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
             expires: item.certificate.expires,
             personId: personOf(record, accountId),
           };
+          // The same number sent again keeps its refusal: the other person's number is erased and cannot be compared.
+          const before = record.claims[def.id]?.certificate;
+          if (before?.reused && certKey(before.number) === certKey(claim.certificate.number)) claim.certificate.reused = true;
         } else if (def.kind === 'marked-up-drawing') {
           claim.drawingNumber = text(item.drawingNumber, 50, 'drawing number');
           claim.revision = text(item.revision, 20, 'revision');

@@ -402,7 +402,15 @@ test('evidence: a number a reviewer accepted for a closed person stays refused f
   await closeAll(w.store, ['ana']);
   await w.evidence.check('ABC-2');
   const { body } = await w.store.get('evidence', 'ABC-2');
-  assert.ok(body.result.checks.some((c) => c.code === 'C8' && c.level === 'reject' && /already used/.test(c.text)));
+  const refused = (record) => record.result.checks.some((c) => c.code === 'C8' && c.level === 'reject' && /already used/.test(c.text));
+  assert.ok(refused(body));
+  // Sending it again is the usual next step, and does not clear the refusal. Another number does.
+  const again = async (number) => {
+    const { number: _, type, ...rest } = cert;
+    await w.submit('ben', 'ABC-2', [{ itemId: 'valve-certificate', objectKey: w.put('ABC-2', Buffer.from('%PDF-1.7')), certificate: { ...rest, number, reused: false } }]);
+    return refused((await w.store.get('evidence', 'ABC-2')).body);
+  };
+  assert.deepEqual([await again('sf 77'), await again('SF-77'), await again('SF-78')], [true, true, false]);
 });
 
 test('evidence: a check that runs during the erasure does not write the data back', async () => {
@@ -470,4 +478,14 @@ test('only a number that would have been refused is marked, and only for another
   // A file that still waits to be deleted is not forgotten when the next account goes.
   const next = erase('evidence', { ...record('accept'), toDelete: ['f/older'] }, { closed, names: new Map(), personIds: [] });
   assert.deepEqual(next.toDelete, ['f/older', `f/${CLOSED}`]);
+});
+
+test('a damaged record without claims does not stop the erasure of the others', async () => {
+  await everywhere(CLOSED);
+  await s.store.save('evidence', 'WO-0', { people: [] }, 0);
+  const { body, version } = await s.store.get('evidence', 'WO-1');
+  await s.store.save('evidence', 'WO-1', { ...body, decisions: [...body.decisions, { itemId: 'cert', decision: 'accept' }] }, version); // so numbers are compared
+  s.state.answers = [{ accountId: CLOSED, status: 'closed' }];
+  await s.run();
+  assert.ok(!(await everything()).includes(CLOSED));
 });
