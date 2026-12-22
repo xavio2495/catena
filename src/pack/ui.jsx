@@ -14,7 +14,7 @@ import { STATE_LABEL } from '../rules/release.js';
 import { siteTimes } from '../rules/time.js';
 import { Problem, Reveal, Row, Small, TabBody } from '../ui/parts.jsx';
 import { Chain, Lines } from './Chain.jsx';
-import { chainOf, closedOf, sourceLine } from './chain.js';
+import { chainOf, closedOf, othersLine, sourceLine } from './chain.js';
 
 const SOURCE = { none: 'default', stale: 'moved', incomplete: 'moved', 'not-connected': 'removed' };
 const TABS = ['pack', 'evidence', 'gaps', 'details'];
@@ -220,7 +220,6 @@ const PackTab = ({ data, closed, graph, again, assets, run, busy, time, problem 
   };
   return (
     <Stack space="space.250">
-      {!closed && data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} problem={problem} /> : null}
       <Linked title="Drawings" {...from('drawings')}>
         {data.drawings.map((d) => (
           <DrawingLink key={d.number} url={d.url} label={[`${d.number} Rev ${d.revision}`, d.title].filter(Boolean).join(', ')} issuedDate={d.issuedDate} />
@@ -240,6 +239,7 @@ const PackTab = ({ data, closed, graph, again, assets, run, busy, time, problem 
       <Graph graph={graph} again={again} timeZone={timeZone} />
       <Shared graph={graph} again={again} timeZone={timeZone} />
       <Assets {...assets} timeZone={timeZone} />
+      {!closed && data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} problem={problem} /> : null}
       {data.override || data.dropped.length || data.assembledAt ? (
         <Reveal label="History" closeLabel="Hide history">
           <Stack space="space.100">
@@ -315,16 +315,27 @@ const App = () => {
   const inAssets = assets.assets?.items ?? [];
   // An asset under a name no drawing uses may well be the same one, so only a known other asset counts.
   const otherAsset = inAssets.some((a) => a.key) && !inAssets.some((a) => a.key === data.details.assetKey);
+  const others = closed ? null : othersLine(graph?.shared);
+  // Reads everything on this page again. What is typed in the Details form stays.
+  const checkAgain = () => {
+    run('load');
+    again();
+    assets.again();
+  };
   const lines = { time, busy, fix, canEdit: data.canEdit };
   return (
     <Stack space="space.200">
       <Box xcss={VERDICT[tone]}>
         <Stack space="space.075">
-          <Row><Heading as="h2" size="small">{title}</Heading>{badge}</Row>
+          <Row>
+            <Heading as="h2" size="small">{title}</Heading>
+            <Inline space="space.100" alignBlock="center">{badge}<Button spacing="compact" isDisabled={busy} onClick={checkAgain}>Check again</Button></Inline>
+          </Row>
           {closed?.at ? <Text>{closed.at}</Text> : null}
           {(closed?.left ?? []).map((text) => <Inline key={text}><Lozenge appearance="moved">{text}</Lozenge></Inline>)}
         </Stack>
       </Box>
+      <Problem text={problem('load')} />
       {!closed && general.length ? <Stack space="space.075"><Lines lines={general} {...lines} /></Stack> : null}
       {closed ? null : <Chain rows={rows} {...lines} />}
       {!closed && otherAsset ? (
@@ -333,7 +344,8 @@ const App = () => {
           <Lozenge appearance="moved">{`This pack is for ${data.details.assetKey}`}</Lozenge>
         </Row>
       ) : null}
-      <Problem text={problem('load', 'swapDrawing', 'relinkProcedure', 'dropLink')} />
+      {others ? <Text weight="medium">{others}</Text> : null}
+      <Problem text={problem('swapDrawing', 'relinkProcedure', 'dropLink')} />
       {data.canEdit && waiting === 'submitted' && tab !== 'evidence' ? (
         <Row><Text weight="medium">Evidence to review</Text><Button spacing="compact" onClick={() => setTab('evidence')}>Review</Button></Row>
       ) : null}
