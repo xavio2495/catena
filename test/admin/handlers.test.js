@@ -7,6 +7,8 @@ import { createAdmin } from '../../src/admin/handlers.js';
 import { findAsset } from '../../src/assets/index.js';
 import { DEMO_REV_D } from '../../src/demo/register.js';
 import { createConnector } from '../../src/graph/connector.js';
+import { createStore } from '../../src/storage/documents.js';
+import { sqliteSql } from '../storage/sqlite.js';
 import { pdf } from '../register/pdf.js';
 
 function setup({ writeOk = true, noTable = false, clearing = false, clearedMeanwhile = false, demoMode = false, now, procedure = { state: 'found' }, siteUrl = async () => 'https://site.test' } = {}) {
@@ -30,7 +32,7 @@ function setup({ writeOk = true, noTable = false, clearing = false, clearedMeanw
     },
   };
   const connector = createConnector({
-    kvs, graph, register: async () => (await store.get('register', 'main'))?.body.drawings ?? [],
+    kvs, store: createStore(sqliteSql()), graph, register: async () => (await store.get('register', 'main'))?.body.drawings ?? [],
   });
   const setupState = createSetupState({ kvs });
   const queued = [];

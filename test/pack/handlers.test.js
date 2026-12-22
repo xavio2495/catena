@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { nameOrders } from '../../src/pack/sharedOrders.js';
 import { createConnector } from '../../src/graph/connector.js';
 import { designId } from '../../src/graph/design.js';
 import { readLinkedDesigns } from '../../src/graph/links.js';
@@ -245,7 +246,7 @@ test('leak test: the graph gets drawings and work order keys, never people, cert
   const writes = [];
   let store;
   const connector = createConnector({
-    kvs: memoryKvs(), graph: { setObjects: async (r) => (writes.push(r), { success: true }) },
+    kvs: memoryKvs(), store: createStore(sqliteSql()), graph: { setObjects: async (r) => (writes.push(r), { success: true }) },
     register: async () => (await store.get('register', 'main')).body.drawings,
   });
   const s = await site({ connector, readGraph: async () => ({ state: 'found', items: [] }), readShared: noOthers });
@@ -295,7 +296,7 @@ function realGraph() {
   const lost = new Set();
   const writes = [];
   const connector = createConnector({
-    kvs: memoryKvs(new Map([['graph:connection', { connectionId: 'c1' }]])), register: async () => [],
+    kvs: memoryKvs(new Map([['graph:connection', { connectionId: 'c1' }]])), store: createStore(sqliteSql()), register: async () => [],
     graph: { setObjects: async ({ objects: sent }) => { writes.push(sent.map((o) => o.id)); sent.forEach((o) => objects.set(o.id, o)); return { success: true }; } },
   });
   const nodes = () => [{ externalId: 'figma-1', displayName: 'A Figma file' },
@@ -408,7 +409,7 @@ const inGraph = (...keys) => async () => ({ items: keys.map((key) => ({ key, dra
 async function revisions({ connected = true, links = { C: ['WO-7'] }, ...extra } = {}) {
   const kvs = memoryKvs(new Map(connected ? [['graph:connection', { connectionId: 'c1' }]] : []));
   for (const [revision, keys] of Object.entries(links)) kvs.data.set(`graph:links:${designId({ number: 'FP-201', revision })}`, keys);
-  const connector = createConnector({ kvs, register: async () => [], graph: { setObjects: async () => ({ success: true }) } });
+  const connector = createConnector({ kvs, store: createStore(sqliteSql()), register: async () => [], graph: { setObjects: async () => ({ success: true }) } });
   const s = await site({ ...fakeGraph(extra), connector });
   await loadRegister(s.store, DEMO_REV_D, '2026-12-22');
   await s.assembled();
@@ -559,6 +560,17 @@ test('a list over a limit is never "none found", even when the person may see no
   const orders = await revisions({ links: { C: Array.from({ length: 1001 }, (_, i) => `WO-${i + 100}`) } });
   const out = await orders.shared();
   assert.deepEqual([out.state, out.partial, out.items.length], ['incomplete', true, 0]);
+  // The newest link of every drawing is among those Jira is asked about, the oldest is not.
+  const long = await revisions({ links: { C: Array.from({ length: 1001 }, (_, i) => `WO-${i + 100}`), D: ['WO-5000', 'WO-5001'] } });
+  long.jira.issues = ['WO-100', 'WO-101', 'WO-1100', 'WO-5000', 'WO-5001'].map((key, i) => issue(String(i + 1), key));
+  assert.deepEqual((await long.shared()).items.map((o) => o.key).toSorted(), ['WO-1100', 'WO-5000', 'WO-5001']);
+
+  // Catena knows which of its own links are new, and nothing about the order of the graph's.
+  const asked = [];
+  const client = { requestJira: async (url, { body }) => (asked.push(...JSON.parse(body).issueIdsOrKeys), { ok: true, json: async () => ({ issues: [] }) }) };
+  const byKey = new Map(Array.from({ length: 1000 }, (_, i) => [`WO-${i + 1}`, [REV_C]]));
+  const { partial } = await nameOrders({ client, route: String.raw, enabled: new Set(), graph: { items: [{ key: 'WO-9999', drawings: [REV_C] }] }, stored: { byKey } });
+  assert.deepEqual([partial, asked.length, asked.includes('WO-9999')], [true, 1000, false]);
 
   // The pack's own revision is always read, then the newest others.
   for (const [issuedDate, found] of [['2001-01-01', ['WO-2', 'WO-7']], ['2030-01-01', ['WO-2']]]) {

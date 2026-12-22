@@ -8,7 +8,7 @@ const MAX_ORDERS = 1000; // what one Jira call takes
 const upper = (s) => String(s ?? '').trim().toUpperCase();
 
 // inPack is the pack's revision by drawing number. linksOf gives the work order keys Catena stored, by drawing id.
-// read holds the ids that were looked up, and partial means a limit was reached.
+// byKey has the newest links first, read holds the ids that were looked up, and partial means a limit was reached.
 export async function readStoredLinks({ linksOf, inPack, register }) {
   const own = (d) => upper(d.revision) === upper(inPack[upper(d.number)]);
   // The pack's own revisions first, then the newest.
@@ -17,11 +17,16 @@ export async function readStoredLinks({ linksOf, inPack, register }) {
   const read = all.slice(0, MAX_REVISIONS);
   const links = await linksOf(read.map(designId));
   const byKey = new Map();
+  const age = new Map(); // places from the end of a list, where the newest link is
   for (const d of read) {
     const drawing = { number: d.number, revision: d.revision, superseded: d.status === 'superseded' };
-    for (const key of links.get(designId(d)) ?? []) byKey.set(key, [...(byKey.get(key) ?? []), drawing]);
+    const keys = links.get(designId(d)) ?? [];
+    keys.forEach((key, i) => {
+      byKey.set(key, [...(byKey.get(key) ?? []), drawing]);
+      age.set(key, Math.min(age.get(key) ?? Infinity, keys.length - i));
+    });
   }
-  return { byKey, read: new Set(read.map(designId)), partial: all.length > MAX_REVISIONS };
+  return { byKey: new Map([...byKey].sort(([a], [b]) => age.get(a) - age.get(b))), read: new Set(read.map(designId)), partial: all.length > MAX_REVISIONS };
 }
 
 // The graph can keep a link long after Catena took it away. Drops what is on no drawing number of this pack, and what
@@ -37,7 +42,7 @@ export function stillLinked(orders, stored, inPack) {
 // is on in its space (enabled holds the project ids), and whether it is finished. client is the person's own.
 export async function nameOrders({ client, route, issueId, enabled, graph, stored }) {
   const inGraph = new Map(graph.items.map((o) => [o.key, o.drawings]));
-  const keys = [...new Set([...inGraph.keys(), ...stored.byKey.keys()])];
+  const keys = [...new Set([...stored.byKey.keys(), ...inGraph.keys()])];
   const issues = await currentIssues(client, route, keys.slice(0, MAX_ORDERS), ['summary', 'status']);
   const items = [];
   let finished = 0;

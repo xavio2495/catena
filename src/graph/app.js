@@ -6,6 +6,7 @@ import { createConnector } from './connector.js';
 
 export const connector = createConnector({
   kvs,
+  store,
   graph,
   clearing: async () => (await createClearJob({ kvs }).status()).state === 'running',
   register: async () => (await store.get('register', 'main'))?.body.drawings ?? [],
