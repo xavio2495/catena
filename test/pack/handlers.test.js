@@ -12,8 +12,6 @@ import { loadDemoPeople } from '../../src/demo/people.js';
 import { sqliteSql } from '../storage/sqlite.js';
 import { OTHER, PROJECT, enable } from '../project.js';
 import { fire } from '../rules/fixtures.js';
-import { createConnector } from '../../src/graph/connector.js';
-import { memoryKvs } from '../graph/kvs.js';
 import { listProjects, turnOff } from '../../src/projects.js';
 
 const route = (parts, ...values) => parts.reduce((s, p, i) => s + values[i - 1] + p);
