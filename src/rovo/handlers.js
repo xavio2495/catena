@@ -6,7 +6,7 @@ import { createDeskHandlers } from '../desk/handlers.js';
 import { byUrgency, listNote, lostNote, unread, where } from '../desk/list.js';
 import { UserError, needsConsent, safely } from '../errors.js';
 import { REFUSED } from '../pack/access.js';
-import { chainOf, closedOf } from '../pack/chain.js';
+import { OLDER_CHECK, chainOf, closedOf } from '../pack/chain.js';
 import { createPackHandlers } from '../pack/handlers.js';
 import { issuedFor } from '../pack/sources.js';
 import { OFF, enabledIds } from '../projects.js';
@@ -26,13 +26,14 @@ const PROJECT_KEY = /^[A-Z][A-Z0-9_]{0,63}$/;
 const NUMBER = /^[^\p{C}]{1,100}$/u;
 
 const upper = (v) => String(v ?? '').trim().toUpperCase();
-const blank = (v) => v == null || v === '';
+const blank = (v) => v == null || (typeof v === 'string' && !v.trim());
 const keyIn = (value) => (typeof value === 'string' && ISSUE_KEY.test(upper(value)) ? upper(value) : null);
 
-// Opening a pack saves a snapshot. Here the save is dropped, so the answer is the panel's and the site stays as it was.
-const readOnly = ({ get, getMany, list }) => remember({ get, getMany, list, save: async (kind, id, body, version) => version });
+// No save at all, so a write that slips in fails instead of changing the site.
+const readOnly = ({ get, getMany, list }) => remember({ get, getMany, list });
 
-// The panel names certificates to people who may edit. Nothing here ever does, whoever asks.
+// The panel names certificates to people who may edit. The reasons given here never do, whoever asks. Text that a
+// person typed, such as an administrator's reason for an override, passes through as it is.
 const NAMES_NOBODY = /^people:(role-.*|register|unnamed)$/;
 const withoutCertificates = (result) => ({
   ...result,
@@ -89,14 +90,15 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
   }
 
   async function getWorkPack(payload, accountId) {
-    const key = keyIn(payload.workOrderKey) ?? keyIn(payload.context?.jira?.issueKey);
+    // Only a key left out means the work order on screen. A wrong one must not be answered with another work order.
+    const key = keyIn(blank(payload.workOrderKey) ? payload.context?.jira?.issueKey : payload.workOrderKey);
     if (!key) throw new UserError('Give the key of a work order, for example WO-31.');
     const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}?fields=project`);
     if ([400, 401, 403, 404].includes(res.status)) throw new UserError(NOT_FOUND);
     if (!res.ok) throw new UserError(`Jira could not read the work order just now (status ${res.status}).`);
     const issue = await res.json();
     const db = readOnly(store);
-    const data = await createPackHandlers({ api, route, store: db, pack, demoMode, now, demoStatus })
+    const data = await createPackHandlers({ api, route, store: db, pack, demoMode, now, demoStatus, readOnly: true })
       .load({ context: { accountId, extension: { issue: { id: String(issue.id), key: issue.key } } } });
     if (data.off) return { workOrder: issue.key, error: OFF };
     const checkedAt = siteTimes(now().toISOString(), data.details?.timeZone);
@@ -124,10 +126,10 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
       window: `${local.start} to ${local.end} (${timeZone})`,
       headline: (closed ?? chain).title,
       // Once the work is closed the panel shows no release result, so there is none to repeat.
-      verdict: closed ? 'closed' : result.verdict,
+      verdict: closed ? 'closed' : data.jiraRefuses ? 'blocked' : result.verdict,
       closedAt: closed?.at ?? null,
-      reasons: closed ? cut([]) : cut(result.blocks.map((b) => time(b.text))),
-      checks: closed ? cut([]) : cut([
+      reasons: closed ? cut([]) : cut((data.jiraRefuses ?? result.blocks.map((b) => b.text)).map(time)),
+      checks: closed ? cut(closed.left) : cut([
         ...result.warnings.map((w) => time(w.text)),
         ...(data.approvalUnread ? ['Jira could not be read just now, so the approval was not checked again.'] : []),
         ...(data.evidence === 'unknown' ? ['Catena could not read whether this work is already closed.'] : []),
@@ -142,7 +144,7 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
       override: data.override ? { at: time(data.override.at), reason: data.override.reason } : null,
       ...open,
       checkedAt,
-      note: clockNote(),
+      note: [!closed && data.jiraRefuses ? OLDER_CHECK : null, clockNote()].filter(Boolean).join(' ') || null,
     };
   }
 
@@ -152,7 +154,8 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
     if (!blank(assetKey) && !isAssetKey(assetKey)) throw new UserError('That is not a valid asset key. An example is CV-3.');
     if (!blank(drawingNumber) && !(typeof drawingNumber === 'string' && NUMBER.test(drawingNumber))) throw new UserError('That is not a valid drawing number. An example is FP-201.');
     const db = readOnly(store);
-    // The register belongs to no space. Whoever can open a pack somewhere can already see it there.
+    // The register belongs to no space, and its drawings in the Teamwork Graph can be read by the whole site. So this
+    // only asks that the person can use Catena somewhere.
     if (!(await spaces(db)).length) throw new UserError(NO_SPACE);
     const register = (await db.get('register', 'main'))?.body;
     const source = 'Catena register';

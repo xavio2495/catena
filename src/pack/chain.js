@@ -46,6 +46,9 @@ function describe(block, data, found, used) {
   return line(block.text);
 }
 
+// The facts are fine now, but Jira judges the last saved check, and this person's view was not saved.
+export const OLDER_CHECK = 'Jira still holds an older check. Someone who can edit the work order must open the Catena panel before release.';
+
 export function chainOf(data) {
   const { result } = data;
   const state = Object.fromEntries(result.sources.map((s) => [s.link, s.state]));
@@ -96,6 +99,10 @@ export function chainOf(data) {
     };
   });
 
+  if (data.jiraRefuses) {
+    const lines = [OLDER_CHECK, ...data.jiraRefuses].map((text, i) => ({ id: `jira:${i}`, text, fix: null }));
+    return { title: 'Release blocked: Jira holds an older check', tone: 'danger', general: [...lines, ...general], rows: shown };
+  }
   const count = result.blocks.filter((b) => b.rule !== 'override').length;
   const title = { pass: 'Ready to release', overridden: 'Released by override' }[result.verdict] ?? `Release blocked: ${count} to fix`;
   return { title, tone: { pass: 'success', overridden: 'warning' }[result.verdict] ?? 'danger', general, rows: shown };

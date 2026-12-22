@@ -40,7 +40,7 @@ const within = (ms, work) => {
 };
 
 export function createPackHandlers({
-  api, route, store, pack, connector, readGraph, readShared, checkEvidence, demoMode, graphTimeout = 9000, now = () => new Date(), demoStatus = () => null,
+  api, route, store, pack, connector, readGraph, readShared, checkEvidence, demoMode, graphTimeout = 9000, readOnly = false, now = () => new Date(), demoStatus = () => null,
 }) {
   const procedureRule = pack.documents.find((d) => d.kind === 'procedure');
   const authorise = createIssueAccess({ api, route, store });
@@ -64,6 +64,24 @@ export function createPackHandlers({
       // An override given before the details changed no longer applies.
       override: override && instant(override.at) >= instant(updatedAt) ? override : null,
     }, pack, at);
+  }
+
+  // The stored pack as the release rule in Jira judges it.
+  async function judgeStored(issueId, doc) {
+    const result = judge(issueId, doc, await readStored(store), await readPages(true), now().toISOString());
+    return { ...result, blocks: result.blocks.map((b) => (b.rule === 'procedure' && b.id !== 'procedure:missing' ? { ...b, text: PROCEDURE_CHANGED } : b)) };
+  }
+
+  // Why Jira would refuse on what is stored, or null if it would not. Without certificate details, as only people who
+  // may not save, and the agent, need this.
+  async function refusalOnStored(issueId, doc) {
+    try {
+      const stored = await judgeStored(issueId, doc);
+      return stored.ok ? null : [...new Set(withoutCertificates(stored).blocks.map((b) => b.text))];
+    } catch (error) {
+      console.error('Stored pack not judged', { name: error.name });
+      return [UNCHECKED];
+    }
   }
 
   async function read(issueId, issueKey) {
@@ -104,6 +122,7 @@ export function createPackHandlers({
       Promise.resolve(reading).then(({ doc: { details } }) => (details ? approvalFacts(who) : null)),
     ]);
     let next = doc;
+    let unsaved = false;
     const approvalUnread = Boolean(doc.details) && !facts;
     // With no answer about the approval, the last snapshot stands, for the panel as for the validator.
     if (doc.details && !(approvalUnread && doc.snapshot)) {
@@ -127,13 +146,17 @@ export function createPackHandlers({
         assembledBy: who.accountId,
       };
       // Only someone who may edit the work order changes what the validator reads.
-      if (who.canEdit && facts) await store.save('pack', who.issueId, next, version);
+      if (who.canEdit && facts && !readOnly) await store.save('pack', who.issueId, next, version);
+      else unsaved = true;
     }
-    return { ...view(who, next, stored, procedureRead, at), approvalUnread };
+    const shown = view(who, next, stored, procedureRead, at);
+    // A result on facts that were not saved is not yet what Jira goes by.
+    return { ...shown, approvalUnread, jiraRefuses: unsaved && shown.result.ok ? await refusalOnStored(who.issueId, doc) : null };
   }
 
   function view(who, doc, stored, procedureRead, at) {
     const result = judge(who.issueId, doc, stored, procedureRead, at);
+    const lastOverride = doc.overrides.at(-1);
     const shown = doc.details && doc.snapshot ? {
       drawings: drawingsSource(stored.register, doc.details.assetKey, doc.drawings).items,
       procedure: procedureSource(procedureRead, doc.procedure).items,
@@ -146,7 +169,8 @@ export function createPackHandlers({
       details: doc.details,
       // The whole contractor list is only for those who can choose from it.
       choices: who.canEdit ? (stored.people ?? []).map(({ id, name, role }) => ({ id, name, role })) : [],
-      override: doc.overrides.at(-1) ?? null,
+      // Not what it covers: those keys hold certificate details.
+      override: lastOverride ? { by: lastOverride.by, at: lastOverride.at, reason: lastOverride.reason } : null,
       dropped: doc.dropped ?? [],
       // This work order's own gaps, whatever their asset. null when the list is too long to count.
       openGaps: stored.gaps.truncated ? null
@@ -397,8 +421,8 @@ export function createPackHandlers({
         if (!(await enabledIds(store)).has(project.id)) return { result: false, errorMessage: RELEASE_OFF };
         const found = await store.get('pack', String(event.issue.id));
         const doc = found?.body ?? emptyPack(event.issue.key);
-        const result = judge(String(event.issue.id), doc, await readStored(store), await readPages(true), now().toISOString());
-        const lines = result.blocks.map((b) => (b.rule === 'procedure' && b.id !== 'procedure:missing' ? PROCEDURE_CHANGED : b.text));
+        const result = await judgeStored(String(event.issue.id), doc);
+        const lines = result.blocks.map((b) => b.text);
         return result.ok ? { result: true } : { result: false, errorMessage: siteTimes([...new Set(lines)].join(' '), doc.details?.timeZone) };
       } catch (error) {
         console.error('Release validator failed', { name: error.name });
