@@ -11,7 +11,7 @@ import { ConflictError } from '../storage/documents.js';
 import { belongs, findRecord, keysOf, moveWindow } from '../workOrder.js';
 import { OFF, enabledIds, projectOf } from '../projects.js';
 import { createIssueAccess, createTurnOn, orOff } from './access.js';
-import { nameOrders, readStoredLinks } from './sharedOrders.js';
+import { nameOrders, readStoredLinks, stillLinked } from './sharedOrders.js';
 
 const UNCHECKED = 'Catena could not check this pack, so release is refused. Open the pack panel and try again.';
 const RELEASE_OFF = `${OFF} Release is refused until a Jira administrator turns it on.`;
@@ -285,12 +285,12 @@ export function createPackHandlers({
       };
       const sharedRead = async () => within(graphTimeout, readShared({ ...query, issueKey: who.issueKey, register: all }));
       const [result, others] = await Promise.all([linkedRead().catch(orFailed(failed)), sharedRead().catch(orFailed(failedShared))]);
-      // An empty list means nothing while the pack's own drawings could not be read from the graph.
-      const shared = !others.items.length && !others.error && result.error
-        ? { ...failedShared('The pack drawings could not be confirmed in the graph'), late: result.state === 'incomplete' } : others;
       const current = new Set(inPack.length ? expected : []);
-      const items = result.items.map((item) => ({ ...item, earlier: earlier.has(item?.externalId), inPack: current.has(item?.externalId) }));
-      return { ...result, items, writeError, shared };
+      // The graph can keep a link long after Catena took it away. Designs of other apps are not ours to judge.
+      const gone = new Set(all.filter((d) => !Object.hasOwn(doc.drawings, upper(d.number))).map(designId).filter((id) => !linked.includes(id)));
+      const items = result.items.filter((item) => !gone.has(item?.externalId))
+        .map((item) => ({ ...item, earlier: earlier.has(item?.externalId), inPack: current.has(item?.externalId) }));
+      return { ...result, state: result.state === 'found' && result.items.length && !items.length ? 'none' : result.state, items, writeError, shared: others };
     } catch (error) {
       return { ...orFailed(failed)(error), writeError, shared: failedShared('The graph read failed or timed out') };
     }
@@ -413,23 +413,34 @@ export function createPackHandlers({
       };
       const [{ shared: graph, ...result }, stored] = await Promise.all([
         fromGraph(who, context.cloudId, reading),
-        links().catch(orElse('Stored links not read', { byKey: new Map(), partial: false, error: 'The links Catena keeps could not be read' })),
+        links().catch(orElse('Stored links not read', { byKey: new Map(), read: new Set(), partial: false, error: 'The links Catena keeps could not be read' })),
       ]);
-      const name = async () => nameOrders({ client: api.asUser(), route, issueId: who.issueId, enabled: await enabledIds(store), graph, stored });
+      const inPack = await reading.then(({ doc }) => doc.drawings, () => ({}));
+      const rows = stillLinked(graph.items, stored, inPack);
+      // An empty list means nothing while the pack's own drawings could not be read from the graph.
+      const unconfirmed = !rows.length && !graph.error && result.error;
+      const graphError = unconfirmed ? 'The pack drawings could not be confirmed in the graph' : graph.error;
+      // A graph that is only late did answer, so the list is unfinished and not unread.
+      const late = unconfirmed && result.state === 'incomplete';
+      const name = async () => nameOrders({
+        client: api.asUser(), route, issueId: who.issueId, enabled: await enabledIds(store), graph: { items: rows }, stored,
+      });
       // Shorter than the graph's own limit: this comes after a write and a read, and all three must fit in one call.
       const named = await within(Math.min(graphTimeout, 5000), name())
         .catch(orElse('Other work orders not read', { items: [], finished: 0, partial: false, error: 'Jira could not be asked about the other work orders' }));
-      const errors = [graph.error, stored.error, named.error].filter(Boolean);
+      const errors = [graphError, stored.error, named.error].filter(Boolean);
       const { items, finished, partial } = named;
-      // A graph that is only late did answer, so the list is unfinished and not unread.
-      const unread = stored.error || named.error || (graph.error && !graph.late);
-      const nothing = partial || graph.late ? 'incomplete' : 'none';
+      const unread = stored.error || named.error || (graphError && !late);
+      const nothing = partial || late ? 'incomplete' : 'none';
       return {
         ...result,
         shared: {
           state: items.length ? 'found' : unread ? 'not-connected' : nothing,
-          source: [!graph.error && 'the Teamwork Graph', !stored.error && "Catena's own links"].filter(Boolean).join(' and '),
+          source: [!graphError && 'the Teamwork Graph', !stored.error && "Catena's own links"].filter(Boolean).join(' and '),
           at: now().toISOString(), items, finished, partial, errors,
+          // A swap keeps the link to the old revision, and a link that could not be looked up may be gone.
+          maybeOld: Boolean(items.length && (stored.error || stored.partial))
+            || items.some((o) => { const on = [...o.drawings, ...o.stored]; return !on.length || on.some((d) => d.superseded); }),
         },
       };
     },

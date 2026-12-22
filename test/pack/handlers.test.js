@@ -419,7 +419,7 @@ async function revisions({ connected = true, links = { C: ['WO-7'] }, ...extra }
 test('linked drawings and other work orders are read apart: one can fail alone, and none moves the verdict', async () => {
   const breaks = [() => new Promise(() => {}), async () => { throw new Error('no'); }, () => { throw new Error('no'); }];
   for (const broken of breaks) {
-    for (const [parts, linked, found] of [[{ read: broken, shared: inGraph('WO-2') }, 'not-connected', ['WO-2', 'WO-7']], [{ shared: broken }, 'found', ['WO-7']]]) {
+    for (const [parts, linked, found] of [[{ read: broken, shared: inGraph('WO-2'), links: { C: ['WO-7'], D: ['WO-2'] } }, 'not-connected', ['WO-2', 'WO-7']], [{ shared: broken }, 'found', ['WO-7']]]) {
       const s = await revisions(parts);
       s.jira.issues = [issue('2', 'WO-2'), issue('7', 'WO-7')];
       const before = (await s.open()).result;
@@ -476,7 +476,7 @@ test('this work order, finished work, spaces where Catena is off and what the pe
   const keys = ['WO-31', 'WO-7', 'WO-8', 'HIDDEN-1', 'MINE-1', 'OLD-2'];
   const off = issue('5', 'MINE-1');
   off.fields.project = OTHER;
-  for (const parts of [{ links: { C: keys } }, { links: {}, shared: inGraph(...keys) }]) {
+  for (const parts of [{ links: { C: keys } }, { links: { D: keys }, shared: inGraph(...keys) }]) {
     const s = await revisions(parts);
     s.jira.issues = [issue('10031', 'WO-31'), issue('7', 'WO-7'), issue('8', 'WO-8', 'done'), off, issue('9', 'NEW-2', 'new', { asked: 'OLD-2' })];
     const out = await s.shared();
@@ -484,6 +484,69 @@ test('this work order, finished work, spaces where Catena is off and what the pe
     assert.equal(out.finished, 1);
     assert.doesNotMatch(JSON.stringify(out), /HIDDEN|MINE/);
   }
+});
+
+test('a link the graph still has and Catena took away is not shown, unless Catena could not look', async () => {
+  // WO-4 is on a drawing this pack no longer has. WO-6 left Rev D. WO-2 is still on it.
+  const gone = { number: 'FP-900', revision: 'E', superseded: false };
+  const shared = async () => ({ items: [{ key: 'WO-4', drawings: [gone] }, { key: 'WO-6', drawings: [REV_D, gone] }, { key: 'WO-2', drawings: [REV_D] }], error: null });
+  const s = await revisions({ shared, links: { D: ['WO-2'] } });
+  s.jira.issues = [issue('2', 'WO-2'), issue('4', 'WO-4'), issue('6', 'WO-6')];
+  const out = await s.shared();
+  assert.deepEqual([out.items.map((i) => [i.key, i.drawings]), out.maybeOld], [[['WO-2', [REV_D]]], false]);
+
+  const { batchGet } = s.kvs;
+  s.kvs.batchGet = async (keys) => { if (keys.some(({ key }) => key.endsWith(designId(REV_C)))) throw new Error('no'); return batchGet(keys); };
+  const unread = await s.shared();
+  assert.deepEqual([unread.items.map((i) => [i.key, i.drawings]), unread.maybeOld, unread.errors.length], [[['WO-2', [REV_D]], ['WO-6', [REV_D]]], true, 1]);
+
+  // Only old rows, and the graph is late: that is not "none found".
+  const late = await revisions({ links: {}, shared: inGraph('WO-6'), read: async () => ({ state: 'incomplete', items: [], error: 'shows 1 of 2' }) });
+  assert.equal((await late.shared()).state, 'incomplete');
+});
+
+test('a link to an old revision says it may be from before a change', async () => {
+  for (const [links, old] of [[{ D: ['WO-7'] }, false], [{ C: ['WO-7'] }, true], [{ C: ['WO-7'], D: ['WO-7'] }, true]]) {
+    const s = await revisions({ links });
+    s.jira.issues = [issue('7', 'WO-7')];
+    assert.equal((await s.shared()).maybeOld, old);
+  }
+});
+
+test('after the work order moves to another asset, the old drawings are not listed and a design of another app is', async () => {
+  const graph = realGraph();
+  const s = await site(graph);
+  await s.assembled();
+  const read = () => s.handlers.graph({ context });
+  const ids = (out) => out.items.map((d) => d.externalId);
+  const had = ids(await read());
+  assert.equal(had.length, 3);
+  const { body, version } = await s.store.get('register', 'main');
+  const other = { ...body.drawings.find((d) => d.number === 'FP-105' && d.status === 'issued'), number: 'FP-900', assetKeys: ['CV-5'] };
+  await s.store.save('register', 'main', { ...body, drawings: [...body.drawings, other] }, version);
+  assert.ok(!(await s.change({ ...details, assetKey: 'CV-5' })).error);
+  // This graph keeps every link it was ever given, as the live one did.
+  const kept = Object.keys((await s.store.get('pack', '10031')).body.drawings);
+  assert.ok(kept.includes('FP-900') && !kept.includes('FP-201'));
+  // Until an editor opens the pack, Catena's own link stands too, so the drawing stays listed.
+  s.jira.permissions = ['BROWSE_PROJECTS'];
+  assert.ok(ids(await read()).includes(designId({ number: 'FP-201', revision: 'C' })));
+  s.jira.permissions = ['BROWSE_PROJECTS', 'EDIT_ISSUES'];
+  const out = await read();
+  assert.equal(out.state, 'found');
+  assert.ok(!ids(out).includes(designId({ number: 'FP-201', revision: 'C' })));
+  assert.deepEqual([ids(out).includes('figma-1'), ids(out).includes(designId(other))], [true, true]);
+
+  // A pack left without drawings, in a graph that holds only the old ones.
+  const bare = fakeGraph({ read: async () => ({ state: 'found', items: [{ externalId: designId({ number: 'FP-201', revision: 'C' }) }] }) });
+  bare.connector.linkedTo = async () => [];
+  const u = await site(bare);
+  await u.assembled();
+  assert.equal((await u.handlers.graph({ context })).items.length, 1, 'its number is in the pack');
+  const t = await site(bare);
+  await t.change({ ...details, assetKey: 'CV-404' });
+  const none = await t.handlers.graph({ context });
+  assert.deepEqual([none.state, none.items], ['none', []]);
 });
 
 test('one work order from both reads is one item, and each drawing is named once', async () => {

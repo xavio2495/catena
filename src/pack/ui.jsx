@@ -170,7 +170,7 @@ const Shared = ({ graph, again, timeZone }) => {
           {order.drawings.length || order.stored.length ? null : <Small>Linked to a drawing in this pack (Catena's own links)</Small>}
         </Stack>
       ))}
-      {items.length ? <Small>A link may be from before a change to that work order's pack.</Small> : null}
+      {shared?.maybeOld ? <Small>A link may be from before a change to that work order's pack.</Small> : null}
       {shared?.finished ? <Small>{`Finished work orders left out: ${shared.finished}`}</Small> : null}
       {shared?.partial ? <Text>There are too many links to look at all of them, so some work orders may be missing.</Text> : null}
       {errors.map((text) => <Text key={text}>{`Some work orders may be missing. ${text}.`}</Text>)}
