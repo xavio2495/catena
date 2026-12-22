@@ -202,7 +202,7 @@ test('only a key left out means the work order on screen, and bad input is refus
     assert.match((await s.ask({ workOrderKey })).error, /Give the key/);
   }
   for (const workOrderKey of ['the valve', 'WO31', '../WO-31', 'WO-31?expand=x', 31, { key: 'WO-31' }]) {
-    assert.match((await s.ask({ workOrderKey, context })).error, /^Give the key of a work order\.$/);
+    assert.match((await s.ask({ workOrderKey, context })).error, /^Give the key of the work order, or open/);
   }
   assert.equal((await s.ask({ workOrderKey: ' wo-31 ' })).workOrder, 'WO-31');
   assert.match((await s.rovo.getWorkPack(undefined, caller)).error, /Give the key/);

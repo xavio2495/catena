@@ -93,7 +93,7 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
     // Only a key left out means the work order on screen. A wrong one must not be answered with another work order.
     const onScreen = keyIn(payload.context?.jira?.issueKey);
     const key = blank(payload.workOrderKey) ? onScreen : keyIn(payload.workOrderKey);
-    if (!key) throw new UserError('Give the key of a work order.');
+    if (!key) throw new UserError('Give the key of the work order, or open the work order on its own page and ask again.');
     // A model may fill in a key nobody typed, so the answer says when it is not about the work order on screen.
     const elsewhere = onScreen && onScreen !== key ? `This is about ${key}. The work order on screen is ${onScreen}.` : null;
     const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}?fields=project`);

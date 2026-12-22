@@ -97,7 +97,7 @@ export async function readLinkedDesigns({ requestGraph, cloudId, issueId, expect
     console.error('Linked drawings missing from the graph', { expected: expected.length, matched, returned: items.length });
     return blocked(items.length && !matched
       ? `The graph returned ${items.length} design(s), but their ids did not match the ${expected.length} linked drawing(s)`
-      : `Expected ${expected.length} linked drawing(s), the graph returned ${matched} (scope off or not indexed yet)`);
+      : `The graph shows ${matched} of ${expected.length} linked drawings. After a change it can take a minute; if it stays, Catena may lack a graph permission`);
   }
   return answer(items.length ? 'found' : 'none', items);
 }

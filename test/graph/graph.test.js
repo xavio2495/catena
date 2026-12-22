@@ -148,7 +148,7 @@ test('source states fail closed', async () => {
 test('a design of another app never stands in for a drawing, and ids that do not match are never a pass', async () => {
   const lost = await read(edges([node('a'), node('figma')]), ['a', 'b']);
   assert.equal(lost.state, 'not-connected');
-  assert.match(lost.error, /Expected 2 .* returned 1/);
+  assert.match(lost.error, /shows 1 of 2 linked/);
   // The graph may give ids in a form nobody has seen yet, or leave them out.
   for (const list of [[node('ari:x/a'), node('ari:x/b')], [node('A'), node(undefined)], [{ node: null }, { node: {} }]]) {
     const out = await read(edges(list), ['a', 'b']);

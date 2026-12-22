@@ -80,7 +80,7 @@ function check(snapshot, pack, now) {
   for (const [link, kind] of [['drawings', 'drawing'], ['procedure', 'procedure']]) {
     const min = pack.documents.find((d) => d.kind === kind)?.min ?? 0;
     if (state[link] !== 'not-connected' && items[link].length < min) {
-      block(link, 'missing', `The pack needs ${min} ${kind}(s) and ${items[link].length} were found.`, [min, items[link].length]);
+      block(link, 'missing', `The pack needs ${min} ${kind}, found ${items[link].length}.`, [min, items[link].length]);
     }
   }
 
@@ -110,7 +110,7 @@ function check(snapshot, pack, now) {
   if (state.people !== 'not-connected') {
     for (const r of pack.roles) {
       const n = items.people.filter((p) => p.role === r.role).length;
-      if (n < (r.min ?? 0)) block('people', `role-${r.role}`, `The pack needs ${r.min} ${words(r.role)}(s) and ${n} are named.`, [r.min, n]);
+      if (n < (r.min ?? 0)) block('people', `role-${r.role}`, `The pack needs ${r.min} ${words(r.role)}, named ${n}.`, [r.min, n]);
     }
   }
   if (items.people.length && !Array.isArray(snapshot.certificateRegister)) {

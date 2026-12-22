@@ -626,7 +626,7 @@ test('a link to a missing page can be dropped, only when it is certainly missing
 
   s.jira.pages = () => [];
   const bare = await drop();
-  assert.match(texts(bare), /needs 1 procedure\(s\) and 0 were found/);
+  assert.match(texts(bare), /needs 1 procedure, found 0/);
   assert.equal((await s.release()).result, false);
   assert.deepEqual(bare.dropped, [{ kind: 'procedure', id: '77', by: 'priya', at: '2026-12-22T08:30:00.000Z', label: 'Sprinkler impairment procedure, version 4' }]);
   s.jira.pages = () => [other];
@@ -653,7 +653,7 @@ test('a drawing with no issued revision can be dropped, and a later issue blocks
   assert.ok((await s.open()).drawings.some((d) => d.number === 'FP-201' && d.revision === 'D'));
   await withdraw('FP-201', 'FP-105');
   await drop('FP-201');
-  assert.match(texts(await drop('FP-105')), /needs 1 drawing\(s\) and 0 were found/);
+  assert.match(texts(await drop('FP-105')), /needs 1 drawing, found 0/);
 });
 
 test('two people opening a pack at once both get it, and an edit is never retried', async () => {
