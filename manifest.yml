@@ -17,7 +17,7 @@ modules:
   jira:issuePanel:
     - key: catena-pack
       title: Catena work pack
-      icon: https://developer.atlassian.com/favicon.ico
+      icon: resource:icons;catena.svg
       resource: pack-ui
       render: native
       resolver:
@@ -25,6 +25,7 @@ modules:
   jira:projectPage:
     - key: catena-desk
       title: Catena desk
+      icon: resource:icons;catena.svg
       resource: desk-ui
       render: native
       resolver:
@@ -32,6 +33,7 @@ modules:
   jira:adminPage:
     - key: catena-admin
       title: Catena setup
+      icon: resource:icons;catena.svg
       resource: admin-ui
       render: native
       resolver:
@@ -54,6 +56,7 @@ modules:
   rovo:agent:
     - key: catena-assistant
       name: Catena assistant
+      icon: resource:icons;catena.svg
       description: Answers questions about work packs, drawing revisions and open gaps in Catena. It only reads; it cannot release, approve or change anything.
       prompt: |
         You help people look up what Catena knows about work orders on physical assets: work packs, drawing revisions, open gaps and as-built updates owed. You only look things up. You cannot release, approve, close or change anything.
@@ -203,6 +206,8 @@ resources:
     path: src/pack/ui.jsx
   - key: admin-ui
     path: src/admin/ui.jsx
+  - key: icons
+    path: static/icons
 permissions:
   scopes:
     - read:object:jira
