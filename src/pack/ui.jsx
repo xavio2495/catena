@@ -120,7 +120,10 @@ const useGraph = (data) => {
     let current = true;
     setGraph(null);
     invoke('graph')
-      .catch(() => ({ state: 'not-connected', items: [], error: 'The graph could not be read.' }))
+      .catch(() => {
+        const failed = { state: 'not-connected', items: [], error: 'The graph could not be read.' };
+        return { ...failed, shared: failed };
+      })
       .then((reply) => { if (current) setGraph(reply); });
     return () => { current = false; };
   }, [linked, reads]);
@@ -151,6 +154,26 @@ const Graph = ({ graph, again, timeZone }) => (
   </Linked>
 );
 
+// A link in the graph stays after a drawing is swapped, so this says "linked to", never "uses".
+const Shared = ({ graph, again, timeZone }) => {
+  const shared = graph?.shared;
+  const line = (d) => `${d.number} Rev ${d.revision}${d.superseded ? ', superseded' : ''}`;
+  return (
+    <Linked title="Also on these drawings" state={shared?.state ?? 'reading'} source={shared} timeZone={timeZone} note="work orders you can see">
+      {(shared?.items ?? []).map((order) => (
+        <Stack key={order.key}>
+          <Link href={`/browse/${order.key}`} openNewTab>{[order.key, order.summary].filter(Boolean).join(' ')}</Link>
+          <Small>{`Linked to ${order.drawings.map(line).join('; ')}`}</Small>
+        </Stack>
+      ))}
+      {shared?.items.some((order) => order.drawings.some((d) => d.superseded)) ? <Small>A link to a superseded revision may be from before a swap.</Small> : null}
+      {shared?.finished ? <Small>{`Finished work orders left out: ${shared.finished}`}</Small> : null}
+      {shared?.error && graph.connected !== false ? <Text>{shared.error}</Text> : null}
+      {shared?.error && graph.connected !== false && graph.state === 'found' ? <Inline><Button spacing="compact" onClick={again}>Read again</Button></Inline> : null}
+    </Linked>
+  );
+};
+
 const PackTab = ({ data, closed, graph, again, run, busy, time, problem }) => {
   const timeZone = data.details.timeZone;
   const from = (link) => {
@@ -177,6 +200,7 @@ const PackTab = ({ data, closed, graph, again, run, busy, time, problem }) => {
         {data.people.map((p) => <Text key={p.id}>{`${p.name}, ${labelOf(p.role)}`}</Text>)}
       </Linked>
       <Graph graph={graph} again={again} timeZone={timeZone} />
+      <Shared graph={graph} again={again} timeZone={timeZone} />
       {data.override || data.dropped.length || data.assembledAt ? (
         <Reveal label="History" closeLabel="Hide history">
           <Stack space="space.100">

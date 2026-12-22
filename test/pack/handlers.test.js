@@ -216,7 +216,9 @@ test('bad details are refused with a message', async () => {
   }
 });
 
-function fakeGraph({ link = async () => ({ ok: true }), read = async ({ expected }) => ({ state: 'found', items: [], expected }) } = {}) {
+const noOthers = async () => ({ state: 'none', items: [], finished: 0 });
+
+function fakeGraph({ link = async () => ({ ok: true }), read = async ({ expected }) => ({ state: 'found', items: [], expected }), shared = noOthers } = {}) {
   const linked = [];
   return {
     linked,
@@ -227,6 +229,7 @@ function fakeGraph({ link = async () => ({ ok: true }), read = async ({ expected
       link: async (drawings) => { linked.push(...drawings); return link(); },
     },
     readGraph: read,
+    readShared: shared,
     graphTimeout: 20,
   };
 }
@@ -238,7 +241,7 @@ test('leak test: the graph gets drawings and work order keys, never people, cert
     kvs: memoryKvs(), graph: { setObjects: async (r) => (writes.push(r), { success: true }) },
     register: async () => (await store.get('register', 'main')).body.drawings,
   });
-  const s = await site({ connector, readGraph: async () => ({ state: 'found', items: [] }) });
+  const s = await site({ connector, readGraph: async () => ({ state: 'found', items: [] }), readShared: noOthers });
   store = s.store;
   // Fields nobody asked for, on every drawing in the register and on a person.
   const { body, version } = await store.get('register', 'main');
@@ -291,7 +294,7 @@ function realGraph() {
   const nodes = () => [{ externalId: 'figma-1', displayName: 'A Figma file' },
     ...[...objects.values()].filter((o) => !lost.has(o.id)).map((o) => ({ externalId: o.id, displayName: o.displayName }))];
   const requestGraph = async () => ({ ok: true, json: async () => ({ data: { jiraWorkItemLinkedExternalDesigns: { edges: nodes().map((node) => ({ node })) } } }) });
-  return { connector, writes, lost, readGraph: (query) => readLinkedDesigns({ requestGraph, ...query }) };
+  return { connector, writes, lost, readShared: noOthers, readGraph: (query) => readLinkedDesigns({ requestGraph, ...query }) };
 }
 
 test('a lost drawing is written again, although a design of another app makes up the number', async () => {
@@ -341,6 +344,37 @@ test('a failed or slow graph shows its state and leaves the verdict alone', asyn
     assert.ok(broken.link ? out.writeError : out.state === 'not-connected');
     assert.equal((await s.open()).result.verdict, before);
   }
+});
+
+test('linked drawings and other work orders are read apart: one can fail alone, and neither moves the verdict', async () => {
+  const items = [{ key: 'WO-2', summary: 'Valve', drawings: [] }];
+  const others = async () => ({ state: 'found', items, finished: 0 });
+  const breaks = [() => new Promise(() => {}), async () => { throw new Error('no'); }, () => { throw new Error('no'); }];
+  for (const broken of breaks) {
+    for (const [parts, linked, shared] of [[{ read: broken, shared: others }, 'not-connected', 'found'], [{ shared: broken }, 'found', 'not-connected']]) {
+      const s = await site(fakeGraph(parts));
+      const before = (await s.assembled()).result;
+      const out = await s.handlers.graph({ context });
+      assert.deepEqual([out.state, out.shared.state], [linked, shared]);
+      if (shared === 'found') assert.deepEqual(out.shared.items, items);
+      else assert.ok(out.shared.error);
+      assert.deepEqual((await s.open()).result, before);
+      assert.deepEqual(await s.release(), { result: true });
+    }
+  }
+});
+
+test('no other work orders is only said when the pack drawings were confirmed in the graph', async () => {
+  const lost = async () => ({ state: 'not-connected', items: [], error: 'not indexed' });
+  const s = await site(fakeGraph({ read: lost }));
+  await s.assembled();
+  const { shared } = await s.handlers.graph({ context });
+  assert.deepEqual([shared.state, /may be missing/.test(shared.error)], ['not-connected', true]);
+  const off = fakeGraph();
+  off.connector.status = async () => null;
+  const t = await site(off);
+  await t.assembled();
+  assert.equal((await t.handlers.graph({ context })).shared.state, 'not-connected');
 });
 
 test('a missing Confluence space and refused access block release with different reasons', async () => {
