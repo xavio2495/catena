@@ -17,6 +17,12 @@ export function createConnector({ kvs, graph, register, clearing = async () => f
   const status = async () => (await kvs.get(CONNECTION)) ?? null;
   const linkedTo = async (issueKey) => (await kvs.get(issueKeyOf(issueKey))) ?? [];
 
+  // The keys of the work orders linked to each drawing id, as Catena stored them. Works without a connection.
+  const linksOf = async (ids) => {
+    const links = await readAll(ids.map(linksKey));
+    return new Map(ids.map((id) => [id, links.get(linksKey(id)) ?? []]));
+  };
+
   // While the demo is being cleared, nothing may put its drawings back.
   const CLEARING = { ok: false, error: 'Demo data is being cleared, so demo drawings are not written to the graph' };
   const refused = async (drawings) => drawings.some((d) => demoId(d.url)) && await clearing();
@@ -161,5 +167,5 @@ export function createConnector({ kvs, graph, register, clearing = async () => f
     return result.ok ? { success: true } : { success: false, message: result.error };
   }
 
-  return { status, linkedTo, publish, publishRegister, link, writeAgain, remove, onConnectionChange };
+  return { status, linkedTo, linksOf, publish, publishRegister, link, writeAgain, remove, onConnectionChange };
 }
