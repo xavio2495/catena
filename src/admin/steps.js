@@ -15,14 +15,14 @@ export const finished = (steps) => STEPS.filter(({ id }) => (steps[id] ?? 'todo'
 
 const MOST_KEYS = 20;
 
-// Who is still on a revision that was just superseded, one line for each: { text, keys }. It always says something.
+// Who is still on a replaced revision, one line for each: { text, keys }. It always says something.
 export function stillLines({ groups, partial, failed }) {
-  if (failed) return [{ text: 'Catena could not check which work orders are still on an old revision.', keys: [] }];
+  if (failed) return [{ text: 'Catena could not check which work orders are still on an old revision of these drawings.', keys: [] }];
   const lines = groups.map(({ number, revision, keys }) => ({
     text: `Still on ${number} Rev ${revision}:`, keys: keys.slice(0, MOST_KEYS), more: Math.max(0, keys.length - MOST_KEYS),
   }));
   if (partial) lines.push({ text: 'There are too many work orders to check them all, so some may be missing.', keys: [] });
-  return lines.length ? lines : [{ text: 'No open work order you can see is still on an old revision.', keys: [] }];
+  return lines.length ? lines : [{ text: 'No open work order you can see is still on an old revision of these drawings.', keys: [] }];
 }
 
 const MOST = 100;

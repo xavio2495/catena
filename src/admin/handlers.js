@@ -16,11 +16,11 @@ export function createAdmin({
   const drawings = async () => (await store.get('register', 'main'))?.body.drawings ?? [];
 
   async function load(csv) {
-    const result = await loadRegister(store, csv, today());
+    const { replaced, ...result } = await loadRegister(store, csv, today());
     if (result.errors.length) return result;
     // The register is saved at this point: a graph failure is reported separately and can be retried.
     const [published, still] = await Promise.all([
-      connector.publishRegister(), result.superseded.length ? readStillOn(result.superseded) : null,
+      connector.publishRegister(), replaced.length ? readStillOn(replaced) : null,
     ]);
     return { ...result, published, still };
   }

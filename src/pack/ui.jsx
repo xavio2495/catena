@@ -321,6 +321,7 @@ const App = () => {
     run('load');
     again();
     assets.again();
+    if (review.data) review.run('reviewLoad');
   };
   const lines = { time, busy, fix, canEdit: data.canEdit };
   return (

@@ -8,7 +8,7 @@ import { stillLines } from '../../src/admin/steps.js';
 import { OTHER, PROJECT, enable } from '../project.js';
 import { createAdmin } from '../../src/admin/handlers.js';
 import { findAsset } from '../../src/assets/index.js';
-import { DEMO_REV_D } from '../../src/demo/register.js';
+import { DEMO_REV_D, demoRevE } from '../../src/demo/register.js';
 import { createConnector } from '../../src/graph/connector.js';
 import { createStore } from '../../src/storage/documents.js';
 import { sqliteSql } from '../storage/sqlite.js';
@@ -202,14 +202,26 @@ test('clearing is refused outside demo mode, and nothing is loaded while it runs
   await assert.rejects(setup({ demoMode: true, clearedMeanwhile: true }).admin.loadDemo(), /while it was being loaded/);
 });
 
-test('a load names the revisions it superseded once, and only when there are any', async () => {
+test('a load asks about every replaced revision of its drawings, and only when there are any', async () => {
   const asked = [];
   const answer = { groups: [], partial: false, failed: false };
-  const { admin } = setup({ readStillOn: async (superseded) => (asked.push(superseded), answer) });
+  const readStill = async (replaced) => (asked.push(replaced.map((d) => `${d.number} ${d.revision}`)), answer);
+  const { admin } = setup({ readStillOn: readStill });
   assert.equal((await admin.loadDemo()).still, null);
-  assert.equal((await admin.upload(DEMO_REV_D)).still, answer);
-  assert.equal((await admin.upload(DEMO_REV_D)).still, null);
-  assert.deepEqual(asked, [[{ number: 'FP-201', revision: 'C', by: 'D' }]]);
+  const first = await admin.upload(DEMO_REV_D);
+  assert.deepEqual([first.still, 'replaced' in first], [answer, false]);
+  assert.equal((await admin.upload(DEMO_REV_D)).still, answer, 'loading the same file again answers again');
+  await admin.upload(demoRevE(new Date().toISOString().slice(0, 10)));
+  assert.deepEqual(asked, [['FP-201 C'], ['FP-201 C'], ['FP-201 C', 'FP-201 D']], 'Rev C counts after Rev E too');
+
+  // A file that itself says which revision was replaced.
+  const [head] = DEMO_REV_D.split('\n');
+  const other = setup({ readStillOn: readStill });
+  asked.length = 0;
+  const own = await other.admin.upload([head, 'P-1,Plan,C,superseded,2025-01-01,https://x.test/c,CV-3', 'p-1,Plan,D,issued,2025-02-01,https://x.test/d,CV-3', 'P-2,Plan,A,issued,2025-02-01,https://x.test/a,CV-3'].join('\n'));
+  assert.deepEqual([own.errors, own.superseded, own.still, asked], [[], [], answer, [['P-1 C']]]);
+  await other.admin.upload([head, 'P-2,Plan,B,issued,2025-03-01,https://x.test/b,CV-3'].join('\n'));
+  assert.deepEqual(asked[1], ['P-2 A'], 'drawings that are not in the file are left out');
 });
 
 async function onOldRevision({ status = 200, truncated = false, packs = {} } = {}) {
@@ -229,8 +241,8 @@ async function onOldRevision({ status = 200, truncated = false, packs = {} } = {
     return { ok: status === 200, status, json: async () => ({ issues: jira.filter((i) => ids.includes(i.id)) }) };
   } };
   const list = async (kind) => ({ ...await store.list(kind), ...(truncated && { truncated }) });
-  const superseded = [{ number: 'FP-201', revision: 'C', by: 'D' }, { number: 'FP-9', revision: 'A', by: 'B' }];
-  const still = await readStillOn({ client, route: String.raw, store: { ...store, list }, superseded });
+  const replaced = [{ number: 'FP-201', revision: 'C' }, { number: 'FP-9', revision: 'A' }];
+  const still = await readStillOn({ client, route: String.raw, store: { ...store, list }, replaced });
   return { still, asked, said: stillLines(still).map(({ text, keys }) => [text, ...keys].join(' ')) };
 }
 
@@ -245,7 +257,7 @@ test('work orders still on the old revision: only open ones this person sees, wh
 
 test('work orders still on the old revision: none, cut short and failed each say so', async () => {
   const { said } = await onOldRevision({ packs: { 1: { 'FP-201': 'D' } } });
-  assert.deepEqual(said, ['No open work order you can see is still on an old revision.'], 'the others are hidden, finished or off');
+  assert.deepEqual(said, ['No open work order you can see is still on an old revision of these drawings.'], 'the others are hidden, finished or off');
   const cut = await onOldRevision({ truncated: true });
   assert.deepEqual([cut.said.length, cut.said[0]], [2, 'Still on FP-201 Rev C: WO-1']);
   assert.match(cut.said[1], /some may be missing/);

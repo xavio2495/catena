@@ -31,5 +31,9 @@ export async function loadRegister(store, text, today) {
     await store.save('update', update.id, after[i], update.version);
     closed.push({ id: update.id, title: after[i].title, by: after[i].closedBy });
   }
-  return { loaded: parsed.drawings.length, superseded, closed, errors: [] };
+  // Every replaced revision of the drawings in this file, also one that was replaced earlier or came in as superseded.
+  const numbers = new Set(parsed.drawings.map((d) => d.number.toUpperCase()));
+  const replaced = drawings.filter((d) => d.status === 'superseded' && numbers.has(d.number.toUpperCase()))
+    .map(({ number, revision }) => ({ number, revision }));
+  return { loaded: parsed.drawings.length, superseded, replaced, closed, errors: [] };
 }

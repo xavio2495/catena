@@ -31,7 +31,7 @@ export const clearDemoData = (event) => (demoMode ? clearJob.run(event) : undefi
 
 const admin = createAdmin({
   store, connector, setupState: createSetupState({ kvs }), siteUrl, readServiceProject, demoMode, clearJob, clearPreview, setUpDatabase: enqueueMigration, now: clock.now,
-  readStillOn: (superseded) => readStillOn({ client: api.asUser(), route, store, superseded }),
+  readStillOn: (replaced) => readStillOn({ client: api.asUser(), route, store, replaced }),
   readPages: () => readProcedure({ api, route, asApp: false, match }),
 });
 const people = createPeople({ store, pack: fireImpairment, now: clock.now });

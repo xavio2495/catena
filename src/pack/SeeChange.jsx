@@ -18,7 +18,7 @@ const Sheet = ({ number, revision, issuedDate, url, children }) => {
     <Box xcss={half}>
       <Stack space="space.100">
         <Row><Heading as="h2" size="small">{`Rev ${revision}`}</Heading>{children}</Row>
-        <Small>{[issuedDate ? `Issued ${issuedDate}` : 'No issue date in the register', isDemo ? 'demo drawing, not for use' : null].filter(Boolean).join(', ')}</Small>
+        <Small>{issuedDate ? `Issued ${issuedDate}` : 'No issue date in the register'}</Small>
         {body}
       </Stack>
     </Box>
