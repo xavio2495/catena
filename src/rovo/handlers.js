@@ -1,5 +1,5 @@
-// What the Rovo agent may read. It answers with the panel's and the desk's own results, as the person asking, and
-// saves nothing. Inputs come from a language model, so each is checked as if a stranger had typed it.
+// What the Rovo agent may read, and the few changes in changes.js. It answers with the panel's and the desk's own
+// results, as the person asking. The reads get a store that cannot save. Inputs come from a language model, so each is checked as if a stranger had typed it.
 import { isAssetKey } from '../assets/index.js';
 import { demoId } from '../demo/register.js';
 import { createDeskHandlers } from '../desk/handlers.js';
@@ -8,6 +8,7 @@ import { UserError, needsConsent, safely } from '../errors.js';
 import { REFUSED } from '../pack/access.js';
 import { OLDER_CHECK, chainOf, closedOf } from '../pack/chain.js';
 import { createPackHandlers } from '../pack/handlers.js';
+import { nameOrders } from '../pack/sharedOrders.js';
 import { issuedFor } from '../pack/sources.js';
 import { OFF, enabledIds } from '../projects.js';
 import { HIDDEN_PROBLEM } from '../rules/certificates.js';
@@ -15,6 +16,7 @@ import { labelOf } from '../rules/label.js';
 import { STATE_LABEL } from '../rules/release.js';
 import { siteTimes } from '../rules/time.js';
 import { remember } from '../storage/remember.js';
+import { createChanges } from './changes.js';
 
 const NOT_FOUND = 'No work order with this key was found, or you cannot see it.';
 const NO_SPACE = 'No space was found that you can see and where Catena is on.';
@@ -67,7 +69,7 @@ function openItems(desk, wanted) {
   };
 }
 
-export function createRovoHandlers({ api, route, store, pack, demoMode, now = () => new Date(), demoStatus = () => null }) {
+export function createRovoHandlers({ api, route, store, pack, demoMode, now = () => new Date(), demoStatus = () => null, checkEvidence }) {
   const clockNote = () => {
     const time = demoStatus()?.demoTime;
     return time ? `Demo mode: the clock is simulated and stands at ${time}.` : null;
@@ -89,7 +91,8 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
     return ((await res.json()).projects ?? []).map((p) => ({ id: String(p.id), key: p.key })).filter((p) => on.has(p.id));
   }
 
-  async function getWorkPack(payload, accountId) {
+  // The work order asked about, as this person sees it in Jira.
+  async function orderIn(payload) {
     // Only a key left out means the work order on screen. A wrong one must not be answered with another work order.
     const onScreen = keyIn(payload.context?.jira?.issueKey);
     const key = blank(payload.workOrderKey) ? onScreen : keyIn(payload.workOrderKey);
@@ -99,10 +102,17 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
     const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}?fields=project`);
     if ([400, 401, 403, 404].includes(res.status)) throw new UserError([NOT_FOUND, elsewhere && `The work order on screen is ${onScreen}.`].filter(Boolean).join(' '));
     if (!res.ok) throw new UserError(`Jira could not read the work order just now (status ${res.status}).`);
-    const issue = await res.json();
+    const { id, key: current, fields } = await res.json();
+    return { issue: { id: String(id), key: current }, projectId: String(fields?.project?.id), elsewhere };
+  }
+
+  const loadPack = (db, context) => createPackHandlers({ api, route, store: db, pack, demoMode, now, demoStatus, readOnly: true }).load({ context });
+
+  const getWorkPack = async (payload, accountId) => workPack(await orderIn(payload), accountId);
+
+  async function workPack({ issue, projectId, elsewhere }, accountId) {
     const db = readOnly(store);
-    const data = await createPackHandlers({ api, route, store: db, pack, demoMode, now, demoStatus, readOnly: true })
-      .load({ context: { accountId, extension: { issue: { id: String(issue.id), key: issue.key } } } });
+    const data = await loadPack(db, { accountId, extension: { issue } });
     if (data.off) return { workOrder: issue.key, error: OFF };
     const checkedAt = siteTimes(now().toISOString(), data.details?.timeZone);
     if (!data.details) {
@@ -113,7 +123,7 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
     const result = withoutCertificates(data.result);
     const chain = chainOf({ ...data, result });
     const closed = data.evidence === 'accepted' ? closedOf(data, timeZone) : null;
-    const open = await deskOf(db, accountId, String(issue.fields?.project?.id)).then((desk) => {
+    const open = await deskOf(db, accountId, projectId).then((desk) => {
       if (desk.off) throw new Error('off');
       return openItems(desk, (row) => row.workOrderKey === issue.key);
     }).catch((error) => {
@@ -179,6 +189,39 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
     return { state: rows.length ? 'found' : 'none found', source, asOf: register.loadedOn ?? null, ...cut(rows) };
   }
 
+  // Open means not finished in Jira. Only what the pack itself holds counts, so a link left in the graph does not.
+  async function findAffectedWorkOrders(payload) {
+    const { drawingNumber } = payload;
+    if (!(typeof drawingNumber === 'string' && NUMBER.test(drawingNumber) && !blank(drawingNumber))) throw new UserError('Give the drawing number, for example FP-201.');
+    const db = readOnly(store);
+    if (!(await spaces(db)).length) throw new UserError(NO_SPACE);
+    const number = upper(drawingNumber);
+    const base = { drawing: number, source: 'Catena work packs and Jira', checkedAt: siteTimes(now().toISOString()) };
+    try {
+      const [packs, enabled, register] = await Promise.all([db.list('pack'), enabledIds(db), db.get('register', 'main')]);
+      const byKey = new Map(packs.items.filter((p) => Object.hasOwn(p.body.drawings ?? {}, number))
+        .map((p) => [p.id, [{ number, revision: p.body.drawings[number] }]]));
+      const { items, finished, partial } = await nameOrders({ client: api.asUser(), route, enabled, graph: { items: [] }, stored: { byKey, partial: packs.truncated } });
+      const all = register?.body.drawings;
+      const current = Array.isArray(all) ? issuedFor(all).get(number)?.revision ?? null : null;
+      const rows = items.map(({ key, stored: [held] }) => ({
+        workOrder: key, revisionHeld: held.revision, currentRevision: current, isCurrent: current === null ? null : upper(held.revision) === upper(current),
+      }));
+      const notes = [
+        partial && 'There are too many work orders to look at all of them, so some may be missing.',
+        !Array.isArray(all) ? 'The drawing register could not be read, so the current revision is not known.'
+          : !all.some((d) => upper(d.number) === number) ? 'The register has no drawing with this number.'
+            : current === null && 'The register has no issued revision of this drawing.',
+        finished > 0 && `Left out because they are finished in Jira: ${finished}.`,
+      ].filter(Boolean).join(' ');
+      return { ...base, state: rows.length ? 'found' : partial ? 'incomplete' : 'none found', currentRevision: current, ...cut(rows, notes) };
+    } catch (error) {
+      if (needsConsent(error)) throw error;
+      console.error('Affected work orders not read', { name: error.name });
+      return { ...base, state: 'not connected', currentRevision: null, total: null, items: [], note: 'The work orders could not be read just now. This does not mean that there are none.' };
+    }
+  }
+
   async function listOpenItems(payload, accountId) {
     const { projectKey } = payload;
     if (!blank(projectKey) && !(typeof projectKey === 'string' && PROJECT_KEY.test(upper(projectKey)))) throw new UserError('That is not a valid project key. An example is WO.');
@@ -195,6 +238,26 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
       checkedAt: siteTimes(desk.at),
     };
   }
+
+  const changes = createChanges({ api, route, pack, demoMode, now, checkEvidence });
+
+  // Only these get the store that can save.
+  const changing = (name) => async (payload, accountId) => {
+    const order = await orderIn(payload);
+    const { issue, elsewhere } = order;
+    const db = remember(store);
+    const context = { accountId, extension: { issue } };
+    const data = await loadPack(readOnly(db), context);
+    if (data.off) return { workOrder: issue.key, changed: false, error: OFF };
+    const answer = await changes[name](payload, { db, readOnly, data, context, issue });
+    const note = [elsewhere, clockNote()].filter(Boolean).join(' ') || null;
+    if (!answer.changed) return { workOrder: issue.key, ...answer, note };
+    const after = await workPack(order, accountId).catch((error) => {
+      console.error('Work pack not read after a change', { name: error.name });
+      return { error: 'The change was saved, but the work pack could not be read afterwards. Ask for it again.' };
+    });
+    return { workOrder: issue.key, ...answer, note, workPack: after };
+  };
 
   // The agent gets a refusal as an answer it can repeat. Only a consent request may leave as an error.
   const action = (name, run) => async (payload, context) => {
@@ -215,5 +278,7 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
     getWorkPack: action('getWorkPack', getWorkPack),
     findDrawings: action('findDrawings', findDrawings),
     listOpenItems: action('listOpenItems', listOpenItems),
+    findAffectedWorkOrders: action('findAffectedWorkOrders', findAffectedWorkOrders),
+    ...Object.fromEntries(Object.keys(changes).map((name) => [name, action(name, changing(name))])),
   };
 }
