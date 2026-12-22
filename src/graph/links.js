@@ -18,8 +18,10 @@ query CatenaLinkedDesigns($id: ID!, $after: String) {
 
 const MAX_PAGES = 20;
 
+// expected holds the drawing ids as they were sent to the graph.
 // Source states match the rule engine: found, none, not-connected. A missing scope returns an empty
-// result rather than an error, so fewer items than were linked is never a pass.
+// result rather than an error, and designs of other apps are in the same list. So it only passes when every
+// expected drawing id came back.
 export async function readLinkedDesigns({ requestGraph, cloudId, issueId, expected, now = new Date() }) {
   const answer = (state, items, extra) => ({ state, source: 'Catena register', at: now.toISOString(), items, ...extra });
   const blocked = (error, items = [], raw) => answer('not-connected', items, { error, raw });
@@ -43,8 +45,13 @@ export async function readLinkedDesigns({ requestGraph, cloudId, issueId, expect
     if (body?.errors?.length || !Array.isArray(result?.edges)) return blocked('Graph returned an error', items, body);
     items.push(...result.edges.map((edge) => edge.node));
     if (!result.pageInfo?.hasNextPage) {
-      if (items.length < expected) {
-        return blocked(`Expected ${expected} linked drawing(s), the graph returned ${items.length} (scope off or not indexed yet)`, items, body);
+      const returned = new Set(items.map((item) => item?.externalId));
+      const matched = expected.filter((id) => returned.has(id)).length;
+      if (matched < expected.length) {
+        console.error('Linked drawings missing from the graph', { expected: expected.length, matched, returned: items.length });
+        return blocked(items.length && !matched
+          ? `The graph returned ${items.length} design(s), but their ids did not match the ${expected.length} linked drawing(s)`
+          : `Expected ${expected.length} linked drawing(s), the graph returned ${matched} (scope off or not indexed yet)`, items, body);
       }
       return answer(items.length ? 'found' : 'none', items, { raw: body });
     }

@@ -41,7 +41,7 @@ define('link', { issueKey: isIssueKey, number: sampleNumber }, async ({ issueKey
 
 define('read', { issueKey: isIssueKey }, async ({ issueKey }, context) => {
   const issue = await readIssue(issueKey);
-  const expected = (await connector.linkedTo(issueKey)).length;
+  const expected = await connector.linkedTo(issueKey);
   return readLinkedDesigns({ requestGraph, cloudId: context.cloudId, issueId: issue.id, expected });
 });
 
