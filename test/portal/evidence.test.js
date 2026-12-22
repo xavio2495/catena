@@ -100,6 +100,45 @@ test('a stuck check can be sent again, and a failing check says so', async () =>
   assert.equal(view, null, 'still inside the 15 minutes of the earlier send');
 });
 
+test('a submission that could not be queued is put back, so it can be sent again at once', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  await w.call('printTag', 'ana', 'ABC-1');
+  const one = { items: [{ itemId: 'drain-pressure', value: '62', unit: 'psi' }] };
+  const { push } = w.queue;
+  const before = (await w.store.get('evidence', 'ABC-1')).body;
+  w.drafts.set('draft:ABC-1:ana', { attest: { text: 'typed' } });
+  w.queue.push = async () => { throw new Error('queue down'); };
+  await assert.rejects(w.call('submit', 'ana', 'ABC-1', one), /queue down/);
+  assert.deepEqual((await w.store.get('evidence', 'ABC-1')).body, before);
+  assert.equal(w.drafts.size, 1, 'what was typed is kept');
+
+  // Something saved in between stays, and the first error is still the one reported.
+  w.queue.push = async () => {
+    const { body, version } = await w.store.get('evidence', 'ABC-1');
+    await w.store.save('evidence', 'ABC-1', { ...body, timeZone: 'Europe/Paris' }, version);
+    throw new Error('queue down');
+  };
+  await assert.rejects(w.call('submit', 'ana', 'ABC-1', one), /queue down/);
+  const kept = await w.store.get('evidence', 'ABC-1');
+  assert.deepEqual([kept.body.timeZone, kept.body.status], ['Europe/Paris', 'checking']);
+
+  await w.store.save('evidence', 'ABC-1', before, kept.version);
+  w.queue.push = push;
+  await w.call('submit', 'ana', 'ABC-1', one);
+  assert.deepEqual(w.queued, ['ABC-1']);
+});
+
+test('an older record keeps the asset name and limit it was opened with', async () => {
+  const w = await world();
+  await w.open('ABC-1', 'ana');
+  assert.equal((await w.call('load', 'ana', 'ABC-1')).limit.text, null);
+  const { body, version } = await w.store.get('evidence', 'ABC-1');
+  await w.store.save('evidence', 'ABC-1', { ...body, assetName: 'Old valve', limitText: 'Until Friday' }, version);
+  const view = await w.call('load', 'ana', 'ABC-1');
+  assert.deepEqual([view.assetName, view.limit.text], ['Old valve', 'Until Friday']);
+});
+
 test('leak test: customer A cannot use B\'s request, tag or evidence', async () => {
   const w = await world();
   await w.open('ABC-1', 'ana');

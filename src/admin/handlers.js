@@ -134,9 +134,7 @@ export function createAdmin({
     if ((await clearJob.status()).startedAt !== startedAt) {
       throw new Refused('Demo data was cleared while it was being loaded, so it is incomplete. Clear it again, then load it');
     }
-    return {
-      ...loaded,
-    };
+    return loaded;
   }
 
   return { overview, loadDemo, previewClear, clearDemo, clearStatus: clearJob.status, issueDemo, upload: load, previewPdf, publish: connector.publishRegister, listDrawings, chooseStep, turnOnProject, turnOffProject };
