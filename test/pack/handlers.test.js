@@ -324,6 +324,9 @@ test('after a swap the new revision is the current one, and the old one is marke
   const earlier = (revision) => Boolean(out.items.find((d) => d.externalId === designId({ number: 'FP-201', revision })).earlier);
   assert.deepEqual([earlier('Z'), earlier(old.revision)], [false, true]);
   assert.equal(out.items.filter((d) => d.earlier).length, 1);
+  // The panel lists the pack's own drawings once already, so it must be able to tell them apart.
+  const pack = Object.entries((await s.store.get('pack', '10031'))?.body.drawings ?? {}).map(([number, revision]) => designId({ number, revision }));
+  assert.deepEqual(out.items.filter((d) => d.inPack).map((d) => d.externalId).sort(), pack.sort());
   // Losing the earlier one is no reason to write again.
   graph.lost.add(designId(old));
   assert.equal((await s.handlers.graph({ context })).state, 'found');

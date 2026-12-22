@@ -7,7 +7,6 @@ import fire from '../packs/fire-impairment.json';
 import { loadPack } from '../rules/pack.js';
 import { store } from '../storage/app.js';
 import { safely } from '../errors.js';
-import { createHandlers } from './handlers.js';
 import { createEvidence } from './evidence.js';
 import { clock, demoMode } from '../demo/app.js';
 import { historyFor } from '../demo/historicPhoto.js';
@@ -21,7 +20,6 @@ const evidence = createEvidence({
   now: () => clock.now().toISOString(), clockMoved: () => clock.offset() > 0,
   history: historyFor(demoMode),
 });
-const probe = createHandlers({ api, route, store, fos, kvs, fetch: download });
 
 function resolverFor(handlers) {
   const resolver = new Resolver();
@@ -35,8 +33,3 @@ const timed = Object.fromEntries(Object.entries({ ...evidence.handlers, load })
   .map(([name, handler]) => [name, safely(name, clock.wrap(handler))]));
 export const portalResolver = resolverFor(timed);
 export const evidenceConsumer = clock.wrap((event) => evidence.check(event?.body?.requestKey));
-
-export const probeResolver = resolverFor({
-  load: probe.load, grantUpload: probe.grantUpload, verifyUpload: probe.verifyUpload, attachmentResult: probe.attachmentResult,
-});
-export const onAttachment = probe.onAttachment;

@@ -4,7 +4,8 @@ import { createAdmin } from '../../src/admin/handlers.js';
 import { findAsset } from '../../src/assets/index.js';
 import { createClear, createClearJob } from '../../src/demo/clear.js';
 import { createConnector } from '../../src/graph/connector.js';
-import { sampleDrawings } from '../../src/probe/sample.js';
+import { DEMO_REGISTER } from '../../src/demo/register.js';
+import { parseRegister } from '../../src/register/register.js';
 import { createStore } from '../../src/storage/documents.js';
 import { sqliteSql } from '../storage/sqlite.js';
 import { memoryKvs } from '../graph/kvs.js';
@@ -117,7 +118,8 @@ test('the site keeps its own drawings, people, records and files, and hears why'
 });
 
 test('a demo drawing the register no longer holds leaves the graph, an own one with the same number stays', async () => {
-  await s.connector.publish(sampleDrawings());
+  const { drawings } = parseRegister(DEMO_REGISTER, '2026-12-21');
+  await s.connector.publish(drawings.filter((d) => ['FP-105', 'FP-201', 'FP-202'].includes(d.number)));
   await s.admin.upload(`${OWN}FP-202,Own plan,B,issued,2025-01-01,https://own.test/a1,XX-1`);
   assert.equal(s.objects.size, 3);
   assert.equal((await s.clear()).ok, true);

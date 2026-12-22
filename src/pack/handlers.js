@@ -340,12 +340,13 @@ export function createPackHandlers({
         // Links are only added, so a drawing swapped for a new revision stays linked. Only the pack's own must be there.
         const expected = inPack.length ? inPack.map(([number, revision]) => designId({ number, revision })) : linked;
         const earlier = new Set(all.filter((d) => ![undefined, d.revision].includes(doc.drawings[upper(d.number)])).map(designId));
-        const { raw, ...result } = await within(graphTimeout, readGraph({
+        const result = await within(graphTimeout, readGraph({
           cloudId: context.cloudId, issueId: who.issueId, expected, now: now(),
         }));
         // The graph may still be catching up, or have lost a drawing. Writing again next time repairs that.
         if (result.state === 'not-connected' && who.canEdit) await connector.writeAgain(who.issueKey);
-        const items = result.items.map((item) => (earlier.has(item?.externalId) ? { ...item, earlier: true } : item));
+        const current = new Set(inPack.length ? expected : []);
+        const items = result.items.map((item) => ({ ...item, earlier: earlier.has(item?.externalId), inPack: current.has(item?.externalId) }));
         return { ...result, items, writeError };
       } catch (error) {
         if (needsConsent(error)) throw error;
