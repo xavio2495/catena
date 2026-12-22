@@ -79,9 +79,16 @@ test('a source line reads as a sentence, with the day on the site calendar', () 
 });
 
 test('closed work says so with its date and zone, and names what is still open', () => {
-  const at = '2026-12-22T20:28:00Z';
-  assert.deepEqual(closedOf({ openGaps: 0 }, at, 'Asia/Kolkata'), { title: 'Work closed', tone: 'success', gaps: null, at: '2026-12-23 01:58 (Asia/Kolkata)' });
-  assert.deepEqual([1, 2, null].map((openGaps) => { const c = closedOf({ openGaps }, at, 'UTC'); return [c.tone, c.gaps]; }),
-    [['warning', '1 open gap'], ['warning', '2 open gaps'], ['warning', 'open gaps could not be counted']]);
-  assert.equal(closedOf({ openGaps: 0 }, null, 'UTC').at, null);
+  const done = { openGaps: 0, owedUpdates: 0, closedAt: '2026-12-22T20:28:00Z' };
+  assert.deepEqual(closedOf(done, 'Asia/Kolkata'), { title: 'Work closed', tone: 'success', left: [], at: '2026-12-23 01:58 (Asia/Kolkata)' });
+  for (const [change, left] of [
+    [{ openGaps: 1 }, ['1 open gap']], [{ openGaps: 2 }, ['2 open gaps']], [{ openGaps: null }, ['open gaps could not be counted']],
+    [{ owedUpdates: 1 }, ['1 as-built update owed']], [{ owedUpdates: 2 }, ['2 as-built updates owed']],
+    [{ owedUpdates: null }, ['as-built updates owed could not be counted']], [{ owedUpdates: undefined }, ['as-built updates owed could not be counted']],
+    [{ openGaps: 1, owedUpdates: 1 }, ['1 open gap', '1 as-built update owed']],
+  ]) {
+    const view = closedOf({ ...done, ...change }, 'UTC');
+    assert.deepEqual([view.tone, view.left], ['warning', left]);
+  }
+  assert.equal(closedOf({ ...done, closedAt: null }, 'UTC').at, null);
 });

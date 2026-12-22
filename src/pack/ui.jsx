@@ -194,7 +194,7 @@ const PackTab = ({ data, closed, graph, again, run, busy, time, problem }) => {
 const App = () => {
   const [data, setData] = useState(null);
   const [demo, setDemo] = useState(null);
-  const [record, setRecord] = useState({ evidence: null, closedAt: null });
+  const [record, setRecord] = useState({ evidence: null });
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(true);
   const [tab, setTab] = useState('pack');
@@ -207,7 +207,7 @@ const App = () => {
       setError(reply.error ? { name, text: reply.error } : null);
       // Before the pack itself, or the demo button would ask for its status again.
       if (reply.demo) setDemo(reply.demo);
-      if (Object.hasOwn(reply, 'evidence')) setRecord({ evidence: reply.evidence, closedAt: reply.closedAt });
+      if (Object.hasOwn(reply, 'evidence')) setRecord({ evidence: reply.evidence, closedAt: reply.closedAt, owedUpdates: reply.owedUpdates });
       if (!reply.error) {
         setData(reply);
         done = reply;
@@ -241,7 +241,7 @@ const App = () => {
     );
   }
 
-  const closed = record.evidence === 'accepted' ? closedOf(data, record.closedAt, data.details.timeZone) : null;
+  const closed = record.evidence === 'accepted' ? closedOf({ ...record, openGaps: data.openGaps }, data.details.timeZone) : null;
   const chain = chainOf(data);
   const { general, rows } = chain;
   const { title, tone } = closed ?? chain;
@@ -254,7 +254,7 @@ const App = () => {
         <Stack space="space.075">
           <Row><Heading as="h2" size="small">{title}</Heading>{badge}</Row>
           {closed?.at ? <Text>{closed.at}</Text> : null}
-          {closed?.gaps ? <Inline><Lozenge appearance="moved">{closed.gaps}</Lozenge></Inline> : null}
+          {(closed?.left ?? []).map((text) => <Inline key={text}><Lozenge appearance="moved">{text}</Lozenge></Inline>)}
         </Stack>
       </Box>
       {!closed && general.length ? <Stack space="space.075"><Lines lines={general} {...lines} /></Stack> : null}

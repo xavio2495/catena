@@ -36,7 +36,8 @@ export function useReview({ wanted, version, onVerdict }) {
     }
     setBusy(false);
     // Also after a failure: the work can be closed even when closing one of its gaps then failed.
-    if (CHANGES_VERDICT.includes(name)) onVerdict();
+    // Closed work also names the as-built updates it owes, and one can still be recorded then.
+    if (CHANGES_VERDICT.includes(name) || (name === 'fieldChange' && data?.record?.status === 'accepted')) onVerdict();
     return done;
   };
   // Read again when the work order details change: its gaps and people depend on them.

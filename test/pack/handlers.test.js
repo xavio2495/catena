@@ -589,6 +589,37 @@ test('closed work is reported with its date and its own open gaps, and the relea
   assert.equal((await s.open()).openGaps, null);
 });
 
+test('closed work counts the as-built updates it still owes, and only closed work reads them', async () => {
+  const s = await site();
+  await s.assembled();
+  const { list } = s.store;
+  let reads = 0;
+  s.store.list = (kind) => { if (kind === 'update') reads += 1; return list(kind); };
+  const record = { issueId: '10031', claims: {}, acceptedAt: '2026-12-22T15:30:00Z' };
+  await s.store.save('evidence', 'WO-31', { ...record, status: 'submitted' }, 0);
+  await s.open();
+  assert.equal(reads, 0);
+
+  await s.store.save('evidence', 'WO-31', { ...record, status: 'accepted' }, (await s.store.get('evidence', 'WO-31')).version);
+  const owed = async () => { const { openGaps, owedUpdates } = await s.open(); return [openGaps, owedUpdates]; };
+  const update = (issueId, status) => ({ issueId, status, workOrderKey: 'WO-31', assetKey: 'CV-3', title: 'As-built owed: FP-201' });
+  // Another work order's update and a closed one do not count.
+  await s.store.save('update', 'AB-1', update('10099', 'open'), 0);
+  await s.store.save('update', 'AB-2', update('10031', 'closed'), 0);
+  assert.deepEqual(await owed(), [0, 0]);
+  assert.equal(reads, 1);
+  await s.store.save('update', 'AB-3', update('10031', 'open'), 0);
+  assert.deepEqual(await owed(), [0, 1]);
+  await s.store.save('gap', 'GAP-1', { issueId: '10031', status: 'open', assetKey: 'CV-3', type: 'impairment', actual: 'Valve shut', workOrderKey: 'WO-31' }, 0);
+  assert.deepEqual(await owed(), [1, 1]);
+
+  for (const broken of [async () => { throw new Error('down'); }, async (kind) => ({ ...(await list(kind)), truncated: true })]) {
+    s.store.list = (kind) => (kind === 'update' ? broken(kind) : list(kind));
+    const view = await s.open();
+    assert.deepEqual([view.evidence, view.openGaps, view.owedUpdates], ['accepted', 1, null]);
+  }
+});
+
 test('before the permission check has passed, nothing is written and only the list of projects is read', async () => {
   const s = await site();
   await s.assembled();

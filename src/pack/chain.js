@@ -102,11 +102,15 @@ export function chainOf(data) {
 }
 
 // Shown instead of the release result once the work is closed. The release rule itself still judges the work order as before.
-export function closedOf({ openGaps }, closedAt, timeZone) {
-  const gaps = openGaps === 0 ? null
-    : Number.isInteger(openGaps) ? `${openGaps} open gap${openGaps === 1 ? '' : 's'}` : 'open gaps could not be counted';
+// A count that is not a whole number could not be made, which is never the same as none.
+export function closedOf({ openGaps, owedUpdates, closedAt }, timeZone) {
+  const count = (n, one, many) => (Number.isInteger(n) ? `${n} ${n === 1 ? one : many}` : `${many} could not be counted`);
+  const left = [
+    openGaps === 0 ? null : count(openGaps, 'open gap', 'open gaps'),
+    owedUpdates === 0 ? null : count(owedUpdates, 'as-built update owed', 'as-built updates owed'),
+  ].filter(Boolean);
   return {
-    title: 'Work closed', tone: gaps ? 'warning' : 'success', gaps,
+    title: 'Work closed', tone: left.length ? 'warning' : 'success', left,
     at: Number.isNaN(instant(closedAt)) ? null : siteTimes(closedAt, timeZone),
   };
 }
