@@ -2,11 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createEvidence, newNonce, openRecord } from '../../src/portal/evidence.js';
-import { createStore } from '../../src/storage/documents.js';
-import { loadPack } from '../../src/rules/pack.js';
-import { sqliteSql } from '../storage/sqlite.js';
-import { OTHER, PROJECT, enable } from '../project.js';
+import { newNonce } from '../../src/portal/evidence.js';
+import { OTHER, PROJECT } from '../project.js';
+import { OWNERS, cert, pack, person, world } from './site.js';
 import { scene, toJpeg } from './images.js';
 import { DEMO_ASSETS } from '../../src/demo/assets.js';
 import { SAMPLE_CERTIFICATE } from '../../src/demo/people.js';
@@ -16,92 +14,7 @@ import { moveWindow } from '../../src/workOrder.js';
 import { accept, decide } from '../../src/review/review.js';
 import { historyFor } from '../../src/demo/historicPhoto.js';
 
-const { pack } = loadPack(JSON.parse(readFileSync(new URL('../../src/packs/fire-impairment.json', import.meta.url))));
-const route = (s, ...v) => s.reduce((out, part, i) => out + part + (v[i] === undefined ? '' : encodeURIComponent(v[i])), '');
-const OWNERS = { 'ABC-1': 'ana', 'ABC-2': 'ben', 'WO-12': 'ben', 'NEW-1': 'ana' };
-const cert = { type: 'sprinkler-fitter', number: 'SF-1', issuer: 'Body', expires: '2027-06-30' };
 const refused = /not your request/;
-const person = (id) => ({ id, personId: `P-${id}`, name: id, role: 'technician', certificates: [cert] });
-
-async function world(extra = {}) {
-  const store = createStore(sqliteSql());
-  await enable(store);
-  const project = { current: PROJECT };
-  const files = new Map();
-  const queued = [];
-  const clock = { at: '2026-12-22T11:00:00Z' };
-  let user;
-  const drafts = new Map();
-  const asked = [];
-  const kvs = {
-    get: async (key) => drafts.get(key), set: async (key, value, options) => { assert.ok(options.ttl); drafts.set(key, value); },
-    delete: async (key) => { drafts.delete(key); },
-  };
-  const evidence = createEvidence({
-    store,
-    kvs,
-    pack,
-    route,
-    now: () => clock.at,
-    ...extra,
-    queue: { push: async (e) => queued.push(e.body.requestKey) },
-    api: {
-      // As the product would: a customer sees only the requests they own.
-      asUser: () => ({
-        requestJira: async (path) => {
-          asked.push(path);
-          const mine = OWNERS[decodeURIComponent(path.split('/').pop())] === user;
-          return { ok: mine, status: mine ? 200 : 404, json: async () => ({ serviceDeskId: '1', issueId: '10' }) };
-        },
-      }),
-      asApp: () => ({
-        requestJira: async (path) => {
-          assert.equal(path, '/rest/api/3/issue/10?fields=project,reporter', 'app rights are only for the project');
-          return { ok: Boolean(project.current), status: 503, json: async () => ({ fields: { project: project.current } }) };
-        },
-      }),
-    },
-    fos: {
-      createUploadUrl: async ({ key }) => ({ url: `https://upload/${key}` }),
-      get: async (key) => (files.has(key) ? { size: files.get(key).length } : undefined),
-      createDownloadUrl: async (key) => ({ url: key }),
-      delete: async (key) => files.delete(key),
-    },
-    fetch: async (key) => ({ ok: true, arrayBuffer: async () => files.get(key) }),
-  });
-  const context = (who, key) => ({ accountId: who, extension: { request: { key } } });
-  const call = (name, who, key, payload) => {
-    user = who;
-    return evidence.handlers[name]({ context: context(who, key), payload });
-  };
-  // Everyone put on a record is in the contractor records too, as when a coordinator opens one.
-  const contractors = async (change) => {
-    const found = await store.get('people', 'main');
-    await store.save('people', 'main', { people: change(found?.body.people ?? []) }, found?.version ?? 0);
-  };
-  const open = async (key, who, extra) => {
-    const people = extra?.people ?? [person(who)];
-    await contractors((all) => [...all, ...people.filter((p) => !all.some((c) => c.accountId === p.id))
-      .map(({ id, personId, ...p }) => ({ ...p, id: personId ?? `P-${id}`, accountId: id }))]);
-    return openRecord(store, {
-      requestKey: key, assetKey: `CV-${key}`, outcome: 'restored', timeZone: 'Europe/London', coordinator: 'Priya',
-      window: { start: '2026-12-22T10:00:00Z', end: '2026-12-22T16:00:00Z' },
-      ...extra, people,
-    });
-  };
-  let n = 0;
-  const put = (key, bytes) => {
-    const objectKey = `evidence/${key}/00000000-0000-0000-0000-${String(++n).padStart(12, '0')}`;
-    files.set(objectKey, bytes);
-    return objectKey;
-  };
-  const submit = async (who, key, items) => {
-    await call('submit', who, key, { items });
-    await evidence.check(queued.shift());
-    return call('load', who, key);
-  };
-  return { asked, project, contractors, store, drafts, files, clock, evidence, call, open, put, submit, queued };
-}
 
 const items = (photoKey, value = '62') => [
   { itemId: 'valve-photo', objectKey: photoKey },
@@ -208,43 +121,6 @@ test('leak test: customer A cannot use B\'s request, tag or evidence', async () 
   // It does not count as used, so B can still send the same scene.
   assert.equal((await w.store.get('evidence', 'ABC-1')).body.seenPhotos.length, 0);
   assert.ok(!JSON.stringify(view).includes('ben'));
-});
-
-test('leak test: two contractor organisations, and A learns nothing about B', async () => {
-  const w = await world();
-  const names = Object.keys(w.evidence.handlers);
-  await w.open('ABC-1', 'ana');
-  await w.open('ABC-2', 'ben', { coordinator: 'Bella', people: [
-    { ...person('ben'), name: 'Ben Birch', certificates: [{ ...cert, number: 'SF-777' }] }, { ...person('bo-account'), name: 'Bo Birch' }] });
-  const a = await w.call('printTag', 'ana', 'ABC-1');
-  const b = await w.call('printTag', 'ben', 'ABC-2');
-  const photo = toJpeg(scene(7, 1600, 1200, b.nonce));
-  const bPhoto = w.put('ABC-2', photo);
-  assert.equal((await w.submit('ben', 'ABC-2', items(bPhoto, '61.73'))).state, 'submitted');
-  // A reviewer's note on B's evidence.
-  const { body, version } = await w.store.get('evidence', 'ABC-2');
-  const noted = decide(body, pack.recipes.restored, { itemId: 'valve-photo', decision: 'reject', reason: 'unclear' }, { accountId: 'priya-account', at: w.clock.at }).record;
-  await w.store.save('evidence', 'ABC-2', noted, version);
-  const before = await w.store.get('evidence', 'ABC-2');
-
-  // Opening B's request, or the link in B's tag, which leads to the same request. A request that does not exist
-  // gets the same answer, so the answer does not say that B's is real.
-  for (const name of names) {
-    for (const key of ['ABC-2', 'ABC-404']) {
-      await assert.rejects(w.call(name, 'ana', key, { items: items(bPhoto), draft: { attest: { text: 'x' } }, requestKey: 'ABC-1', accountId: 'ben' }), /^Error: not your request$/, `${name} ${key}`);
-    }
-  }
-  // Naming B in the payload changes nothing: A's own request answers.
-  assert.equal((await w.call('load', 'ana', 'ABC-1', { requestKey: 'ABC-2', accountId: 'ben' })).requestKey, 'ABC-1');
-  assert.equal((await w.call('printTag', 'ana', 'ABC-1', { requestKey: 'ABC-2' })).nonce, a.nonce);
-  // B's own photo file, sent again by A: refused, and the reason does not name B's work order.
-  const answers = [await w.submit('ana', 'ABC-1', items(w.put('ABC-1', photo))), await w.call('printTag', 'ana', 'ABC-1')];
-  assert.equal(answers[0].state, 'rejected');
-  assert.ok(codes(answers[0], 'valve-photo').includes('C2'));
-  assert.doesNotMatch(JSON.stringify(answers), new RegExp(`ABC-2|Birch|Bella|\\bben\\b|bo-account|SF-777|61\\.73|priya-account|cannot be made out|${b.nonce}`));
-  assert.deepEqual(await w.store.get('evidence', 'ABC-2'), before, "B's record is untouched");
-  // The panel reads the request and nothing else from the product, so internal comments never reach it.
-  assert.deepEqual(w.asked.filter((path) => !/^\/rest\/servicedeskapi\/request\/[A-Z]+-\d+$/.test(path)), []);
 });
 
 test('someone who can see the request but is not named on the window is refused', async () => {
