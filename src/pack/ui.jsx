@@ -197,13 +197,12 @@ const Shared = ({ graph, again, timeZone }) => {
   );
 };
 
-const Assets = ({ assets, again, assetKey, timeZone }) => {
+const Assets = ({ assets, again, timeZone }) => {
   const items = assets?.items ?? [];
   const errors = assets?.errors ?? [];
   return (
     <Linked title="Jira Assets" state={assets?.state ?? 'reading'} source={assets ?? undefined} timeZone={timeZone} note="not part of the release check">
       {items.map((a) => <Text key={a.objectKey || a.label}>{[a.label, a.objectKey].filter(Boolean).join(', ')}</Text>)}
-      {items.length && !items.some((a) => a.key === assetKey) ? <Inline><Lozenge appearance="moved">{`This pack is for ${assetKey}`}</Lozenge></Inline> : null}
       {assets?.orders.length ? <Text weight="medium">Other open work on it</Text> : null}
       {(assets?.orders ?? []).map((o) => <Link key={o.key} href={`/browse/${o.key}`} openNewTab>{[o.key, o.summary].filter(Boolean).join(' ')}</Link>)}
       {assets?.finished ? <Small>{`Finished work orders left out: ${assets.finished}`}</Small> : null}
@@ -240,7 +239,7 @@ const PackTab = ({ data, closed, graph, again, assets, run, busy, time, problem 
       </Linked>
       <Graph graph={graph} again={again} timeZone={timeZone} />
       <Shared graph={graph} again={again} timeZone={timeZone} />
-      <Assets {...assets} assetKey={data.details.assetKey} timeZone={timeZone} />
+      <Assets {...assets} timeZone={timeZone} />
       {data.override || data.dropped.length || data.assembledAt ? (
         <Reveal label="History" closeLabel="Hide history">
           <Stack space="space.100">
@@ -313,6 +312,8 @@ const App = () => {
   const { title, tone } = closed ?? chain;
   const waiting = review.data ? review.data.record?.status : record.evidence;
   const fix = (f) => (f.tab ? setTab(f.tab) : run(f.call, f.payload));
+  const inAssets = assets.assets?.items ?? [];
+  const otherAsset = inAssets.length > 0 && !inAssets.some((a) => a.key === data.details.assetKey);
   const lines = { time, busy, fix, canEdit: data.canEdit };
   return (
     <Stack space="space.200">
@@ -325,6 +326,12 @@ const App = () => {
       </Box>
       {!closed && general.length ? <Stack space="space.075"><Lines lines={general} {...lines} /></Stack> : null}
       {closed ? null : <Chain rows={rows} {...lines} />}
+      {!closed && otherAsset ? (
+        <Row>
+          <Text weight="medium">{`Jira Assets shows ${inAssets.map((a) => a.label).join(', ')}`}</Text>
+          <Lozenge appearance="moved">{`This pack is for ${data.details.assetKey}`}</Lozenge>
+        </Row>
+      ) : null}
       <Problem text={problem('load', 'swapDrawing', 'relinkProcedure', 'dropLink')} />
       {data.canEdit && waiting === 'submitted' && tab !== 'evidence' ? (
         <Row><Text weight="medium">Evidence to review</Text><Button spacing="compact" onClick={() => setTab('evidence')}>Review</Button></Row>
