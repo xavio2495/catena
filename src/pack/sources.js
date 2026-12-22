@@ -16,7 +16,8 @@ export async function readStored(store) {
   return { register: register?.body ?? null, people: people?.body.people ?? null, gaps };
 }
 
-const issuedFor = (drawings) => new Map(drawings.filter((d) => d.status === 'issued').map((d) => [upper(d.number), d]));
+// The issued revision of each drawing number.
+export const issuedFor = (drawings) => new Map(drawings.filter((d) => d.status === 'issued').map((d) => [upper(d.number), d]));
 
 // Drawings that show the asset, at the revision the pack linked.
 export function drawingsSource(register, assetKey, links) {

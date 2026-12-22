@@ -1,0 +1,213 @@
+// What the Rovo agent may read. It answers with the panel's and the desk's own results, as the person asking, and
+// saves nothing. Inputs come from a language model, so each is checked as if a stranger had typed it.
+import { isAssetKey } from '../assets/index.js';
+import { demoId } from '../demo/register.js';
+import { createDeskHandlers } from '../desk/handlers.js';
+import { byUrgency, listNote, lostNote, unread, where } from '../desk/list.js';
+import { UserError, needsConsent, safely } from '../errors.js';
+import { REFUSED } from '../pack/access.js';
+import { chainOf, closedOf } from '../pack/chain.js';
+import { createPackHandlers } from '../pack/handlers.js';
+import { issuedFor } from '../pack/sources.js';
+import { OFF, enabledIds } from '../projects.js';
+import { HIDDEN_PROBLEM } from '../rules/certificates.js';
+import { labelOf } from '../rules/label.js';
+import { STATE_LABEL } from '../rules/release.js';
+import { siteTimes } from '../rules/time.js';
+import { remember } from '../storage/remember.js';
+
+const NOT_FOUND = 'No work order with this key was found, or you cannot see it.';
+const NO_SPACE = 'No space was found that you can see and where Catena is on.';
+const MAX_ROWS = 50;
+// Rovo refuses an answer over 1 MB, wrapper included.
+const MAX_BYTES = 900_000;
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]{0,63}-[1-9]\d{0,17}$/;
+const PROJECT_KEY = /^[A-Z][A-Z0-9_]{0,63}$/;
+const NUMBER = /^[^\p{C}]{1,100}$/u;
+
+const upper = (v) => String(v ?? '').trim().toUpperCase();
+const blank = (v) => v == null || v === '';
+const keyIn = (value) => (typeof value === 'string' && ISSUE_KEY.test(upper(value)) ? upper(value) : null);
+
+// Opening a pack saves a snapshot. Here the save is dropped, so the answer is the panel's and the site stays as it was.
+const readOnly = ({ get, getMany, list }) => remember({ get, getMany, list, save: async (kind, id, body, version) => version });
+
+// The panel names certificates to people who may edit. Nothing here ever does, whoever asks.
+const NAMES_NOBODY = /^people:(role-.*|register|unnamed)$/;
+const withoutCertificates = (result) => ({
+  ...result,
+  blocks: result.blocks.map((b) => (b.rule === 'people' && !NAMES_NOBODY.test(b.id) ? { ...b, text: HIDDEN_PROBLEM } : b)),
+});
+
+const cut = (rows, note = null) => ({
+  total: rows.length,
+  items: rows.slice(0, MAX_ROWS),
+  note: [rows.length > MAX_ROWS ? `Only the first ${MAX_ROWS} of ${rows.length} are listed.` : null, note].filter(Boolean).join(' ') || null,
+});
+
+const gapRow = (g) => ({
+  workOrder: g.workOrderKey, asset: where(g), type: labelOf(g.type), state: g.state,
+  reason: g.why && siteTimes(g.why, g.timeZone),
+  openedAt: siteTimes(g.openedAt, g.timeZone),
+  nextLimit: g.next ? { type: labelOf(g.next.type), due: siteTimes(g.next.dueAt, g.timeZone) } : null,
+});
+const updateRow = (u) => ({ workOrder: u.workOrderKey, asset: where(u), title: u.title, dueDate: u.dueDate, overdue: u.overdue });
+
+function openItems(desk, wanted) {
+  const list = (name, rows, toRow) => {
+    const mine = rows.filter(wanted);
+    const incomplete = desk.cut.includes(name) || desk.cut.includes('work orders');
+    const state = unread(desk, name) ? 'not connected' : mine.length ? 'found' : incomplete ? 'incomplete' : 'none found';
+    return { state, ...cut(mine.map(toRow), listNote(desk, name, mine.length, mine.length)) };
+  };
+  return {
+    openGaps: list('gaps', byUrgency(desk.gaps), gapRow),
+    asBuiltOwed: list('as-built updates', desk.updates, updateRow),
+  };
+}
+
+export function createRovoHandlers({ api, route, store, pack, demoMode, now = () => new Date(), demoStatus = () => null }) {
+  const clockNote = () => {
+    const time = demoStatus()?.demoTime;
+    return time ? `Demo mode: the clock is simulated and stands at ${time}.` : null;
+  };
+
+  const deskOf = (db, accountId, projectId) => createDeskHandlers({ api, route, store: db, now, demoStatus })
+    .deskLoad({ context: { accountId, extension: { project: { id: projectId } } } });
+
+  // The spaces where Catena is on and this person may browse, asked of Jira as that person.
+  async function spaces(db) {
+    const on = await enabledIds(db);
+    if (!on.size) return [];
+    const res = await api.asUser().requestJira(route`/rest/api/3/permissions/project`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ permissions: ['BROWSE_PROJECTS'] }),
+    });
+    if (!res.ok) throw new UserError(`Jira could not say which spaces you can see (status ${res.status}).`);
+    return ((await res.json()).projects ?? []).map((p) => ({ id: String(p.id), key: p.key })).filter((p) => on.has(p.id));
+  }
+
+  async function getWorkPack(payload, accountId) {
+    const key = keyIn(payload.workOrderKey) ?? keyIn(payload.context?.jira?.issueKey);
+    if (!key) throw new UserError('Give the key of a work order, for example WO-31.');
+    const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}?fields=project`);
+    if ([400, 401, 403, 404].includes(res.status)) throw new UserError(NOT_FOUND);
+    if (!res.ok) throw new UserError(`Jira could not read the work order just now (status ${res.status}).`);
+    const issue = await res.json();
+    const db = readOnly(store);
+    const data = await createPackHandlers({ api, route, store: db, pack, demoMode, now, demoStatus })
+      .load({ context: { accountId, extension: { issue: { id: String(issue.id), key: issue.key } } } });
+    if (data.off) return { workOrder: issue.key, error: OFF };
+    const checkedAt = siteTimes(now().toISOString(), data.details?.timeZone);
+    if (!data.details) {
+      return { workOrder: issue.key, headline: 'No work details yet', verdict: data.result.verdict, reasons: cut(data.result.blocks.map((b) => b.text)), checkedAt, note: clockNote() };
+    }
+    const { timeZone, assetKey, local } = data.details;
+    const time = (text) => siteTimes(text, timeZone);
+    const result = withoutCertificates(data.result);
+    const chain = chainOf({ ...data, result });
+    const closed = data.evidence === 'accepted' ? closedOf(data, timeZone) : null;
+    const open = await deskOf(db, accountId, String(issue.fields?.project?.id)).then((desk) => {
+      if (desk.off) throw new Error('off');
+      return openItems(desk, (row) => row.workOrderKey === issue.key);
+    }).catch((error) => {
+      if (needsConsent(error)) throw error;
+      console.error('Open items not read', { name: error.name });
+      const unknown = { state: 'not connected', total: null, items: [], note: 'Could not be read.' };
+      return { openGaps: unknown, asBuiltOwed: unknown };
+    });
+    const sources = new Map(result.sources.map((s) => [s.link, s]));
+    return {
+      workOrder: issue.key,
+      asset: assetKey,
+      window: `${local.start} to ${local.end} (${timeZone})`,
+      headline: (closed ?? chain).title,
+      // Once the work is closed the panel shows no release result, so there is none to repeat.
+      verdict: closed ? 'closed' : result.verdict,
+      closedAt: closed?.at ?? null,
+      reasons: closed ? cut([]) : cut(result.blocks.map((b) => time(b.text))),
+      checks: closed ? cut([]) : cut([
+        ...result.warnings.map((w) => time(w.text)),
+        ...(data.approvalUnread ? ['Jira could not be read just now, so the approval was not checked again.'] : []),
+        ...(data.evidence === 'unknown' ? ['Catena could not read whether this work is already closed.'] : []),
+      ]),
+      links: chain.rows.map(({ link, name, word }) => {
+        const s = sources.get(link);
+        return { link: name, state: s ? STATE_LABEL[s.state] : null, result: closed ? null : word, source: s?.source ?? null, asOf: s?.at ? time(s.at) : null };
+      }),
+      drawings: cut(data.drawings.map(({ number, title, revision, currentRevision }) => ({ number, title: title ?? null, revision, currentRevision }))),
+      procedures: cut(data.procedure.map(({ name, linkedVersion, currentVersion }) => ({ name, linkedVersion, currentVersion }))),
+      people: cut(data.people.map(({ name, role }) => ({ name, role: labelOf(role) }))),
+      override: data.override ? { at: time(data.override.at), reason: data.override.reason } : null,
+      ...open,
+      checkedAt,
+      note: clockNote(),
+    };
+  }
+
+  async function findDrawings(payload) {
+    const { assetKey, drawingNumber } = payload;
+    if (blank(assetKey) && blank(drawingNumber)) throw new UserError('Give an asset key, a drawing number or both.');
+    if (!blank(assetKey) && !isAssetKey(assetKey)) throw new UserError('That is not a valid asset key. An example is CV-3.');
+    if (!blank(drawingNumber) && !(typeof drawingNumber === 'string' && NUMBER.test(drawingNumber))) throw new UserError('That is not a valid drawing number. An example is FP-201.');
+    const db = readOnly(store);
+    // The register belongs to no space. Whoever can open a pack somewhere can already see it there.
+    if (!(await spaces(db)).length) throw new UserError(NO_SPACE);
+    const register = (await db.get('register', 'main'))?.body;
+    const source = 'Catena register';
+    if (!Array.isArray(register?.drawings)) return { state: 'not connected', source, asOf: null, ...cut([]) };
+    const current = issuedFor(register.drawings);
+    const rows = register.drawings
+      .filter((d) => (blank(drawingNumber) || upper(d.number) === upper(drawingNumber)) && (blank(assetKey) || d.assetKeys.includes(upper(assetKey))))
+      .sort((a, b) => upper(a.number).localeCompare(upper(b.number)) || String(b.issuedDate).localeCompare(String(a.issuedDate)))
+      .map((d) => {
+        const issued = current.get(upper(d.number))?.revision ?? null;
+        return {
+          number: d.number, title: d.title, revision: d.revision, status: d.status, issuedDate: d.issuedDate,
+          isCurrent: d.status === 'issued' && d.revision === issued, currentRevision: issued, assetKeys: d.assetKeys,
+          // A demo drawing has no page of its own to open.
+          ...(demoId(d.url) ? { url: null, demo: true } : { url: d.url }),
+        };
+      });
+    return { state: rows.length ? 'found' : 'none found', source, asOf: register.loadedOn ?? null, ...cut(rows) };
+  }
+
+  async function listOpenItems(payload, accountId) {
+    const { projectKey } = payload;
+    if (!blank(projectKey) && !(typeof projectKey === 'string' && PROJECT_KEY.test(upper(projectKey)))) throw new UserError('That is not a valid project key. An example is WO.');
+    const db = readOnly(store);
+    const seen = await spaces(db);
+    const space = blank(projectKey) ? seen[0] : seen.find((p) => p.key === upper(projectKey));
+    if (!space) throw new UserError(NO_SPACE);
+    const desk = await deskOf(db, accountId, space.id);
+    if (desk.off) throw new UserError(NO_SPACE);
+    return {
+      project: blank(projectKey) ? null : space.key,
+      ...openItems(desk, (row) => blank(projectKey) || row.workOrderKey.startsWith(`${space.key}-`)),
+      note: [lostNote(desk.lost), clockNote()].filter(Boolean).join(' ') || null,
+      checkedAt: siteTimes(desk.at),
+    };
+  }
+
+  // The agent gets a refusal as an answer it can repeat. Only a consent request may leave as an error.
+  const action = (name, run) => async (payload, context) => {
+    try {
+      const answer = await safely(name, async () => {
+        const accountId = context?.principal?.accountId ?? context?.accountId;
+        if (typeof accountId !== 'string' || !accountId) throw new UserError('Catena could not tell who is asking.');
+        return run(payload ?? {}, accountId);
+      })();
+      return Buffer.byteLength(JSON.stringify(answer)) > MAX_BYTES ? { error: 'The answer is too long. Ask for something narrower.' } : answer;
+    } catch (error) {
+      if (needsConsent(error)) throw error;
+      return { error: error.message === REFUSED ? NOT_FOUND : error.message };
+    }
+  };
+
+  return {
+    getWorkPack: action('getWorkPack', getWorkPack),
+    findDrawings: action('findDrawings', findDrawings),
+    listOpenItems: action('listOpenItems', listOpenItems),
+  };
+}
