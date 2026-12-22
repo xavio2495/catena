@@ -185,17 +185,30 @@ export function createPackHandlers({
     };
   }
 
+  // The as-built updates this work order still owes, or null when they could not be counted.
+  const owedBy = (who, doc) => store.list('update')
+    .then(({ items, truncated }) => (truncated ? null
+      : items.filter((u) => u.body.status === 'open' && belongs(u.body, who.issueId, keysOf(doc, who.issueKey))).length))
+    .catch((error) => {
+      console.error('As-built updates not read', { name: error.name });
+      return null;
+    });
+
   const load = orOff(async ({ context }) => {
     const who = await authorise(context, 'BROWSE_PROJECTS');
     const open = async () => {
       const reading = read(who.issueId, who.issueKey);
       // Says whether evidence waits for review or the work is closed. A failure here must not hide the verdict.
       const record = reading
-        .then(({ doc }) => (doc.details ? findRecord(store, who.issueId, who.issueKey, doc) : null))
-        .then((found) => ({ evidence: found?.body.status ?? null, closedAt: found?.body.acceptedAt ?? null }))
+        .then(async ({ doc }) => {
+          const body = doc.details ? (await findRecord(store, who.issueId, who.issueKey, doc))?.body : null;
+          // Only closed work shows them, so only closed work pays for reading them.
+          const owedUpdates = body?.status === 'accepted' ? await owedBy(who, doc) : null;
+          return { evidence: body?.status ?? null, closedAt: body?.acceptedAt ?? null, owedUpdates };
+        })
         .catch((error) => {
           console.error('Evidence status failed', { name: error.name });
-          return { evidence: 'unknown', closedAt: null };
+          return { evidence: 'unknown', closedAt: null, owedUpdates: null };
         });
       const view = await assemble(who, reading);
       return { ...view, ...(await record), demo: demoStatus() };
