@@ -17,7 +17,7 @@ Catena is a Jira Service Management app for maintenance on physical assets. It c
 [![Jira Service Management](https://img.shields.io/badge/Jira-Service_Management-222222?style=flat-square)](#where-it-works)
 [![Rovo agent](https://img.shields.io/badge/Rovo_agent-asks_first-222222?style=flat-square)](#rovo)
 
-**[Try it](#try-it)** · **[Where it works](#where-it-works)** · **[Why](#why-it-matters)** · **[How it works](#how-it-works)** · **[Feature → code → test](#feature--code--test)** · **[Measured](#what-was-measured)** · **[Not proved](#what-is-not-proved)** · **[Set up](#set-up-your-own-copy)** · **[Privacy](#privacy)** · **[Limits](#limits)**
+**[Try it](#try-it)** · **[Where it works](#where-it-works)** · **[Why](#why-it-matters)** · **[How it works](#how-it-works)** · **[Feature → code → test](#feature--code--test)** · **[Measured](#what-was-measured)** · **[Set up](#set-up-your-own-copy)** · **[Privacy](#privacy)** · **[Coming next](#coming-next)**
 
 </div>
 
@@ -68,6 +68,8 @@ On a site created minutes ago, the setup page can show an error until Atlassian 
 - **No app and no GPS:** a contractor opens the request in the browser and sends photos, readings, certificates and a statement.
 - **A tag for each record:** photos must show the printed QR tag made for that work order.
 - **Checked on the server:** the tag, reuse of earlier files, the work window, readings and certificates. A reviewer then accepts or rejects each item.
+- **What the tag shows:** that the sender had this job's tag in front of the camera. It is not a location check.
+- **Similar photos and unusual camera times** are flagged for the reviewer, not rejected.
 
 ### Catena desk
 
@@ -281,19 +283,6 @@ Run on our own test sites on 2026-12-21 and 2026-12-22, over several app version
 | Tag reading on simulated photos, up to 60 cm and 30 degrees | 50 of 50 |
 | Look-alike check on 50 generated scenes | 180 of 200 altered copies flagged, 0 of 1,225 unrelated pairs |
 
-## What is not proved
-
-- **iPhone:** not tried.
-- **A tag on paper:** not tried. On the phone the tag was shown on a screen.
-- **SharePoint and Google Drive:** not built and not tested. Procedures come from Confluence only.
-- **A real second person:** the second approver and an independent reviewer were simulated by demo mode.
-- **Installing through the public link:** the link opens Atlassian's install page. Our own installs were made with the Forge CLI.
-- **Clearing the demo data:** tested locally, never run on a site.
-- **Erasing a closed account's data:** tested locally only.
-- **Some runs on the production version:** the assistant, the full run with CAD drawings and the two-contractor test were done on the development version, on a site of our own.
-- **Every CAD title block:** of 26 public or supplied CAD files, 2 were read completely and 3 in part. The others draw their text as lines, label nothing or hold several drawings, so a person types the details.
-- **Where someone stood:** a photo of the tag shows that the sender had the tag, not that they were at the asset.
-
 ## Set up your own copy
 
 ### Requirements
@@ -369,6 +358,8 @@ The tests run locally, without a Forge login or a site. `npm run test:corpus` ru
 - **No calls outside Atlassian.** The manifest declares no external addresses. The Forge CLI reported version 4.2.0 as eligible for Runs on Atlassian on 2026-12-22.
 - **Personal data** is described under [Privacy](#privacy).
 - **Drawing details in the Teamwork Graph** are visible to everyone on the site, including titles and asset keys.
+- **File sizes:** drawing PDFs and evidence files up to 15 MB each, a register CSV up to 400 KB. A list that is too long to read in full is reported as incomplete, never cut silently.
+- **The assistant's wording** comes from a language model, so the panel is the reference. The server checks that a change matches the preview shown; it cannot prove who typed "yes".
 - **Permissions are checked on the server** for each call. The person and the work order come from Forge, not from what the browser sends.
 - **The scopes** are listed in [manifest.yml](manifest.yml).
 
@@ -414,21 +405,19 @@ Last changed on 2026-12-22.
 
 Open a [GitHub issue](https://github.com/xavio2495/catena/issues) with the version, what you did and what the page said.
 
-## Limits
+## Coming next
 
-- One pack (fire sprinkler impairment), in English.
-- The pack goes by the asset keys in the drawing register. Jira Assets only fills in the asset and shows differences; it never changes the release check. The asset's name or object key in Jira Assets must match the key in the register.
-- Procedures are read from one Confluence space with a fixed key, `CATENA`. If the space has more than 1,000 pages, the procedure shows as stale and blocks release.
-- Register CSV up to 400 KB. Drawing PDFs up to 15 MB and 30 sheets, one drawing per file. What the PDF does not say is typed. A plain "DATE" is never taken as the issue date, because it is often the day the sheet was drawn.
-- Evidence files up to 15 MB each, and 50 uploads per work order. A reviewer can allow more.
-- The drawing register holds up to 700 KB, about 3,000 revisions counting superseded ones. A larger one is refused before anything is saved.
-- Catena reads up to 5,000 records of each kind (work packs, field records, gaps, as-built updates), closed ones included. Past that, it reports the list as incomplete or refuses the check; it does not guess.
-- Tags are read reliably up to about 60 cm; from further away or at a steep angle the photo may have to be retaken. Measured on simulated photos only.
-- A drawing sends at most its newest 500 work orders to the graph. Catena keeps them all.
-- An old link can stay in Jira's own **Designs** list after a drawing leaves the pack; Catena's panel leaves it out.
-- The assistant knows which work order is open only on the work order's own page, not in Jira's split list view. There, give it the key. Its wording comes from a language model, so the panel is the reference.
-- The assistant is told to wait for your "yes", and Rovo showed its own confirmation card before each change when we tried it. Catena's server checks that a change matches its preview, but it cannot prove who said yes.
-- Similar photos and unusual camera times are flagged for the reviewer, not rejected. The look-alike check misses side crops and photos of a screen.
+- [ ] More kinds of work: other permits and other trades
+- [ ] Procedures from SharePoint and Google Drive, next to Confluence
+- [ ] More languages than English
+- [ ] Trials with a real maintenance team and a real second approver
+- [ ] iPhone, and tags printed on paper (so far: Android, with the tag on a screen)
+- [ ] Reading more CAD title blocks by itself, and several drawings from one file
+- [ ] Reading tags from further than about 60 cm
+- [ ] Recognising a photo of a screen or a cropped copy of an older photo
+- [ ] Choosing the Confluence space for procedures, and more than 1,000 pages in it
+- [ ] Larger sites: more than 3,000 drawing revisions and 5,000 open and closed records of each kind
+- [ ] The assistant knowing the open work order in Jira's split list view too
 
 ## Licence
 
