@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createConnector } from '../../src/graph/connector.js';
 import { designId, toDesignObject } from '../../src/graph/design.js';
-import { readLinkedDesigns } from '../../src/graph/links.js';
+import { LINKED_DESIGNS_QUERY, readLinkedDesigns } from '../../src/graph/links.js';
 import { memoryKvs } from './kvs.js';
 
 const drawing = {
@@ -21,6 +21,7 @@ function setup(response = { success: true }, register = [drawing]) {
 
 test('design object carries revision and status and a storage-safe id', () => {
   const object = toDesignObject(drawing, { now: new Date() });
+  assert.equal(object.schemaVersion, '2.0');
   assert.match(object.displayName, /FP-201 Rev C \[issued\]/);
   assert.equal(object.associations, undefined);
   assert.match(designId({ number: 'A /1.b', revision: '0' }), /^[\w-]+$/);
@@ -184,4 +185,8 @@ test('a publish that is cut off leaves a note on the card', async () => {
   connector.publishRegister();
   await new Promise((r) => setTimeout(r, 5));
   assert.match((await connector.status()).error, /did not finish/);
+});
+
+test('the graph query is named the way the graph demands', () => {
+  assert.match(LINKED_DESIGNS_QUERY, /^\s*query [a-z]{3,}_[a-z]{4,}\(/i);
 });

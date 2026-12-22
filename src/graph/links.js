@@ -1,7 +1,8 @@
 import { needsConsent } from '../errors.js';
 
+// The graph refuses an operation that is not named company_operation.
 export const LINKED_DESIGNS_QUERY = `
-query CatenaLinkedDesigns($id: ID!, $after: String) {
+query catena_linkedDesigns($id: ID!, $after: String) {
   jiraWorkItemLinkedExternalDesigns(id: $id, first: 25, after: $after) {
     edges {
       node {
@@ -42,7 +43,11 @@ export async function readLinkedDesigns({ requestGraph, cloudId, issueId, expect
       return blocked('Graph request failed', items);
     }
     const result = body?.data?.jiraWorkItemLinkedExternalDesigns;
-    if (body?.errors?.length || !Array.isArray(result?.edges)) return blocked('Graph returned an error', items, body);
+    if (body?.errors?.length || !Array.isArray(result?.edges)) {
+      const reasons = (body?.errors ?? []).slice(0, 3).map((e) => [e?.extensions?.classification ?? e?.extensions?.errorType, String(e?.message).slice(0, 300)]);
+      console.error('Graph read refused', { reasons });
+      return blocked('Graph returned an error', items, body);
+    }
     items.push(...result.edges.map((edge) => edge.node));
     if (!result.pageInfo?.hasNextPage) {
       const returned = new Set(items.map((item) => item?.externalId));
