@@ -5,8 +5,9 @@ const TAG = /^https:\/\/[^/\s]+\/\S*[?&]tag=([0-9A-HJKMNP-TV-Z]{10})$/;
 export const tagNonce = (text) => TAG.exec(text)?.[1] ?? null;
 
 // Long-edge sizes to try, smallest first. jsQR time grows with the pixel count, and a tag that
-// fills a fair part of the frame reads at 1000 px. Full size is the last resort.
-export const EDGES = [1000, 2000, Infinity];
+// fills a fair part of the frame reads at 1000 px. In poor light only 1200 or 1400 may read: smaller is too
+// coarse for a tilted tag, larger keeps the noise. Full size is the last resort.
+export const EDGES = [1000, 1200, 1400, 2000, Infinity];
 
 // pixels(edge) returns { data, width, height } for the photo scaled to that long edge.
 export function decodeQr(longEdge, pixels) {
