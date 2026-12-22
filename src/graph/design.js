@@ -6,7 +6,27 @@
 export const designId = ({ number, revision }) =>
   Buffer.from(JSON.stringify([number.toUpperCase(), revision.toUpperCase()])).toString('base64url');
 
-export function toDesignObject(drawing, { now, issueKeys = [] }) {
+// The issued revision of each number in the register, which holds at most one.
+export const currentRevisions = (register) =>
+  new Map(register.filter((d) => d.status === 'issued').map((d) => [d.number.toUpperCase(), d.revision]));
+
+// Atlassian documents no limit for a description. A drawing that is refused fails the whole publish, so this stays short.
+export const MAX_DESCRIPTION = 1000;
+
+// Rovo finds a drawing by the words in here, so the assets are named. The replacing revision comes first: it is never cut.
+function describe({ number, revision, status, issuedDate, assetKeys }, replacedBy) {
+  const start = [
+    `Drawing: ${number}`, `Revision: ${revision}`, `Status: ${status}`, `Issued: ${issuedDate}`,
+    ...(status === 'superseded' && replacedBy ? [`Superseded by: Rev ${replacedBy}`] : []), 'Assets: ',
+  ].join(' | ');
+  const upTo = (n) => start + assetKeys.slice(0, n).join(', ') + (n < assetKeys.length ? ` and ${assetKeys.length - n} more` : '');
+  let n = assetKeys.length;
+  while (n > 1 && upTo(n).length > MAX_DESCRIPTION) n -= 1;
+  return upTo(n);
+}
+
+// current comes from the whole register, also when only a few drawings are written: every write replaces the text of the last one.
+export function toDesignObject(drawing, { now, current, issueKeys = [] }) {
   const { number, title, revision, status, issuedDate, url } = drawing;
   const issued = `${issuedDate}T00:00:00Z`;
   return {
@@ -15,7 +35,7 @@ export function toDesignObject(drawing, { now, issueKeys = [] }) {
     id: designId(drawing),
     updateSequenceNumber: now.getTime(),
     displayName: `${number} Rev ${revision} [${status}] ${title}`,
-    description: `Drawing: ${number} | Revision: ${revision} | Status: ${status} | Issued: ${issuedDate}`,
+    description: describe(drawing, current.get(number.toUpperCase())),
     url,
     createdAt: issued,
     lastUpdatedAt: issued,
