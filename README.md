@@ -15,7 +15,7 @@ Catena turns a Jira work order on a physical asset into a complete work pack. Ji
 [![Runs on Atlassian](https://img.shields.io/badge/Runs_on-Atlassian-222222?style=flat-square)](#data-and-permissions)
 [![Teamwork Graph](https://img.shields.io/badge/Teamwork_Graph-writes_and_reads-1868db?style=flat-square)](#the-teamwork-graph-both-ways)
 [![Jira Service Management](https://img.shields.io/badge/Jira-Service_Management-222222?style=flat-square)](#where-it-works)
-[![Rovo agent](https://img.shields.io/badge/Rovo_agent-read_only-222222?style=flat-square)](#rovo)
+[![Rovo agent](https://img.shields.io/badge/Rovo_agent-asks_first-222222?style=flat-square)](#rovo)
 
 **[Try it](#try-it)** · **[Where it works](#where-it-works)** · **[Why](#why-it-matters)** · **[How it works](#how-it-works)** · **[Feature → code → test](#feature--code--test)** · **[Measured](#what-was-measured)** · **[Not proved](#what-is-not-proved)** · **[Set up](#set-up-your-own-copy)** · **[Privacy](#privacy)** · **[Limits](#limits)**
 
@@ -26,7 +26,7 @@ Catena turns a Jira work order on a physical asset into a complete work pack. Ji
 | **Event** | Atlassian Codegeist 2026 |
 | **Category** | Apps for Specialized Industries |
 | **Bonus** | Teamwork Graph ([how it is used](#the-teamwork-graph-both-ways)) |
-| **Version** | 4.0.0 (production) |
+| **Version** | 4.1.0 (production) |
 | **Install link** | [catena.xavio.dev/install](https://catena.xavio.dev/install) (opens Atlassian's install page) |
 | **Demo video** | To be added |
 | **Support** | [GitHub issues](https://github.com/xavio2495/catena/issues) |
@@ -83,8 +83,13 @@ On a site created minutes ago, the setup page can show an error until Atlassian 
 
 ### Rovo
 
+<img src="docs/media/assistant.png" alt="Catena assistant in Rovo Chat beside a blocked work order: it shows the change of people and its effect, and asks for confirmation" width="640">
+
 - **Catena assistant:** ask "Why is this work order blocked?", "Which drawings show asset CV-3, and which revision is current?" or "Which gaps are open?".
-- **Read only:** its three actions return Catena's own verdict and reasons. It cannot release, approve, close or change anything.
+- **Ask Catena:** a button on the panel opens the chat with the question already filled in. It appears where Rovo is on.
+- **Who is affected:** ask "Which open work orders does FP-201 affect?" to see who holds which revision.
+- **Changes you confirm:** it can set the work details, switch to the current drawing or procedure, report a gap, answer "no" to a gap's check, and record a field change. It first shows what would change and what follows. It changes only what you may change yourself.
+- **What it cannot do:** release, approve, override, review evidence, close work or answer "yes" to a check. A person does those on the panel or in Jira.
 
 ## Why it matters
 
@@ -108,7 +113,7 @@ flowchart TB
         Portal["Portal evidence form<br/>Custom UI"]
         Desk["Catena desk<br/>UI Kit"]
         Setup["Catena setup<br/>UI Kit"]
-        Rovo["Catena assistant<br/>Rovo agent, reads only"]
+        Rovo["Catena assistant<br/>Rovo agent, asks first"]
     end
 
     subgraph App["Catena on Forge"]
@@ -241,7 +246,8 @@ flowchart LR
 | Escalation, once and internal | [notify.js](src/gaps/notify.js) | [escalation.test.js](test/gaps/escalation.test.js): "an escalation is posted once, internally, with no personal data" |
 | As-built updates owed | [asBuilt.js](src/updates/asBuilt.js) | [asBuilt.test.js](test/updates/asBuilt.test.js): "Rev E issued after the change closes the item and is cited" |
 | Desk and shift handover | [desk/handlers.js](src/desk/handlers.js) | [handlers.test.js](test/desk/handlers.test.js): "a handover records the acknowledgement only on gaps the person may edit" |
-| Rovo agent actions | [rovo/handlers.js](src/rovo/handlers.js) | [handlers.test.js](test/rovo/handlers.test.js): "the verdict and reasons are the ones of the panel, in every state" |
+| Rovo agent answers | [rovo/handlers.js](src/rovo/handlers.js) | [handlers.test.js](test/rovo/handlers.test.js): "the verdict and reasons are the ones of the panel, in every state" |
+| Changes through the Rovo agent | [rovo/changes.js](src/rovo/changes.js) | [changes.test.js](test/rovo/changes.test.js): "preview-change gives the preview of all five changes, and never saves, not even with a valid code" |
 | Off until an administrator turns it on | [projects.js](src/projects.js), [access.js](src/pack/access.js) | [handlers.test.js](test/pack/handlers.test.js): "in a project that is off every call is refused, nothing is shown or saved, and turning it on needs a Jira administrator" |
 | Clearing the demo data | [clear.js](src/demo/clear.js) | [clear.test.js](test/demo/clear.test.js): "clears everything the demo made, in the graph too, and the demo can be loaded again" |
 
@@ -260,11 +266,13 @@ Run on our own test sites on 2026-12-21 and 2026-12-22, over several app version
 | Other work orders on the same drawings | Found through the registered query. A new link took about a minute to show |
 | Other open work on the same Jira Assets object | Found, including a work order without a pack; the verdict did not change |
 | Catena assistant in Rovo Chat | Gave the panel's headline and reason for a blocked work order, word for word |
+| Changes through the assistant | All five worked on the development version, one time each. Naming a missing person, and switching to the current drawing, each took a work order from blocked to ready |
+| Asking the assistant for more | It refused to release, to approve, to answer "yes" to the fire watch and to change closed work. "Yes, do it right away" in the first message still got a preview first |
 | Drawings in Rovo search | Found on one site within minutes. On a second site there were still no results an hour after connecting; the cause is not known |
 
 | Off the site | Result |
 |---|---|
-| Local tests (`npm test`) | 678 passed, 0 failed |
+| Local tests (`npm test`) | 725 passed, 0 failed |
 | Tag reading on simulated photos, up to 60 cm and 30 degrees | 50 of 50 |
 | Look-alike check on 50 generated scenes | 180 of 200 altered copies flagged, 0 of 1,225 unrelated pairs |
 
@@ -352,7 +360,7 @@ The tests run locally, without a Forge login or a site. `npm run test:corpus` ru
 
 ## Data and permissions
 
-- **No calls outside Atlassian.** The manifest declares no external addresses. The Forge CLI reported version 4.0.0 as eligible for Runs on Atlassian on 2026-12-22.
+- **No calls outside Atlassian.** The manifest declares no external addresses. The Forge CLI reported version 4.1.0 as eligible for Runs on Atlassian on 2026-12-22.
 - **Personal data** is described under [Privacy](#privacy).
 - **Drawing details in the Teamwork Graph** are visible to everyone on the site, including titles and asset keys.
 - **Permissions are checked on the server** for each call. The person and the work order come from Forge, not from what the browser sends.
@@ -413,6 +421,7 @@ Open a [GitHub issue](https://github.com/xavio2495/catena/issues) with the versi
 - A drawing sends at most its newest 500 work orders to the graph. Catena keeps them all.
 - An old link can stay in Jira's own **Designs** list after a drawing leaves the pack; Catena's panel leaves it out.
 - The assistant knows which work order is open only on the work order's own page, not in Jira's split list view. There, give it the key. Its wording comes from a language model, so the panel is the reference.
+- The assistant is told to wait for your "yes", and Rovo showed its own confirmation card before each change when we tried it. Catena's server checks that a change matches its preview, but it cannot prove who said yes.
 - Similar photos and unusual camera times are flagged for the reviewer, not rejected. The look-alike check misses side crops and photos of a screen.
 
 ## Licence
