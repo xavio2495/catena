@@ -195,7 +195,7 @@ A gap can have five kinds of limit: a date, a counter, an event, a condition tha
 
 ```mermaid
 flowchart LR
-    Register["Drawing register<br/>CSV or PDF title block"]
+    Register["Drawing register<br/>CSV, PDF title block or typed"]
     Packs["Work packs<br/>which drawings, which work order"]
 
     subgraph TWG["Teamwork Graph"]
@@ -232,7 +232,7 @@ flowchart LR
 | Release rule, one for the panel and the validator | [release.js](src/rules/release.js), [handlers.js](src/pack/handlers.js) | [handlers.test.js](test/pack/handlers.test.js): "a Rev D loaded after assembly is refused by the validator without reopening the pack" |
 | Override for listed problems only | [release.js](src/rules/release.js) | [handlers.test.js](test/pack/handlers.test.js): "an override holds in the panel and the validator for the problem shown, and not for the next one" |
 | Drawing register from CSV | [register.js](src/register/register.js) | [register.test.js](test/register/register.test.js): "Rev D supersedes Rev C, then Rev E supersedes Rev D" |
-| Drawing details read from a PDF title block | [titleBlock.js](src/register/titleBlock.js) | [titleBlock.test.js](test/register/titleBlock.test.js): "reads a title block with values beside, after and below the labels" |
+| Drawing details read from a PDF title block | [titleBlock.js](src/register/titleBlock.js) | [titleBlock.test.js](test/register/titleBlock.test.js): "reads a title block with values beside, after and below the labels", "reads a plotted CAD title block, upright or sideways, and takes the date from the revision table" |
 | Procedure from Confluence, with its state | [sources.js](src/pack/sources.js) | [handlers.test.js](test/pack/handlers.test.js): "a missing Confluence space and refused access block release with different reasons" |
 | Drawings and links written to the graph | [connector.js](src/graph/connector.js), [design.js](src/graph/design.js) | [graph.test.js](test/graph/graph.test.js): "two people who open work orders on one drawing at once both keep their link, in the graph too" |
 | Nothing personal in the graph | [design.js](src/graph/design.js) | [handlers.test.js](test/pack/handlers.test.js): "leak test: the graph gets drawings and work order keys, never people, certificates or emails" |
@@ -268,6 +268,10 @@ Run on our own test sites on 2026-12-21 and 2026-12-22, over several app version
 | Catena assistant in Rovo Chat | Gave the panel's headline and reason for a blocked work order, word for word |
 | Changes through the assistant | All five worked on the development version, one time each. Naming a missing person, and switching to the current drawing, each took a work order from blocked to ready |
 | Asking the assistant for more | It refused to release, to approve, to answer "yes" to the fire watch and to change closed work. "Yes, do it right away" in the first message still got a preview first |
+| Drawings from real CAD systems | A SolidWorks sheet was read completely, date included, and saved. A BricsCAD diagram had no title block, so its details were typed. Both then made a pack that was ready to release |
+| A drawing set of 8.3 MB, 36 pages | Uploaded, read and refused with the reason |
+| One contractor against another's work orders, real portal-only customer | Jira refused the page and its data. When one was shared with them, Catena showed its progress and item names only: no readings, photos, notes or people |
+| An administrator's override | Shown as "Released by override", with the problem, the reason, the name and the time |
 | Drawings in Rovo search | Found on one site within minutes. On a second site there were still no results an hour after connecting; the cause is not known |
 
 | Off the site | Result |
