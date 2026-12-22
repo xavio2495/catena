@@ -10,7 +10,8 @@ export function toDesignObject(drawing, { now, issueKeys = [] }) {
   const { number, title, revision, status, issuedDate, url } = drawing;
   const issued = `${issuedDate}T00:00:00Z`;
   return {
-    schemaVersion: '1.0',
+    // The graph refuses designs in any other version.
+    schemaVersion: '2.0',
     id: designId(drawing),
     updateSequenceNumber: now.getTime(),
     displayName: `${number} Rev ${revision} [${status}] ${title}`,
