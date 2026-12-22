@@ -270,7 +270,7 @@ Run on our own test sites on 2026-12-21 and 2026-12-22, over several app version
 | Asking the assistant for more | It refused to release, to approve, to answer "yes" to the fire watch and to change closed work. "Yes, do it right away" in the first message still got a preview first |
 | Drawings from real CAD systems | A SolidWorks sheet was read completely, date included, and saved. A BricsCAD diagram had no title block, so its details were typed. Both then made a pack that was ready to release |
 | A drawing set of 8.3 MB, 36 pages | Uploaded, read and refused with the reason |
-| One contractor against another's work orders, real portal-only customer | Jira refused the page and its data. When one was shared with them, Catena showed its progress and item names only: no readings, photos, notes or people |
+| Two contractors on one site, two real portal-only customers | Each saw only their own work order. Jira refused the other's page, status, attachments and people, both ways. When an unrelated work order was shared with one of them, Catena showed its progress and item names only: no readings, photos, notes or people |
 | An administrator's override | Shown as "Released by override", with the problem, the reason, the name and the time |
 | Drawings in Rovo search | Found on one site within minutes. On a second site there were still no results an hour after connecting; the cause is not known |
 
@@ -286,7 +286,6 @@ Run on our own test sites on 2026-12-21 and 2026-12-22, over several app version
 - **A tag on paper:** not tried. On the phone the tag was shown on a screen.
 - **SharePoint and Google Drive:** not built and not tested. Procedures come from Confluence only.
 - **A real second person:** the second approver and an independent reviewer were simulated by demo mode.
-- **Two contractors, both ways, on a live site:** one real customer account was kept out of another contractor's work orders. The reverse needs a second customer account; it is tested locally, against a fake Jira.
 - **Clearing the demo data:** tested locally, never run on a site.
 - **The assistant on the production version:** it was tried on the development version only.
 - **Every CAD title block:** of 26 public or supplied CAD files, 2 were read completely and 3 in part. The others draw their text as lines, label nothing or hold several drawings, so a person types the details.
