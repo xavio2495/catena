@@ -313,7 +313,8 @@ const App = () => {
   const waiting = review.data ? review.data.record?.status : record.evidence;
   const fix = (f) => (f.tab ? setTab(f.tab) : run(f.call, f.payload));
   const inAssets = assets.assets?.items ?? [];
-  const otherAsset = inAssets.length > 0 && !inAssets.some((a) => a.key === data.details.assetKey);
+  // An asset under a name no drawing uses may well be the same one, so only a known other asset counts.
+  const otherAsset = inAssets.some((a) => a.key) && !inAssets.some((a) => a.key === data.details.assetKey);
   const lines = { time, busy, fix, canEdit: data.canEdit };
   return (
     <Stack space="space.200">
