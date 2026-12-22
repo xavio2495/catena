@@ -35,8 +35,8 @@ query catena_sharedDrawings($queryKey: String!, $queryParams: CypherRequestParam
               id
               data {
                 __typename
-                ... on ExternalDesign { externalId displayName }
-                ... on JiraWorkItem { key summary status { statusCategory { key } } }
+                ... on ExternalDesign { externalId }
+                ... on JiraWorkItem { key }
               }
             }
           }
@@ -104,31 +104,28 @@ export async function readLinkedDesigns({ requestGraph, cloudId, issueId, expect
 
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]{0,99}-\d{1,19}$/;
 
-// Other work orders linked to the same drawings, one item each, as the person may see them.
-// register is every drawing the register knows. Its number and revision are shown, never the graph's own text, and a
-// design of another app is left out. finished holds the keys of finished work orders.
-export async function readSharedDrawings({ requestGraph, queryKey = SHARED_DRAWINGS_KEY, cloudId, issueId, issueKey, register, now = new Date() }) {
+// Other work orders linked to the same drawings: { key, drawings } each. The caller asks Jira about them before showing any.
+// register is every drawing the register knows. Its number and revision are used, never the graph's own text, and a
+// design of another app is left out.
+export async function readSharedDrawings({ requestGraph, queryKey = SHARED_DRAWINGS_KEY, cloudId, issueId, issueKey, register }) {
   const self = issueAri(cloudId, issueId);
   const { nodes, error } = await readPages(requestGraph, SHARED_DRAWINGS_QUERY, { queryKey, queryParams: { id: self } }, 'customQuery');
   const drawings = new Map(register.map((d) => [designId(d), d]));
   const orders = new Map();
-  const finished = new Set();
+  let empty = 0;
   for (const node of nodes) {
     const columns = Array.isArray(node?.columns) ? node.columns : [];
     const value = (name) => columns.find((c) => c?.key === name)?.value;
     const other = value('other');
-    const { key, summary, status } = other?.data ?? {};
-    const drawing = drawings.get(value('design')?.data?.externalId);
+    const design = value('design');
+    if (!other?.data || !design?.data) empty += 1;
+    const key = other?.data?.key;
+    const drawing = drawings.get(design?.data?.externalId);
     if (!drawing || typeof key !== 'string' || !ISSUE_KEY.test(key) || other.id === self || key === issueKey) continue;
-    if (status?.statusCategory?.key === 'done') {
-      finished.add(key);
-      continue;
-    }
-    if (!orders.has(key)) orders.set(key, { key, summary: typeof summary === 'string' ? summary.slice(0, 255) : '', drawings: new Map() });
+    if (!orders.has(key)) orders.set(key, new Map());
     const { number, revision } = drawing;
-    orders.get(key).drawings.set(designId(drawing), { number, revision, superseded: drawing.status === 'superseded' });
+    orders.get(key).set(designId(drawing), { number, revision, superseded: drawing.status === 'superseded' });
   }
-  const items = [...orders.values()].map((order) => ({ ...order, drawings: [...order.drawings.values()] }));
-  const state = error ? 'not-connected' : items.length ? 'found' : 'none';
-  return { state, source: 'Teamwork Graph', at: now.toISOString(), items, finished: [...finished], ...(error && { error }) };
+  if (empty) console.warn('Graph rows without data', { rows: empty });
+  return { items: [...orders].map(([key, found]) => ({ key, drawings: [...found.values()] })), error };
 }

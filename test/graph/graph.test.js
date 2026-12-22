@@ -241,11 +241,11 @@ test('the graph query is named the way the graph demands', () => {
 });
 
 const revB = { ...drawing, revision: 'B', status: 'superseded' };
-const row = (design, key, { id = `ari:cloud:jira:x:issue/${key}`, summary = `Work ${key}`, category = 'new' } = {}) => ({
+const row = (design, key, { id = `ari:cloud:jira:x:issue/${key}` } = {}) => ({
   node: {
     columns: [
       { key: 'design', value: { id: 'd', data: { externalId: typeof design === 'string' ? design : designId(design), displayName: 'graph text' } } },
-      { key: 'other', value: { id, data: { key, summary, status: category && { statusCategory: { key: category } } } } },
+      { key: 'other', value: { id, data: { key } } },
     ],
   },
 });
@@ -266,41 +266,42 @@ test('shared drawings are grouped by work order, without repeats or the work ord
     row(drawing, 'WO-2'), row(second, 'WO-2'), row(drawing, 'WO-2'), row(revB, 'WO-3'),
     row(drawing, 'WO-1'), row(drawing, 'OLD-9', { id: 'ari:cloud:jira:x:issue/1' }),
   ]]);
-  assert.equal(out.state, 'found');
+  assert.equal(out.error, null);
   assert.deepEqual(out.items, [
-    { key: 'WO-2', summary: 'Work WO-2', drawings: [{ number: 'FP-201', revision: 'C', superseded: false }, { number: 'FP-105', revision: 'C', superseded: false }] },
-    { key: 'WO-3', summary: 'Work WO-3', drawings: [{ number: 'FP-201', revision: 'B', superseded: true }] },
+    { key: 'WO-2', drawings: [{ number: 'FP-201', revision: 'C', superseded: false }, { number: 'FP-105', revision: 'C', superseded: false }] },
+    { key: 'WO-3', drawings: [{ number: 'FP-201', revision: 'B', superseded: true }] },
   ]);
 });
 
 test('short and empty pages are followed while there are more, and a list that never ends is not a full one', async () => {
   const sent = [];
   const out = await shared([[row(drawing, 'WO-2')], [], [row(second, 'WO-3')]], sent);
-  assert.deepEqual([out.state, out.items.map((i) => i.key)], ['found', ['WO-2', 'WO-3']]);
+  assert.deepEqual([out.error, out.items.map((i) => i.key)], [null, ['WO-2', 'WO-3']]);
   assert.deepEqual(sent.map((v) => v.after), [null, '1', '2']);
   assert.deepEqual(sent[2], { queryKey: 'q1', queryParams: { id: 'ari:cloud:jira:x:issue/1' }, after: '2' });
   const endless = await shared(Array(50).fill([row(drawing, 'WO-2')]));
-  assert.equal(endless.state, 'not-connected');
   assert.match(endless.error, /Incomplete/);
 });
 
-test('a refused or broken shared read is never "none found", and keeps the rows it has', async () => {
+test('a refused or broken shared read says so, and keeps the rows it has', async () => {
   const refusal = { data: { customQuery: null }, errors: [{ message: 'no', extensions: { code: 'QUERY_NOT_FOUND' } }] };
   for (const bad of [refusal, { data: null }, new Error('network')]) {
-    assert.equal((await shared([bad])).state, 'not-connected');
+    assert.ok((await shared([bad])).error);
     const half = await shared([[row(drawing, 'WO-2')], bad]);
-    assert.deepEqual([half.state, half.items.length, Boolean(half.error)], ['not-connected', 1, true]);
+    assert.deepEqual([half.items.length, Boolean(half.error)], [1, true]);
   }
-  assert.equal((await shared([[]])).state, 'none');
+  assert.deepEqual(await shared([[]]), { items: [], error: null });
   await assert.rejects(shared([Object.assign(new Error('x'), { name: 'NEEDS_AUTHENTICATION_ERR' })]), { name: 'NEEDS_AUTHENTICATION_ERR' });
 });
 
-test('a bad key, a bad row and a design of another app are skipped, and finished work is only counted', async () => {
+test('a bad key, a bad row and a design of another app are skipped, and only the number of empty rows is logged', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const hidden = row(drawing, 'WO-8');
+  hidden.node.columns[1].value.data = null;
   const bad = ['javascript:alert(1)', '../x-1', 'WO-2/..', 'wo-2', '', null, ['WO-2'], 7].map((key) => row(drawing, key));
-  const out = await shared([[
-    ...bad, null, { node: null }, { node: {} }, { node: { columns: 'x' } }, { node: { columns: [null, { key: 'other', value: null }] } },
-    row('figma-1', 'WO-4'), row(drawing, 'WO-5', { category: 'done' }), row(second, 'WO-5', { category: 'done' }),
-    row(drawing, 'WO-6', { category: null, summary: { html: 1 } }),
-  ]]);
-  assert.deepEqual([out.items.map((i) => [i.key, i.summary]), out.finished], [[['WO-6', '']], ['WO-5']]);
+  assert.deepEqual((await shared([[...bad, row('figma-1', 'WO-4'), row(drawing, 'WO-6')]])).items.map((i) => i.key), ['WO-6']);
+  assert.equal(warn.mock.callCount(), 0);
+  const out = await shared([[hidden, null, { node: null }, { node: { columns: 'x' } }, { node: { columns: [null, { key: 'other', value: null }] } }, row(drawing, 'WO-6')]]);
+  assert.deepEqual(out.items.map((i) => i.key), ['WO-6']);
+  assert.deepEqual(warn.mock.calls.map((c) => c.arguments), [['Graph rows without data', { rows: 5 }]]);
 });
