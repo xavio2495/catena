@@ -40,7 +40,7 @@ const text = (v, max, what) => {
 
 // Called by whatever creates the work order, after it has checked that the user may do so.
 export async function openRecord(store, input) {
-  const { requestKey, issueId, assetKey, assetName, outcome, window, timeZone, coordinator, limitText, gapId, people } = input;
+  const { requestKey, issueId, assetKey, outcome, window, timeZone, coordinator, gapId, people } = input;
   if (!isRequestKey(requestKey)) throw new UserError('invalid request key');
   if (!(instant(window?.start) < instant(window?.end)) || !isTimeZone(timeZone)) throw new UserError('invalid window or time zone');
   if (!Array.isArray(people) || !people.length || people.some((p) => !p?.id || !p.name || !p.role)) {
@@ -50,12 +50,10 @@ export async function openRecord(store, input) {
     recordId: requestKey,
     issueId,
     assetKey: text(assetKey, 64, 'asset'),
-    assetName: text(assetName ?? assetKey, 200, 'asset name'),
     outcome: text(outcome, 40, 'outcome'),
     window: { start: window.start, end: window.end },
     timeZone,
     coordinator: text(coordinator, 100, 'coordinator'),
-    limitText: limitText ? text(limitText, 200, 'limit') : null,
     gapId: gapId ?? null,
     people,
     tag: null,
@@ -84,14 +82,15 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
     return { ...who, stored, id: stored?.id ?? who.key };
   }
 
+  // Only older records hold their own limitText and assetName.
   function limitFor(record, gap) {
-    if (!gap) return { text: record.limitText, dueAt: null, state: null };
+    if (!gap) return { text: record.limitText ?? null, dueAt: null, state: null };
     const r = evaluateGap(gap.body, now());
     const by = r.decidedBy ?? r.next;
-    return { text: r.decidedBy?.text ?? r.limits.find((l) => l.id === by?.id)?.text ?? record.limitText, dueAt: r.next?.dueAt ?? null, state: r.state };
+    return { text: r.decidedBy?.text ?? r.limits.find((l) => l.id === by?.id)?.text ?? record.limitText ?? null, dueAt: r.next?.dueAt ?? null, state: r.state };
   }
 
-  const nameOf = async (record) => (await findAsset(store, record.assetKey)).asset?.name ?? record.assetName;
+  const nameOf = async (record) => (await findAsset(store, record.assetKey)).asset?.name ?? record.assetName ?? record.assetKey;
 
   // A check may name another record. Show its key only to someone who can open that record.
   async function redact(checks, accountId, ownKey) {
@@ -280,8 +279,15 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
         }
         claims[def.id] = claim;
       }
-      await store.save('evidence', id, { ...record, claims, submitterId: accountId, status: 'checking', checkingAt: at }, stored.version);
-      await queue.push({ body: { requestKey: id } });
+      const saved = await store.save('evidence', id, { ...record, claims, submitterId: accountId, status: 'checking', checkingAt: at }, stored.version);
+      try {
+        await queue.push({ body: { requestKey: id } });
+      } catch (error) {
+        // No check will run, so the record goes back as it was and the person can send again at once.
+        await store.save('evidence', id, record, saved)
+          .catch((e) => console.error('evidence put-back failed', e?.name));
+        throw error;
+      }
       await kvs.delete(draftKey(id, accountId)).catch(() => {}); // it expires in a day anyway
       return { state: 'checking' };
     },
