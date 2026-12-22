@@ -46,6 +46,22 @@ test('orientation and camera time are read from EXIF, and a turned copy hashes t
   assert.deepEqual(exif(bytes), { orientation: 6, time: '2026:12:22 11:00:00' });
   assert.deepEqual(exif(Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 9, 0x45])), { orientation: 1, time: null });
 
+  // The same block with OffsetTimeOriginal, which phones add.
+  const timed = (offset) => {
+    const more = Buffer.alloc(95);
+    tiff.copy(more, 0, 0, 38);
+    more.writeUInt16BE(2, 38);
+    tiff.copy(more, 40, 40, 52);
+    more.writeUInt32BE(68, 48);
+    more.writeUInt16BE(0x9011, 52); more.writeUInt16BE(2, 54); more.writeUInt32BE(7, 56); more.writeUInt32BE(88, 60);
+    tiff.copy(more, 68, 56, 76);
+    more.write(offset, 88, 'latin1');
+    const header = Buffer.from([0xff, 0xe1, 0, more.length + 8, ...Buffer.from('Exif\0\0', 'latin1')]);
+    return exif(Buffer.concat([jpg.subarray(0, 2), header, more, jpg.subarray(2)])).time;
+  };
+  assert.equal(timed('+05:30\0'), '2026-12-22T11:00:00+05:30');
+  assert.equal(timed('   :  \0'), '2026:12:22 11:00:00', 'an empty offset is ignored');
+
   // The stored pixels turned a quarter counter-clockwise need orientation 6 to stand upright again.
   const upright = scene(3, 320, 240);
   const stored = { width: 240, height: 320, data: Buffer.alloc(upright.data.length) };

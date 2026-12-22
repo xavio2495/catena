@@ -29,7 +29,7 @@ const PRESENT = {
   attestation: (i) => filled(i.text) && filled(i.by) && !Number.isNaN(instant(i.at)),
 };
 
-// EXIF times usually carry no offset; read those as site local time.
+// Older cameras write no offset; read those as site local time.
 function exifInstant(v, timeZone) {
   const m = /^(\d{4})[:-](\d\d)[:-](\d\d)[ T](\d\d):(\d\d):(\d\d)$/.exec(v);
   if (!m) return instant(v);

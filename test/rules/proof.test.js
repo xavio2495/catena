@@ -45,6 +45,7 @@ const cases = [
   ['C5 end of window', (s) => { photo(s).receivedAt = '2026-12-22T16:00:00Z'; }, 'ok'],
   ['C6 camera time before print', (s) => { photo(s).exifTime = '2026:12:01 10:00:00'; }, 'flag', 'C6'],
   ['C6 local camera time inside', (s) => { s.timeZone = 'Asia/Kolkata'; photo(s).exifTime = '2026:12:22 15:00:00'; }, 'ok'],
+  ['C6 phone on another offset than the site', (s) => { s.timeZone = 'UTC'; photo(s).exifTime = '2026-12-22T15:30:00+05:30'; }, 'ok'],
   ['C6 unreadable camera time', (s) => { photo(s).exifTime = 'yesterday'; }, 'flag', 'C6'],
   ['C6 good EXIF does not rescue a late upload', (s) => { photo(s).exifTime = '2026-12-22T11:00:00Z'; photo(s).receivedAt = '2026-12-23T11:00:00Z'; }, 'flag', 'C5'],
   ['C7 below range', (s) => { s.items[1].value = 45; }, 'reject', 'C7'],
