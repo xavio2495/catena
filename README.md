@@ -6,9 +6,9 @@
 
 # Catena
 
-### **Release field work only when every drawing, procedure and certificate behind it is current.**
+### **Stop field work on outdated drawings.**
 
-Catena turns a Jira work order on a physical asset into a complete work pack. Jira refuses the release while any part is out of date, the crew proves the work from a phone, and what is left undone stays visible until someone closes it.
+Catena is a Jira Service Management app for maintenance on physical assets. It checks the drawings, procedure and certificates behind a work order, and Jira blocks the job if any of them is out of date. Contractors then prove the work with photos from their phone.
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-2f855a?style=flat-square)](./LICENSE)
 [![Atlassian Forge](https://img.shields.io/badge/Atlassian-Forge-222222?style=flat-square)](#architecture)
@@ -94,12 +94,12 @@ On a site created minutes ago, the setup page can show an error until Atlassian 
 
 ## Why it matters
 
-- **Old drawings reach the field.** A crew that isolates the wrong valve because a drawing was superseded last week has done nothing wrong by its own paperwork.
-- **Proof is easy to recycle.** A photo sent by email says little about which job it belongs to.
-- **Temporary states get forgotten.** A sprinkler zone that is shut "for today" needs a limit and an owner, or it stays shut.
-- **Drawings fall behind the building.** If nobody records that a field change owes an update, the next crew starts from a wrong drawing.
+- **Crews work from old drawings.** A drawing is replaced after the job was planned, nobody tells the crew, and they close the wrong valve.
+- **Photos are hard to trust.** A photo sent by email doesn't show which job it was taken for.
+- **Temporary fixes are forgotten.** A sprinkler zone is shut "for today" and is still shut a month later.
+- **Changes on site don't reach the drawing.** The next crew then starts from a drawing that is wrong.
 
-Catena keeps these four in one chain on the work order, so a break in one is seen before the next step.
+Catena deals with all four on the work order itself.
 
 ## How it works
 
