@@ -142,7 +142,7 @@ h3 { font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -.025
 .banner { position: relative; margin: 40px clamp(14px, 2.4vw, 40px); min-height: 560px; border-radius: 28px; overflow: hidden; display: flex; align-items: flex-end; }
 .banner > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .banner::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent, rgb(0 0 0 / .8)); }
 .banner div { position: relative; z-index: 1; padding: clamp(26px, 4.4vw, 64px); color: #fff; } .banner p { margin: 12px 0 26px; color: rgb(255 255 255 / .84); font-size: 20px; }
-.button.light { background: #fff; color: var(--ink); } .button.light:hover { background: #e9e9ea; }
+.button.light { background: #fff; color: var(--ink); } .button.light:hover { background: #e9e9ea; } .button.glass { background: rgb(255 255 255 / .18); } .button.glass:hover { background: rgb(255 255 255 / .3); } .banner .actions { margin: 0; }
 .grid { margin-top: 48px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; } .grid a { padding: 28px 28px 34px; border-radius: 18px; background: #f6f6f7; text-decoration: none; transition: background .2s; } .grid a:hover { background: #ececee; } .grid p { margin-top: 8px; }
 .note { margin-top: 44px; max-width: 44em; font-size: 19px; }
 .install ol { margin: 44px 0 0; padding: 0; list-style: none; counter-reset: n; display: grid; grid-template-columns: repeat(3, 1fr); gap: 36px; } .install li { counter-increment: n; } .install li::before { content: counter(n); display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 16px; border-radius: 50%; background: var(--ink); color: #fff; font-weight: 600; font-size: 19px; }

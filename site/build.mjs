@@ -2,7 +2,7 @@
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 
 const here = import.meta.dirname, read = (f) => readFileSync(`${here}/${f}`, 'utf8');
-const INSTALL = 'https://install.catena.xavio.dev', REPO = 'https://github.com/xavio2495/catena';
+const INSTALL = 'https://install.catena.xavio.dev', REPO = 'https://github.com/xavio2495/catena', VIDEO = 'https://www.youtube.com/watch?v=-UlDvWi5UPA';
 const GROUPS = [['Start here', 4], ['Everyday use', 5], ['Connected apps', 3], ['Help', 2]];
 const credits = read('pages/credits.html');
 
@@ -42,7 +42,7 @@ const page = ({ title, about, body, path, script, cls = '' }) => `<!doctype html
 ${body}</main>
 <footer>
   <p>Made for Atlassian Codegeist 2026. Catena is an independent app, not made by Atlassian. The jobs, people and drawings shown are sample data.</p>
-  <nav aria-label="More"><a href="/story">See it work</a><a href="/docs">Docs</a><a href="${REPO}">GitHub</a><a href="/docs/privacy">Privacy</a><a href="${REPO}/issues">Support</a></nav>
+  <nav aria-label="More"><a href="/story">See it work</a><a href="${VIDEO}">Video</a><a href="/docs">Docs</a><a href="${REPO}">GitHub</a><a href="/docs/privacy">Privacy</a><a href="${REPO}/issues">Support</a></nav>
   ${path.startsWith('/docs') ? '' : credits}</footer>
 </body>
 </html>

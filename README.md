@@ -30,7 +30,7 @@ Catena is a Jira Service Management app for maintenance on physical assets. It c
 | **Website** | [catena.xavio.dev](https://catena.xavio.dev) |
 | **How to use it** | [Docs](https://catena.xavio.dev/docs) |
 | **Install link** | [install.catena.xavio.dev](https://install.catena.xavio.dev) (opens Atlassian's install page) |
-| **Demo video** | To be added |
+| **Demo video** | [Watch on YouTube](https://www.youtube.com/watch?v=-UlDvWi5UPA) (2:17) |
 | **Support** | [GitHub issues](https://github.com/xavio2495/catena/issues) |
 | **First pack** | Fire sprinkler impairment, in [fire-impairment.json](src/packs/fire-impairment.json) |
 
