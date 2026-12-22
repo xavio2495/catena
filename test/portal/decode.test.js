@@ -45,6 +45,18 @@ test('decodes the nonce from a 12 MP frame', (t) => {
   assert.equal(tagNonce(hit.text), 'K7M2QX9RTA');
 });
 
+test('a photo without a tag is tried up to 2000 px, and a smaller one at its own size last', () => {
+  const tried = (longEdge) => {
+    const sizes = [];
+    assert.equal(decodeQr(longEdge, (edge) => (sizes.push(edge), { data: new Uint8ClampedArray(40 * 40 * 4).fill(255), width: 40, height: 40 })), null);
+    return sizes;
+  };
+  assert.deepEqual(tried(4032), [1000, 1200, 1400, 2000]);
+  assert.deepEqual(tried(2000), [1000, 1200, 1400, 2000]);
+  assert.deepEqual(tried(1600), [1000, 1200, 1400, 1600]);
+  assert.deepEqual(tried(800), [800]);
+});
+
 test('only the tag format yields a nonce', () => {
   for (const bad of ['javascript:alert(1)//?tag=K7M2QX9RTA', 'https://x.example/?tag=short', 'K7M2QX9RTA']) {
     assert.equal(tagNonce(bad), null);
