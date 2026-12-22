@@ -7,16 +7,17 @@ import { checkPayload, hasPermission, Refused } from './guards.js';
 const SHOWN = [Refused, ConflictError, StorageError, RangeError];
 
 export function adminDefine(resolver) {
-  return (name, fields, run) => {
+  // raw: the storage bridge needs the answer as it is, and an error to stop on.
+  return (name, fields, run, { raw = false } = {}) => {
     resolver.define(name, async ({ payload, context }) => {
       const started = Date.now();
       try {
         const admin = await api.asUser().requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
         if (!(await hasPermission(admin, 'ADMINISTER'))) throw new Refused('Jira administrators only');
         const result = await run(checkPayload(payload, fields), context);
-        return { ok: true, ms: Date.now() - started, result };
+        return raw ? result : { ok: true, ms: Date.now() - started, result };
       } catch (error) {
-        if (needsConsent(error)) throw error;
+        if (needsConsent(error) || raw) throw error;
         if (SHOWN.some((type) => error instanceof type)) return { ok: false, error: error.message };
         console.error('Admin call failed', { call: name, error: error.name });
         return { ok: false, error: `${error.name}: the call failed` };

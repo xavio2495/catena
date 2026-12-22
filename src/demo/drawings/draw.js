@@ -46,7 +46,7 @@ const sheet = ({ number, title, revision, issued, note }, content) => ({
     ...content.flat(Infinity),
     box(700, 660, 484, 124, { fill: '#ffffff' }), line([[700, 696], [1184, 696]]), line([[700, 732], [1184, 732]]), line([[880, 696], [880, 732]]),
     label(714, 684, `TITLE: ${title}`), label(714, 720, `DRAWING NO: ${number}`), label(894, 720, `REV: ${revision}`),
-    line([[980, 696], [980, 732]]), label(994, 720, `DATE: ${issued}`),
+    line([[980, 696], [980, 732]]), label(994, 720, `ISSUED: ${issued}`),
     label(714, 763, `NOTE: ${note}`),
   ],
 });

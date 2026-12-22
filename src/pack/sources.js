@@ -95,7 +95,7 @@ export async function readProcedure({ api, route, asApp, match }) {
       const body = await res.json();
       pages.push(...body.results);
       // Only the cursor is taken from the link, never its address.
-      next = body._links?.next ? new URL(body._links.next, 'https://confluence.invalid').searchParams.get('cursor') ?? 'unreadable' : null;
+      next = body._links?.next ? new URL(body._links.next, 'https://confluence.invalid').searchParams.get('cursor') || 'unreadable' : null;
       if (!next) break;
     }
     const wanted = upper(match ?? '');

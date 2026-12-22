@@ -12,6 +12,7 @@ import { store } from '../storage/app.js';
 import { enqueueMigration } from '../storage/migration.js';
 import { adminDefine, readServiceProject, serviceProjects, siteUrl } from './define.js';
 import { createAdmin } from './handlers.js';
+import { createDrawingFiles } from './drawingFiles.js';
 import { createPeople } from './people.js';
 import { createSetupState } from './setupState.js';
 import { readStillOn } from './stillOn.js';
@@ -19,8 +20,9 @@ import { readStillOn } from './stillOn.js';
 // The bridge limits a request to 500 KB.
 const isCsv = (value) => typeof value === 'string' && value.length > 0 && value.length <= 400_000;
 
-// Base64 of the PDF; what is left of the 500 KB is for the URL and asset keys.
-const isPdf = (value) => typeof value === 'string' && value.length <= 460_000 && /^[A-Za-z0-9+/]+={0,2}$/.test(value);
+// Only files put there by grantDrawing: this must never reach a contractor's evidence.
+const isDrawingFile = (value) => typeof value === 'string' && /^drawing-pdf\/[0-9a-f-]{36}$/.test(value);
+const isList = (value) => Array.isArray(value) && value.length === 1;
 const isText = (value) => typeof value === 'string' && value.length > 0 && value.length <= 2000;
 
 const { match } = fireImpairment.documents.find((d) => d.kind === 'procedure');
@@ -29,8 +31,10 @@ const clearJob = createClearJob({ kvs, queue: new Queue({ key: 'demo-clear' }), 
 // The queue only holds what clearDemo put there, after its administrator check.
 export const clearDemoData = (event) => (demoMode ? clearJob.run(event) : undefined);
 
+const drawingFiles = createDrawingFiles({ fos, fetch });
 const admin = createAdmin({
   store, connector, setupState: createSetupState({ kvs }), siteUrl, readServiceProject, demoMode, clearJob, clearPreview, setUpDatabase: enqueueMigration, now: clock.now,
+  readFile: drawingFiles.take,
   readStillOn: (replaced) => readStillOn({ client: api.asUser(), route, store, replaced }),
   readPages: () => readProcedure({ api, route, asApp: false, match }),
 });
@@ -67,7 +71,8 @@ define('clearDemo', { workOrders: isOrders }, (payload) => admin.clearDemo(paylo
 define('clearStatus', {}, () => admin.clearStatus());
 act('issueDemo', { revision: (value) => value === 'D' || value === 'E' }, (payload) => admin.issueDemo(payload));
 act('upload', { csv: isCsv }, ({ csv }) => admin.upload(csv));
-define('previewPdf', { pdf: isPdf, url: isText, assetKeys: isText }, (payload) => admin.previewPdf(payload));
+define('grantDrawing', { allObjectMetadata: isList, cdn: (value) => !value }, (payload) => drawingFiles.grant(payload), { raw: true });
+define('previewPdf', { file: isDrawingFile, url: isText, assetKeys: isText }, (payload) => admin.previewPdf(payload));
 define('previewTyped', { number: isText, title: isText, revision: isText, date: isText, url: isText, assetKeys: isText },
   ({ number, title, revision, date, url, assetKeys }) => admin.previewTyped({ number, title, revision, date, url, assetKeys }));
 act('publish', {}, () => admin.publish());

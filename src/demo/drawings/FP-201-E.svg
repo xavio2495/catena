@@ -104,6 +104,6 @@
 <text x="714" y="720" font-size="15" fill="#1d2125" text-anchor="start">DRAWING NO: FP-201</text>
 <text x="894" y="720" font-size="15" fill="#1d2125" text-anchor="start">REV: E</text>
 <polyline points="980,696 980,732" fill="none" stroke="#1d2125" stroke-width="2"/>
-<text x="994" y="720" font-size="15" fill="#1d2125" text-anchor="start">DATE: see register</text>
+<text x="994" y="720" font-size="15" fill="#1d2125" text-anchor="start">ISSUED: see register</text>
 <text x="714" y="763" font-size="15" fill="#1d2125" text-anchor="start">NOTE: Two heads moved in Room 2.05, as built</text>
 </svg>

@@ -74,6 +74,8 @@ const App = () => {
     // For these the page itself shows what changed.
     if (!['chooseStep', 'turnOnProject', 'turnOffProject'].includes(name) || !reply.ok) setMessage({ name, ...describe(said) });
     setBusy(false);
+    // A refused upload answers, with errors in it.
+    return reply.ok && !reply.result.result?.errors?.length;
   };
   // Each message shows beside the buttons that caused it.
   const messageFor = (...names) => (names.includes(message?.name) ? <Message {...message} /> : null);

@@ -6,6 +6,7 @@ import { createSetupState } from '../../src/admin/setupState.js';
 import { readStillOn } from '../../src/admin/stillOn.js';
 import { stillLines } from '../../src/admin/steps.js';
 import { OTHER, PROJECT, enable } from '../project.js';
+import { createDrawingFiles } from '../../src/admin/drawingFiles.js';
 import { createAdmin } from '../../src/admin/handlers.js';
 import { findAsset } from '../../src/assets/index.js';
 import { DEMO_REV_D, demoRevE } from '../../src/demo/register.js';
@@ -41,7 +42,7 @@ function setup({ writeOk = true, noTable = false, clearing = false, clearedMeanw
   const queued = [];
   let looks = 0;
   const clearJob = { status: async () => ({ state: clearing ? 'running' : 'none', startedAt: clearedMeanwhile ? looks += 1 : 1 }), start: async () => ({ state: 'running' }) };
-  const admin = createAdmin({ readStillOn: still, demoMode, clearJob, readPages: async () => procedure, siteUrl, ...(now && { now }), store, connector, setupState, readServiceProject: async (id) => { if (id !== '7') throw new Refused('Catena works in service projects only'); return { id, key: 'WO', name: 'Work orders' }; }, setUpDatabase: async () => queued.push(1) });
+  const admin = createAdmin({ readFile: async (bytes) => bytes, readStillOn: still, demoMode, clearJob, readPages: async () => procedure, siteUrl, ...(now && { now }), store, connector, setupState, readServiceProject: async (id) => { if (id !== '7') throw new Refused('Catena works in service projects only'); return { id, key: 'WO', name: 'Work orders' }; }, setUpDatabase: async () => queued.push(1) });
   return { store, connector, setupState, admin, written, queued };
 }
 
@@ -97,24 +98,48 @@ test('a missing table queues the setup and is never shown as ready', async () =>
 
 test('a PDF is shown for checking, saved only when confirmed', async () => {
   const { admin } = setup();
-  const file = pdf([[[300, 100, 'DRAWING NO: FP-201'], [300, 80, 'TITLE: Zone 3'], [300, 60, 'REV: E'], [300, 40, 'DATE: 4 Mar 2026']]]);
+  const file = pdf([[[300, 100, 'DRAWING NO: FP-201'], [300, 80, 'TITLE: Zone 3'], [300, 60, 'REV: E'], [300, 40, 'ISSUE DATE: 4 Mar 2026']]]);
   const typed = { url: 'https://example.com/d/e', assetKeys: 'CV-3' };
-  const preview = await admin.previewPdf({ pdf: file.toString('base64'), ...typed });
+  const preview = await admin.previewPdf({ file: file, ...typed });
   assert.equal(preview.drawing.number, 'FP-201');
   assert.equal((await admin.overview()).drawings, 0);
   await admin.upload(preview.csv);
   assert.equal((await admin.overview()).drawings, 1);
-  const refused = await admin.previewPdf({ pdf: Buffer.from('<html>').toString('base64'), ...typed });
+  const refused = await admin.previewPdf({ file: Buffer.from('<html>'), ...typed });
   assert.equal(refused.drawing, null);
   assert.equal(refused.csv, null);
+});
+
+test('a drawing file is read once, removed, and cannot be a file of another kind', async () => {
+  const files = new Map([['drawing-pdf/1', Buffer.from('%PDF-')]]);
+  const asked = [];
+  const fos = {
+    get: async (key) => files.get(key), delete: async (key) => files.delete(key),
+    createDownloadUrl: async (key) => ({ url: key }), createUploadUrl: async (options) => { asked.push(options); return { url: 'https://up' }; },
+  };
+  const reply = { ok: true };
+  const { grant, take } = createDrawingFiles({ fos, fetch: async (key) => ({ ...reply, arrayBuffer: async () => files.get(key) }) });
+  assert.equal((await take('drawing-pdf/1')).toString(), '%PDF-');
+  assert.deepEqual([files.size, await take('drawing-pdf/1')], [0, null]);
+  files.set('drawing-pdf/2', Buffer.from('x'));
+  reply.ok = false;
+  await assert.rejects(take('drawing-pdf/2'), /download failed/);
+  assert.equal(files.size, 0, 'removed after a failure too');
+
+  const meta = { length: 9_000_000, checksum: `${'a'.repeat(43)}=`, checksumType: 'SHA256' };
+  const [[url, { key }]] = Object.entries(await grant({ allObjectMetadata: [meta] }));
+  assert.equal(url, 'https://up');
+  assert.match(key, /^drawing-pdf\/[0-9a-f-]{36}$/);
+  assert.deepEqual([asked[0].ttlSeconds, asked[0].overwrite], [3600, false]);
+  await assert.rejects(grant({ allObjectMetadata: [{ ...meta, length: 16_000_000 }] }), /too large/);
 });
 
 test('what a CAD PDF does not say is typed, and passes the same checks', async () => {
   const { admin } = setup();
   const typed = { url: 'https://example.com/d/e', assetKeys: 'CV-3' };
-  const lines = await admin.previewPdf({ pdf: pdf([[]]).toString('base64'), ...typed });
+  const lines = await admin.previewPdf({ file: pdf([[]]), ...typed });
   assert.deepEqual([lines.drawing, lines.csv, lines.found], [null, null, {}]);
-  const partly = await admin.previewPdf({ pdf: pdf([[[300, 100, 'DRAWING NO: PID-1'], [300, 60, 'REV: A']]]).toString('base64'), ...typed });
+  const partly = await admin.previewPdf({ file: pdf([[[300, 100, 'DRAWING NO: PID-1'], [300, 60, 'REV: A']]]), ...typed });
   assert.equal(partly.drawing, null);
   assert.deepEqual(partly.found, { number: 'PID-1', revision: 'A' });
   const row = { ...partly.found, title: 'Paint line, "north"', date: '4 Mar 2026', ...typed };

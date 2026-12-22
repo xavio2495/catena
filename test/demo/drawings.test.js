@@ -17,7 +17,7 @@ test('the drawing files are the ones the code draws, and their title blocks matc
     assert.equal(file(`../../src/demo/drawings/${d.number}-${d.revision}.svg`).toString(), svg);
     const row = rows.find((r) => demoId(r.url) === `${d.number}-${d.revision}`);
     for (const part of [`TITLE: ${row.title}`, `DRAWING NO: ${row.number}`, `REV: ${row.revision}`, 'Demo drawing, not for use']) assert.ok(svg.includes(part), part);
-    assert.ok(svg.includes(d.revision === 'E' ? 'DATE: see register' : `DATE: ${row.issuedDate}`));
+    assert.ok(svg.includes(d.revision === 'E' ? 'ISSUED: see register' : `ISSUED: ${row.issuedDate}`));
     // Nothing outside the file: the only address is the SVG namespace.
     assert.deepEqual(svg.match(/https?:[^"]+/g), ['http://www.w3.org/2000/svg']);
   }

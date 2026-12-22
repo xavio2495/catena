@@ -1,6 +1,6 @@
-// A small PDF with text placed where a test wants it.
+// A small PDF with text placed where a test wants it: x, y, text, then a size, and true for a sheet drawn sideways.
 export function pdf(pages, extra = '') {
-  const streams = pages.map((lines) => lines.map(([x, y, s]) => `BT /F1 10 Tf ${x} ${y} Td (${s}) Tj ET`).join('\n'));
+  const streams = pages.map((lines) => lines.map(([x, y, s, size = 10, turned]) => `BT /F1 ${size} Tf ${turned ? `0 1 -1 0 ${600 - y} ${x}` : `1 0 0 1 ${x} ${y}`} Tm (${s}) Tj ET`).join('\n'));
   const kids = pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ');
   const objects = [
     `<< /Type /Catalog /Pages 2 0 R ${extra}>>`,

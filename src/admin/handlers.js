@@ -9,7 +9,7 @@ import { Refused } from './guards.js';
 
 // Every handler here runs only after the caller was confirmed as a Jira administrator.
 export function createAdmin({
-  store, connector, setupState, siteUrl, readServiceProject, readPages, setUpDatabase, demoMode, clearJob, clearPreview, readStillOn, now = () => new Date(),
+  store, connector, setupState, siteUrl, readServiceProject, readPages, setUpDatabase, demoMode, clearJob, clearPreview, readStillOn, readFile, now = () => new Date(),
 }) {
   // shortcut: dates are UTC, so a site ahead of UTC cannot load a drawing issued "today" for a few hours
   const today = () => now().toISOString().slice(0, 10);
@@ -90,8 +90,10 @@ export function createAdmin({
   }
 
   // Reads and saves nothing. The admin confirms by sending the returned CSV through upload, which checks it again.
-  async function previewPdf({ pdf, url, assetKeys }) {
-    const { drawings: read, errors, csv, found } = await readTitleBlock(Buffer.from(pdf, 'base64'), { url, assetKeys }, today());
+  async function previewPdf({ file, url, assetKeys }) {
+    const bytes = await readFile(file);
+    if (!bytes) throw new Refused('The PDF did not arrive. Choose it again');
+    const { drawings: read, errors, csv, found } = await readTitleBlock(bytes, { url, assetKeys }, today());
     return { drawing: errors.length ? null : read[0], errors, csv, found };
   }
 
