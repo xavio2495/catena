@@ -20,7 +20,7 @@ export const DemoTools = ({ overview, call, run, busy, message, refresh }) => {
         <Inline><Button isDisabled={busy} onClick={go('loadDemo')}>Load demo site</Button></Inline>
         {message('loadDemo')}
       </Part>
-      <Part title="New revisions" text="Rev E is dated today on the app clock. It closes an as-built item only if the change was made on an earlier day.">
+      <Part title="New revisions" text="Issue Rev D, then check a work order again: release is blocked. Rev E closes an as-built update recorded on an earlier day.">
         <Inline space="space.100" shouldWrap>
           <Button isDisabled={busy} onClick={go('issueDemo', { revision: 'D' })}>Issue FP-201 Rev D</Button>
           <Button isDisabled={busy} onClick={go('issueDemo', { revision: 'E' })}>Issue FP-201 Rev E</Button>

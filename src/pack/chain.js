@@ -26,7 +26,7 @@ function describe(block, data, found, used) {
       return line(`${d.number}: no revision is issued`, found.drawings ? { call: 'dropLink', payload: { kind: 'drawings', id: number }, label: 'Drop link' } : null);
     }
     if (d && upper(d.currentRevision) !== upper(d.revision)) {
-      return line(`${d.number}: Rev ${d.revision}, now Rev ${d.currentRevision}`, { call: 'swapDrawing', payload: { number: d.number }, label: 'Swap' });
+      return line(`${d.number}: Rev ${d.revision}, now Rev ${d.currentRevision}`, { call: 'swapDrawing', payload: { number: d.number }, label: `Use Rev ${d.currentRevision}` });
     }
   }
   if (rule === 'procedure') {
@@ -120,6 +120,14 @@ export function closedOf({ openGaps, owedUpdates, closedAt }, timeZone) {
     title: 'Work closed', tone: left.length ? 'warning' : 'success', left,
     at: Number.isNaN(instant(closedAt)) ? null : siteTimes(closedAt, timeZone),
   };
+}
+
+// One line on the other work orders on this pack's drawings, or null when none was found. A list that may be cut says so.
+export function othersLine(shared) {
+  const n = shared?.items?.length;
+  if (!n) return null;
+  const all = shared.state === 'found' && !shared.partial && !shared.errors?.length;
+  return `${all ? '' : 'At least '}${n} other open work ${n === 1 ? 'order' : 'orders'} on these drawings`;
 }
 
 const FROM = { 'Confluence (fallback)': 'Confluence', 'Catena register': 'the Catena register', 'Catena contractor records': 'the Catena contractor records' };

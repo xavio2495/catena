@@ -303,7 +303,8 @@ function statusText() {
   if (!data.named) return data.state === 'open' ? 'Only the people named on this work order can send evidence' : 'Some evidence was not accepted. The people named on this work order can see why.';
   if (data.state === 'returned') return `The reviewer sent ${count} back`;
   if (data.state === 'rejected') return back ? `${count} not accepted` : 'Not accepted';
-  return data.tagPrinted ? '' : 'Print the tag and hang it on the asset';
+  if (data.tagPrinted) return '';
+  return demo.demoMode ? 'No printer? Download the tag, then use a sample photo.' : 'Print the tag and hang it on the asset';
 }
 
 function showSteps() {

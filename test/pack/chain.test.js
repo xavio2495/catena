@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chainOf, closedOf, sourceLine } from '../../src/pack/chain.js';
+import { chainOf, closedOf, othersLine, sourceLine } from '../../src/pack/chain.js';
 import { releaseCheck } from '../../src/rules/release.js';
 import { NOW, fire, snapshot } from '../rules/fixtures.js';
 import { cases } from '../rules/release.cases.js';
@@ -49,7 +49,7 @@ test('a superseded drawing and a changed page carry their fix, a missing one off
   assert.equal(drawing.title, 'Release blocked: 1 to fix');
   assert.equal(row(drawing, 'drawings').word, 'superseded');
   assert.deepEqual(row(drawing, 'drawings').lines, [{
-    id: 'drawings:FP-201', text: 'FP-201: Rev C, now Rev D', fix: { call: 'swapDrawing', payload: { number: 'FP-201' }, label: 'Swap' },
+    id: 'drawings:FP-201', text: 'FP-201: Rev C, now Rev D', fix: { call: 'swapDrawing', payload: { number: 'FP-201' }, label: 'Use Rev D' },
   }]);
   // Two pages with one name each keep their own fix.
   const pages = shown((s) => {
@@ -91,4 +91,15 @@ test('closed work says so with its date and zone, and names what is still open',
     assert.deepEqual([view.tone, view.left], ['warning', left]);
   }
   assert.equal(closedOf({ ...done, closedAt: null }, 'UTC').at, null);
+});
+
+test('other work orders: nothing without one, singular and plural, and a list that may be cut says at least', () => {
+  const items = [{ key: 'WO-2' }, { key: 'WO-3' }];
+  const found = { state: 'found', items, errors: [], partial: false };
+  for (const none of [undefined, null, { state: 'none', items: [] }, { state: 'not-connected', errors: ['x'] }]) assert.equal(othersLine(none), null);
+  assert.equal(othersLine({ ...found, items: [items[0]] }), '1 other open work order on these drawings');
+  assert.equal(othersLine(found), '2 other open work orders on these drawings');
+  for (const cut of [{ state: 'incomplete' }, { partial: true }, { errors: ['x'] }]) {
+    assert.equal(othersLine({ ...found, ...cut }), 'At least 2 other open work orders on these drawings');
+  }
 });

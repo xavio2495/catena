@@ -1,7 +1,7 @@
 // The Evidence and Gaps tabs of the work order panel. They share one read, made when either is first opened.
 import React, { useEffect, useState } from 'react';
 import {
-  Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, Select, Stack, Text, Textfield, User,
+  Button, ButtonGroup, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, Select, Stack, Text, Textfield, User,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { REASONS, REASONS_FOR } from './review.js';
@@ -81,7 +81,7 @@ const Item = ({ item, record, canReview, review, time }) => {
       {decided?.simulated ? <Small>Demo: own evidence</Small> : null}
       {canReview && s && decided?.decision !== 'accept' ? (
         <Stack space="space.100">
-          <Inline><Button isDisabled={busy} onClick={() => decide('accept')}>Accept</Button></Inline>
+          <ButtonGroup label={item.label}><Button isDisabled={busy} onClick={() => decide('accept')}>Accept</Button></ButtonGroup>
           <Reveal label="Reject...">
             {(close) => (
               <Stack space="space.100">
@@ -109,6 +109,7 @@ const People = ({ review }) => {
   const list = (
     <Stack space="space.100">
       <Text>{record ? 'Linking someone now does not add them to the open field record.' : 'Link everyone who will send evidence before you open the field record.'}</Text>
+      {!record && data.demoMode ? <Small>Demo: if you reported this request, you can link your own account.</Small> : null}
       <Accounts people={people} isAdmin={isJiraAdmin} busy={busy} link={(personId, accountId) => run('setAccount', { personId, accountId })} />
       {problem('setAccount')}
     </Stack>
@@ -153,6 +154,7 @@ export const EvidenceTab = ({ review, time }) => {
           <Lozenge appearance={RECORD_STATE[record.status] ?? 'default'}>{record.status}</Lozenge>
         </Row>
         <Small>{`Revision ${record.revision}`}</Small>
+        {record.status === 'open' ? <Small>The contractor sends this from Work evidence, on this request in the customer portal.</Small> : null}
       </Stack>
       {record.checks.map((c, i) => <Text key={i}>{time(c.text)}</Text>)}
       {record.items.map((item) => <Item key={`${item.id}-${record.revision}`} item={item} record={record} canReview={canReview} review={review} time={time} />)}
@@ -236,10 +238,10 @@ const Gap = ({ gap, canEdit, review, time }) => {
         <Row key={l.id}>
           <Text>{time(l.text ?? l.label)}</Text>
           {canEdit && l.type === 'condition' ? (
-            <Inline space="space.050">
+            <ButtonGroup label={`${labelOf(gap.type)} on ${gap.assetKey}: ${l.label}`}>
               <Button spacing="compact" isDisabled={busy} onClick={() => send('attest', l.id, { answer: 'yes' })}>Yes</Button>
               <Button spacing="compact" isDisabled={busy} onClick={() => send('attest', l.id, { answer: 'no' })}>No</Button>
-            </Inline>
+            </ButtonGroup>
           ) : null}
           {canEdit && l.type === 'counter' ? (
             <Inline space="space.050">
@@ -278,7 +280,7 @@ const RecordGap = ({ review }) => {
           <Label labelFor="gap-type">Type</Label>
           <Select inputId="gap-type" value={type} onChange={setType} options={options(data.gapTypes, labelOf)} />
           <Label labelFor="actual">Actual state</Label>
-          <Textfield id="actual" onChange={(e) => setActual(e.target.value)} />
+          <Textfield id="actual" placeholder="Valve closed for repair" onChange={(e) => setActual(e.target.value)} />
           {problem('openGap')}
           <Inline>
             <Button
@@ -306,7 +308,7 @@ const FieldChange = ({ review, drawings }) => {
           <Label labelFor="changed">Drawing</Label>
           <Select inputId="changed" value={number} onChange={setNumber} options={options(drawings.map((d) => d.number))} />
           <Label labelFor="note">What changed</Label>
-          <Textfield id="note" onChange={(e) => setNote(e.target.value)} />
+          <Textfield id="note" placeholder="Two heads moved" onChange={(e) => setNote(e.target.value)} />
           {problem('fieldChange')}
           <Inline>
             <Button
