@@ -44,7 +44,8 @@ function decide(gap, now) {
 
 function evaluate(limit, gap, opened, t) {
   const { id, type, label = id } = limit;
-  const r = (state, text, extra) => ({ id, type, state, text, dueAt: null, reachedAt: null, ...extra });
+  // A label that is a question needs no colon after it.
+  const r = (state, text, extra) => ({ id, type, state, text: text.replace('?:', '?'), dueAt: null, reachedAt: null, ...extra });
   const broken = () => r('reached', `${label}: this limit cannot be evaluated.`, { reachedAt: opened });
   const during = (v) => instant(v) >= opened && instant(v) <= t;
   const warnBefore = limit.warnBefore ?? 0;

@@ -18,3 +18,9 @@ test('limits: next limit to bite, closed gap, unusable gap', () => {
   assert.equal(evaluateGap({ openedAt: OPEN, limits: [] }, at(7)).escalate, true);
   assert.equal(evaluateGap({ openedAt: OPEN, limits: [date] }).escalate, true);
 });
+
+test('limits: a label that is a question reads without a colon', () => {
+  const text = (label) => evaluateGap({ openedAt: OPEN, limits: [{ ...watch, label }] }, at(1)).limits[0].text;
+  assert.match(text('Fire watch in place?'), /^Fire watch in place\? confirm by /);
+  assert.match(text('Fire watch'), /^Fire watch: confirm by /);
+});
