@@ -8,7 +8,7 @@ const MAX_ORDERS = 1000; // what one Jira call takes
 const upper = (s) => String(s ?? '').trim().toUpperCase();
 
 // inPack is the pack's revision by drawing number. linksOf gives the work order keys Catena stored, by drawing id.
-// partial means a limit was reached.
+// read holds the ids that were looked up, and partial means a limit was reached.
 export async function readStoredLinks({ linksOf, inPack, register }) {
   const own = (d) => upper(d.revision) === upper(inPack[upper(d.number)]);
   // The pack's own revisions first, then the newest.
@@ -21,7 +21,16 @@ export async function readStoredLinks({ linksOf, inPack, register }) {
     const drawing = { number: d.number, revision: d.revision, superseded: d.status === 'superseded' };
     for (const key of links.get(designId(d)) ?? []) byKey.set(key, [...(byKey.get(key) ?? []), drawing]);
   }
-  return { byKey, partial: all.length > MAX_REVISIONS };
+  return { byKey, read: new Set(read.map(designId)), partial: all.length > MAX_REVISIONS };
+}
+
+// The graph can keep a link long after Catena took it away. Drops what is on no drawing number of this pack, and what
+// Catena's own links, where they were read, no longer hold. Anything they could not answer for stays.
+export function stillLinked(orders, stored, inPack) {
+  const holds = (key, d) => (stored.byKey.get(key) ?? []).some((x) => designId(x) === designId(d));
+  return orders.map(({ key, drawings }) => ({
+    key, drawings: drawings.filter((d) => Object.hasOwn(inPack, upper(d.number)) && (!stored.read.has(designId(d)) || holds(key, d))),
+  })).filter((o) => o.drawings.length);
 }
 
 // Jira has the last word on every work order, whichever read found it: whether this person may see it, whether Catena
