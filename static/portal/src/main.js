@@ -316,11 +316,12 @@ function showSteps() {
   }));
 }
 
-// The one main button is "Print tag" until the tag exists. After that, printing again sits in the details.
+// The one main button is "Print tag" until the tag exists, for the people who send evidence. After that,
+// printing again sits in the details.
 function showPrinting() {
   $('printing').hidden = data.state === 'accepted';
   $('print').textContent = data.tagPrinted ? 'Print the tag again' : 'Print tag';
-  $('print').className = data.tagPrinted ? '' : 'main';
+  $('print').className = data.tagPrinted || !data.named ? '' : 'main';
   $(data.tagPrinted ? 'more' : 'first').append($('printing'));
 }
 

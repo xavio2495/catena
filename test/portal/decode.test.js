@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { decodeQr, tagNonce } from '../../static/portal/src/decode.js';
 import { readPhoto } from '../../src/portal/image.js';
-import { NONCE, tagPhoto } from './tagPhoto.js';
+import { NONCE, shareAt, tagPhoto } from './tagPhoto.js';
 
 const QRCode = createRequire(new URL('../../static/portal/package.json', import.meta.url))('qrcode');
 const URL_TEXT = 'https://catena.example/tag?tag=K7M2QX9RTA';
@@ -57,5 +57,8 @@ test('simulated photos: the server still reads a tilted, blurred, dim, shiny or 
     { tilt: 45 }, { roll: 90, quality: 15 }, { blur: 0.25 }, { shake: 1 }, { light: 0.5 }, { glare: 0.1 }, { cover: 0.1 },
     { tilt: 30, blur: 0.2, light: 0.6, glare: 0.05 },
   ]) assert.equal(readPhoto(tagPhoto(1, photo)).tagNonce, NONCE, JSON.stringify(photo));
+  // The far corner of what a phone photo has to manage, with a tag one character away from another.
+  const far = { width: 4032, height: 3024, share: shareAt(60), tilt: 30, light: 0.5, nonce: 'K7M2QX9RTB' };
+  assert.equal(readPhoto(tagPhoto(1, far)).tagNonce, 'K7M2QX9RTB');
   assert.equal(readPhoto(tagPhoto(1, { corner: 0.6 })).tagNonce, null, 'a hidden corner square cannot be read');
 });

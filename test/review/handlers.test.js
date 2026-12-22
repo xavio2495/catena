@@ -405,6 +405,37 @@ test('closing covers exactly the gaps ticked, and is refused while one is neithe
   assert.deepEqual([(await s.store.get('gap', valve)).body.status, (await s.store.get('gap', bypass)).body.status], ['closed', 'open']);
 });
 
+test('a gap or an owed update that appears while the work is being closed keeps the tag live', async () => {
+  for (const late of ['gap', 'update', null]) {
+    const s = await site();
+    await s.openGap();
+    await s.acceptAll();
+    const ours = await s.gap();
+    const save = s.store.save;
+    // Lands after close has read its lists, while it saves the closure of its own gap.
+    s.store.save = async (kind, id, body, version) => {
+      if (kind === 'gap' && body.status === 'closed') {
+        if (late === 'gap') await save('gap', 'GAP-late', { ...ours.body, issueId: '77', workOrderKey: 'WO-77' }, 0);
+        if (late === 'update') await save('update', 'AB-late', { status: 'open', issueId: '10031', workOrderKey: 'WO-31', number: 'FP-201' }, 0);
+      }
+      return save(kind, id, body, version);
+    };
+    const view = await s.close([ours.id]);
+    assert.equal(view.record.status, 'accepted');
+    assert.deepEqual((await s.record()).body.retired, late ? [] : ['N1'], String(late));
+    s.store.save = save;
+    // The hourly run reads for itself: the tag stays while the item is open, and goes once it is closed.
+    await sweepGaps(s.store, s.clock.at);
+    assert.deepEqual((await s.record()).body.retired, late ? [] : ['N1'], String(late));
+    if (!late) continue;
+    const [kind, id] = late === 'gap' ? ['gap', 'GAP-late'] : ['update', 'AB-late'];
+    const row = await s.store.get(kind, id);
+    await s.store.save(kind, id, { ...row.body, status: 'closed' }, row.version);
+    await sweepGaps(s.store, s.clock.at);
+    assert.deepEqual((await s.record()).body.retired, ['N1']);
+  }
+});
+
 test('a closure that failed halfway can be finished, and closes nothing else', async () => {
   const s = await site();
   await s.openGap();

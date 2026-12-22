@@ -3,10 +3,13 @@ import { createRequire } from 'node:module';
 import { scene, toJpeg } from './images.js';
 
 const QRCode = createRequire(new URL('../../static/portal/package.json', import.meta.url))('qrcode');
+const FOCAL = 0.755; // of the photo width: a phone's main camera sees about 67 degrees across
 export const NONCE = 'K7M2QX9RTA';
 // As long as a real portal link, which sets how many modules the code has.
-const { modules } = QRCode.create(`https://catena-development.atlassian.net/servicedesk/customer/portal/12/WO-1234?tag=${NONCE}`, { errorCorrectionLevel: 'H' });
-export const MODULES = modules.size;
+const codeFor = (nonce) => QRCode.create(`https://catena-development.atlassian.net/servicedesk/customer/portal/12/WO-1234?tag=${nonce}`, { errorCorrectionLevel: 'H' }).modules;
+export const MODULES = codeFor(NONCE).size;
+// The code on an A6 tag is 73 mm wide: 80% of the page, less four quiet modules on each side.
+export const shareAt = (cm) => (FOCAL * 105 * 0.8 * MODULES) / (MODULES + 8) / (cm * 10);
 
 const scenes = new Map();
 function background(seed, width, height) {
@@ -23,12 +26,13 @@ function background(seed, width, height) {
 // both in modules. light: 1 is normal, lower is darker and noisier. glare, cover: share of the code hidden.
 // corner: share of the lower left corner square hidden.
 export function tagPhoto(seed, { width = 1600, height = 1200, share = 0.25, tilt = 0, roll = 0, blur = 0, shake = 0,
-  light = 1, glare = 0, cover = 0, corner = 0, quality = 85 } = {}) {
+  light = 1, glare = 0, cover = 0, corner = 0, quality = 85, nonce = NONCE } = {}) {
+  const modules = codeFor(nonce);
   let state = (seed * 7919 + 17) >>> 0;
   const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 32;
   const image = background(seed, width, height);
   const { data } = image;
-  const f = 0.755 * width; // a phone's main camera sees about 67 degrees across
+  const f = FOCAL * width;
   const D = f / (share * width);
   const cx = width * (0.45 + random() * 0.1), cy = height * (0.45 + random() * 0.1);
   const t = (tilt * Math.PI) / 180, r = ((roll + random() * 4 - 2) * Math.PI) / 180;
