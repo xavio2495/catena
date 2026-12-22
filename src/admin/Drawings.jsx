@@ -40,7 +40,7 @@ export const Drawings = ({ overview, call, run, busy, message }) => {
     <Stack space="space.200">
       <Inline space="space.100">
         <Button appearance={adding ? 'default' : 'primary'} onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add drawings'}</Button>
-        {graph && (graph.error || graph.count !== overview.drawings) ? <Button isDisabled={busy} onClick={() => run('publish')}>Write to graph</Button> : null}
+        {graph ? <Button isDisabled={busy} onClick={() => run('publish')}>Write to graph</Button> : null}
       </Inline>
       {adding ? <AddDrawings call={call} run={run} busy={busy} /> : null}
       {message('upload', 'publish')}
