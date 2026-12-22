@@ -26,7 +26,7 @@ Catena turns a Jira work order on a physical asset into a complete work pack. Ji
 | **Event** | Atlassian Codegeist 2026 |
 | **Category** | Apps for Specialized Industries |
 | **Bonus** | Teamwork Graph ([how it is used](#the-teamwork-graph-both-ways)) |
-| **Version** | 3.7.0 (production) |
+| **Version** | 4.0.0 (production) |
 | **Install link** | To be added |
 | **Demo video** | To be added |
 | **Support** | [GitHub issues](https://github.com/xavio2495/catena/issues) |
@@ -49,6 +49,8 @@ Catena turns a Jira work order on a physical asset into a complete work pack. Ji
 <img src="docs/media/panel-assets.png" alt="Jira Assets section of the panel, listing other open work on the same asset" width="640">
 
 ### Customer portal, on a phone
+
+<img src="docs/media/portal-refused.png" alt="Work evidence form on the customer portal: a photo is rejected because the file was reused and shows another record's tag" width="480">
 
 - **No app and no GPS:** a contractor opens the request in the browser and sends photos, readings, certificates and a statement.
 - **A tag for each record:** photos must show the printed QR tag made for that work order.
@@ -250,7 +252,7 @@ Run on our own test sites on 2026-12-21 and 2026-12-22, over several app version
 
 | Off the site | Result |
 |---|---|
-| Local tests (`npm test`) | 649 passed, 0 failed |
+| Local tests (`npm test`) | 678 passed, 0 failed |
 | Tag reading on simulated photos, up to 60 cm and 30 degrees | 50 of 50 |
 | Look-alike check on 50 generated scenes | 180 of 200 altered copies flagged, 0 of 1,225 unrelated pairs |
 
@@ -338,7 +340,7 @@ The tests run locally, without a Forge login or a site. `npm run test:corpus` ru
 
 ## Data and permissions
 
-- **No calls outside Atlassian.** The manifest declares no external addresses. The Forge CLI reported version 3.7.0 as eligible for Runs on Atlassian on 2026-12-22.
+- **No calls outside Atlassian.** The manifest declares no external addresses. The Forge CLI reported version 4.0.0 as eligible for Runs on Atlassian on 2026-12-22.
 - **Personal data** is described under [Privacy](#privacy).
 - **Drawing details in the Teamwork Graph** are visible to everyone on the site, including titles and asset keys.
 - **Permissions are checked on the server** for each call. The person and the work order come from Forge, not from what the browser sends.
@@ -372,6 +374,13 @@ Last changed on 2026-12-22.
 - Until it is removed or the app is uninstalled. There is no automatic expiry, except for unsent text in the portal form, which is dropped after a day.
 - An administrator can remove a contractor record that is not on open work. Evidence already sent keeps the name that was on it.
 - After an uninstall, Atlassian keeps a recoverable copy for a limited time, 28 days according to its documentation.
+
+**When an Atlassian account is closed**
+
+- About once a week, Catena reports the account IDs it stores to Atlassian, which answers with the accounts that were closed or changed.
+- For a closed account, Catena replaces the ID with a random label, and erases the linked contractor's name, account link and certificates, with the certificate files it can match to that person.
+- What stays: photos, statements and other free text, a certificate file that was replaced or never sent, and a coordinator's name on work orders from before this version.
+- If the erased person's certificate number was already refused as reused, it stays refused. A number that is entered again as new later can pass that check; a reviewer still accepts each item.
 
 **Questions or a request about your data:** ask the administrator of the site where Catena is installed first, because only they can open its data. For anything about the app itself, open a [GitHub issue](https://github.com/xavio2495/catena/issues), and leave personal details out of it: issues are public.
 
