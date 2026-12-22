@@ -985,3 +985,26 @@ test('a new install has no project on', async () => {
   const store = createStore(sqliteSql());
   assert.deepEqual(await listProjects(store), []);
 });
+
+test('Jira Assets fills in one known asset, names only the open work this person may see, and never changes the pack', async () => {
+  let answer = { assets: [{ label: 'cv-3', objectKey: 'BLDG-1' }], orders: ['WO-2', 'WO-3', 'WO-4'], error: null };
+  const s = await site({ graphTimeout: 20, readAssets: async () => (typeof answer === 'function' ? answer() : answer) });
+  const issue = (id, key, status = 'new') => ({ id, key, fields: { summary: `About ${key}`, project: s.jira.project, status: { statusCategory: { key: status } } } });
+  s.jira.issues = [issue('2', 'WO-2'), issue('3', 'WO-3', 'done')];
+  const read = () => s.handlers.assets({ context });
+  const out = await read();
+  assert.deepEqual([out.state, out.suggested, out.items[0].key, out.orders, out.finished, out.errors],
+    ['found', 'CV-3', 'CV-3', [{ key: 'WO-2', summary: 'About WO-2' }], 1, []]);
+  assert.equal(await s.store.get('pack', '10031'), null);
+
+  const suggested = async (assets, error = null) => { answer = { assets, orders: [], error }; const r = await read(); return [r.state, r.suggested]; };
+  assert.deepEqual(await suggested([{ label: 'Valve, north', objectKey: 'BLDG-1' }]), ['found', null], 'no drawing knows it');
+  assert.deepEqual(await suggested([{ label: 'CV-3', objectKey: 'B-1' }, { label: 'CV-5', objectKey: 'B-2' }]), ['found', null], 'two assets');
+  assert.deepEqual(await suggested([{ label: 'CV-3', objectKey: 'B-1' }], 'cut off'), ['found', null]);
+  assert.deepEqual(await suggested([]), ['none', null]);
+  assert.deepEqual(await suggested([], 'refused'), ['not-connected', null]);
+  answer = () => new Promise(() => {});
+  assert.equal((await read()).state, 'not-connected');
+  s.jira.permissions = [];
+  await assert.rejects(read());
+});

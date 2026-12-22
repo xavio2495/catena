@@ -40,7 +40,7 @@ const within = (ms, work) => {
 };
 
 export function createPackHandlers({
-  api, route, store, pack, connector, readGraph, readShared, checkEvidence, demoMode, graphTimeout = 9000, readOnly = false, now = () => new Date(), demoStatus = () => null,
+  api, route, store, pack, connector, readGraph, readShared, readAssets, checkEvidence, demoMode, graphTimeout = 9000, readOnly = false, now = () => new Date(), demoStatus = () => null,
 }) {
   const procedureRule = pack.documents.find((d) => d.kind === 'procedure');
   const authorise = createIssueAccess({ api, route, store });
@@ -442,6 +442,36 @@ export function createPackHandlers({
           maybeOld: Boolean(items.length && (stored.error || stored.partial))
             || items.some((o) => { const on = [...o.drawings, ...o.stored]; return !on.length || on.some((d) => d.superseded); }),
         },
+      };
+    },
+
+    // What Jira Assets says this work order is on. It fills in an empty form and shows a difference.
+    // It never changes the pack or the release verdict.
+    async assets({ context }) {
+      const who = await authorise(context, 'BROWSE_PROJECTS');
+      const orElse = (label, fallback) => (error) => {
+        if (needsConsent(error)) throw error;
+        console.error(label, { name: error.name });
+        return fallback;
+      };
+      const [{ assets, orders, error }, known] = await Promise.all([
+        within(graphTimeout, readAssets({ cloudId: context.cloudId, issueId: who.issueId, issueKey: who.issueKey }))
+          .catch(orElse('Assets not read', { assets: [], orders: [], error: 'The graph read failed or timed out' })),
+        store.get('register', 'main').then((r) => new Set((r?.body.drawings ?? []).flatMap((d) => d.assetKeys).map(upper))),
+      ]);
+      // An asset counts as one of Catena's only by a key the drawing register uses.
+      const items = assets.map((a) => ({ ...a, key: [a.label, a.objectKey].map(upper).find((key) => known.has(key)) ?? null }));
+      const keys = [...new Set(items.map((a) => a.key))];
+      const named = !orders.length ? { items: [], finished: 0, partial: false } : await within(graphTimeout, enabledIds(store).then((enabled) => nameOrders({
+        client: api.asUser(), route, issueId: who.issueId, enabled,
+        graph: { items: orders.map((key) => ({ key, drawings: [] })) }, stored: { byKey: new Map(), partial: false },
+      }))).catch(orElse('Work orders on the asset not read', { items: [], finished: 0, partial: false, error: 'Jira could not be asked about the other work orders' }));
+      return {
+        state: items.length ? 'found' : error ? 'not-connected' : 'none',
+        source: 'Jira Assets through the Teamwork Graph', at: now().toISOString(), items,
+        suggested: !error && keys.length === 1 ? keys[0] : null,
+        orders: named.items.map(({ key, summary }) => ({ key, summary })), finished: named.finished,
+        errors: [error, named.error, named.partial && 'There are too many work orders to look at all of them'].filter(Boolean),
       };
     },
 

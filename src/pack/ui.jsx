@@ -30,7 +30,7 @@ const Field = ({ id, label, value, onChange, placeholder }) => (
   </Stack>
 );
 
-const Details = ({ data, run, busy, problem }) => {
+const Details = ({ data, run, busy, problem, suggested }) => {
   const saved = data.details;
   const [form, setForm] = useState({
     assetKey: saved?.assetKey ?? '',
@@ -48,6 +48,12 @@ const Details = ({ data, run, busy, problem }) => {
   // The text fields keep their own text, so filling them in means drawing them again.
   const [fills, setFills] = useState(0);
   const [fillError, setFillError] = useState(null);
+  // Only into an empty field: it never replaces what someone typed or saved.
+  useEffect(() => {
+    if (!suggested || form.assetKey) return;
+    setForm((f) => (f.assetKey ? f : { ...f, assetKey: suggested }));
+    setFills((n) => n + 1);
+  }, [suggested]);
   const set = (key) => (value) => setForm((f) => ({ ...f, [key]: value }));
   const fill = async () => {
     try {
@@ -62,6 +68,7 @@ const Details = ({ data, run, busy, problem }) => {
   return (
     <Stack space="space.150">
       <Field key={`asset-${fills}`} id="asset" label="Asset" placeholder="CV-3" value={form.assetKey} onChange={set('assetKey')} />
+      {suggested && !saved && form.assetKey === suggested ? <Small>From Jira Assets, through the Teamwork Graph</Small> : null}
       <Field key={`start-${fills}`} id="start" label="Start, site time" placeholder="YYYY-MM-DD HH:MM" value={form.start} onChange={set('start')} />
       <Field key={`end-${fills}`} id="end" label="End, site time" placeholder="YYYY-MM-DD HH:MM" value={form.end} onChange={set('end')} />
       <Field key={`zone-${fills}`} id="zone" label="Time zone" placeholder="Europe/London" value={form.timeZone} onChange={set('timeZone')} />
@@ -130,6 +137,17 @@ const useGraph = (data) => {
   return { graph, again: () => setReads((n) => n + 1) };
 };
 
+// What Jira Assets says about this work order. Read apart from the pack, like the graph.
+const useAssets = (ready) => {
+  const [assets, setAssets] = useState(null);
+  const read = () => {
+    setAssets(null);
+    invoke('assets').then(setAssets, () => setAssets({ state: 'not-connected', items: [], orders: [], errors: ['Jira Assets could not be read'] }));
+  };
+  useEffect(() => { if (ready) read(); }, [ready]);
+  return { assets, again: read };
+};
+
 // A list that was read shows where it came from. Any other state shows as a word beside the heading.
 const Linked = ({ title, state, source, timeZone, note, children }) => {
   const from = state === 'not-connected' ? null : sourceLine(source, timeZone);
@@ -179,7 +197,23 @@ const Shared = ({ graph, again, timeZone }) => {
   );
 };
 
-const PackTab = ({ data, closed, graph, again, run, busy, time, problem }) => {
+const Assets = ({ assets, again, assetKey, timeZone }) => {
+  const items = assets?.items ?? [];
+  const errors = assets?.errors ?? [];
+  return (
+    <Linked title="Jira Assets" state={assets?.state ?? 'reading'} source={assets ?? undefined} timeZone={timeZone} note="not part of the release check">
+      {items.map((a) => <Text key={a.objectKey || a.label}>{[a.label, a.objectKey].filter(Boolean).join(', ')}</Text>)}
+      {items.length && !items.some((a) => a.key === assetKey) ? <Inline><Lozenge appearance="moved">{`This pack is for ${assetKey}`}</Lozenge></Inline> : null}
+      {assets?.orders.length ? <Text weight="medium">Other open work on it</Text> : null}
+      {(assets?.orders ?? []).map((o) => <Link key={o.key} href={`/browse/${o.key}`} openNewTab>{[o.key, o.summary].filter(Boolean).join(' ')}</Link>)}
+      {assets?.finished ? <Small>{`Finished work orders left out: ${assets.finished}`}</Small> : null}
+      {errors.map((text) => <Text key={text}>{`${text}.`}</Text>)}
+      {errors.length ? <Inline><Button spacing="compact" onClick={again}>Read again</Button></Inline> : null}
+    </Linked>
+  );
+};
+
+const PackTab = ({ data, closed, graph, again, assets, run, busy, time, problem }) => {
   const timeZone = data.details.timeZone;
   const from = (link) => {
     const source = data.result.sources.find((s) => s.link === link);
@@ -206,6 +240,7 @@ const PackTab = ({ data, closed, graph, again, run, busy, time, problem }) => {
       </Linked>
       <Graph graph={graph} again={again} timeZone={timeZone} />
       <Shared graph={graph} again={again} timeZone={timeZone} />
+      <Assets {...assets} assetKey={data.details.assetKey} timeZone={timeZone} />
       {data.override || data.dropped.length || data.assembledAt ? (
         <Reveal label="History" closeLabel="Hide history">
           <Stack space="space.100">
@@ -250,6 +285,7 @@ const App = () => {
   };
   useEffect(() => { run('load'); }, []);
   const { graph, again } = useGraph(data);
+  const assets = useAssets(Boolean(data && !data.off));
   const onReview = tab === 'evidence' || tab === 'gaps';
   // Closing work or moving a gap can change the verdict above the tabs.
   const review = useReview({ wanted: Boolean(data?.details) && onReview, version: data?.details?.updatedAt, onVerdict: () => run('load') });
@@ -259,7 +295,7 @@ const App = () => {
   const time = (text) => siteTimes(text, data.details?.timeZone);
   const problem = (...names) => (error && names.includes(error.name) ? error.text : null);
   const badge = <DemoBanner status={demo} simulated={SIMULATED} timeZone={data.details?.timeZone} />;
-  const form = <Details data={data} run={run} busy={busy} problem={problem('saveDetails')} />;
+  const form = <Details data={data} run={run} busy={busy} problem={problem('saveDetails')} suggested={assets.assets?.suggested} />;
 
   if (!data.details) {
     return (
@@ -297,7 +333,7 @@ const App = () => {
       <Tabs id="catena-pack" selected={TABS.indexOf(tab)} onChange={(i) => setTab(TABS[i])}>
         <TabList><Tab>Pack</Tab><Tab>Evidence</Tab><Tab>Gaps</Tab><Tab>Details</Tab></TabList>
         <TabPanel>
-          <TabBody><PackTab data={data} closed={Boolean(closed)} graph={graph} again={again} run={run} busy={busy} time={time} problem={problem('override')} /></TabBody>
+          <TabBody><PackTab data={data} closed={Boolean(closed)} graph={graph} again={again} assets={assets} run={run} busy={busy} time={time} problem={problem('override')} /></TabBody>
         </TabPanel>
         <TabPanel><TabBody><EvidenceTab review={review} time={time} /></TabBody></TabPanel>
         <TabPanel>

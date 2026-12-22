@@ -47,6 +47,34 @@ query catena_sharedDrawings($queryKey: String!, $queryParams: CypherRequestParam
   }
 }`;
 
+// Registered like the one above. It goes work order -> asset -> work order, and the first work order comes back too.
+export const SHARED_ASSETS_KEY = '6a3344ba-b553-48e1-9356-c0b92eff678f';
+
+export const SHARED_ASSETS_QUERY = `
+query catena_sharedAssets($queryKey: String!, $queryParams: CypherRequestParams, $after: String) {
+  customQuery(queryKey: $queryKey, queryParams: $queryParams, first: 25, after: $after) {
+    edges {
+      node {
+        columns {
+          key
+          value {
+            __typename
+            ... on CypherQueryResultNode {
+              id
+              data {
+                __typename
+                ... on AssetsObject { label objectKey }
+                ... on JiraWorkItem { key }
+              }
+            }
+          }
+        }
+      }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+
 const MAX_PAGES = 20;
 const issueAri = (cloudId, issueId) => `ari:cloud:jira:${cloudId}:issue/${issueId}`;
 
@@ -102,6 +130,8 @@ export async function readLinkedDesigns({ requestGraph, cloudId, issueId, expect
   return answer(items.length ? 'found' : 'none', items);
 }
 
+const column = (node, name) => (Array.isArray(node?.columns) ? node.columns : []).find((c) => c?.key === name)?.value;
+
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]{0,99}-\d{1,19}$/;
 
 // Other work orders linked to the same drawings: { key, drawings } each. The caller asks Jira about them before showing any.
@@ -114,8 +144,7 @@ export async function readSharedDrawings({ requestGraph, queryKey = SHARED_DRAWI
   const orders = new Map();
   let empty = 0;
   for (const node of nodes) {
-    const columns = Array.isArray(node?.columns) ? node.columns : [];
-    const value = (name) => columns.find((c) => c?.key === name)?.value;
+    const value = (name) => column(node, name);
     const other = value('other');
     const design = value('design');
     if (!other?.data || !design?.data) empty += 1;
@@ -128,4 +157,25 @@ export async function readSharedDrawings({ requestGraph, queryKey = SHARED_DRAWI
   }
   if (empty) console.warn('Graph rows without data', { rows: empty });
   return { items: [...orders].map(([key, found]) => ({ key, drawings: [...found.values()] })), error };
+}
+
+const short = (text) => (typeof text === 'string' ? text.trim().slice(0, 255) : '');
+
+// The Jira Assets objects on this work order, and the keys of the other work orders on them. The caller asks Jira
+// about those before showing any. A missing scope returns no rows rather than an error, so no assets is not proof of none.
+export async function readLinkedAssets({ requestGraph, queryKey = SHARED_ASSETS_KEY, cloudId, issueId, issueKey }) {
+  const self = issueAri(cloudId, issueId);
+  const { nodes, error } = await readPages(requestGraph, SHARED_ASSETS_QUERY, { queryKey, queryParams: { id: self } }, 'customQuery');
+  const assets = new Map();
+  const orders = new Set();
+  for (const node of nodes) {
+    const object = column(node, 'object');
+    const label = short(object?.data?.label);
+    if (!label) continue;
+    assets.set(object.id, { label, objectKey: short(object.data.objectKey) });
+    const other = column(node, 'other');
+    const key = other?.data?.key;
+    if (typeof key === 'string' && ISSUE_KEY.test(key) && other.id !== self && key !== issueKey) orders.add(key);
+  }
+  return { assets: [...assets.values()], orders: [...orders], error };
 }

@@ -4,7 +4,7 @@ import { kvs } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import { alongside, createSetupState } from '../admin/setupState.js';
 import { connector } from '../graph/app.js';
-import { readLinkedDesigns, readSharedDrawings } from '../graph/links.js';
+import { readLinkedAssets, readLinkedDesigns, readSharedDrawings } from '../graph/links.js';
 import { openRecord } from '../portal/evidence.js';
 import { store } from '../storage/app.js';
 import { loadPack } from '../rules/pack.js';
@@ -26,13 +26,14 @@ const handlers = createPackHandlers({
   api, route, pack, store, connector, demoMode, now: clock.now, demoStatus: clock.status,
   readGraph: (query) => readLinkedDesigns({ requestGraph, ...query }),
   readShared: (query) => readSharedDrawings({ requestGraph, ...query }),
+  readAssets: (query) => readLinkedAssets({ requestGraph, ...query }),
 });
 const review = createReviewHandlers({ api, route, fos, pack, store, demoMode, openRecord, now: clock.now });
 
 const base = new Resolver();
 const resolver = clock.resolver(base);
 resolver.define('demoStatus', () => clock.status());
-for (const name of ['load', 'turnOn', 'saveDetails', 'swapDrawing', 'relinkProcedure', 'dropLink', 'override', 'graph']) {
+for (const name of ['load', 'turnOn', 'saveDetails', 'swapDrawing', 'relinkProcedure', 'dropLink', 'override', 'graph', 'assets']) {
   resolver.define(name, safely(name, handlers[name]));
 }
 

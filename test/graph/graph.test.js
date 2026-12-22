@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createConnector } from '../../src/graph/connector.js';
 import { MAX_DESCRIPTION, currentRevisions, designId, toDesignObject } from '../../src/graph/design.js';
-import { LINKED_DESIGNS_QUERY, SHARED_DRAWINGS_QUERY, readLinkedDesigns, readSharedDrawings } from '../../src/graph/links.js';
+import { LINKED_DESIGNS_QUERY, SHARED_ASSETS_QUERY, SHARED_DRAWINGS_QUERY, readLinkedAssets, readLinkedDesigns, readSharedDrawings } from '../../src/graph/links.js';
 import { memoryKvs } from './kvs.js';
 
 const drawing = {
@@ -237,7 +237,7 @@ test('a publish that is cut off leaves a note on the card', async () => {
 });
 
 test('the graph query is named the way the graph demands', () => {
-  for (const query of [LINKED_DESIGNS_QUERY, SHARED_DRAWINGS_QUERY]) assert.match(query, /^\s*query [a-z]{3,}_[a-z]{4,}\(/i);
+  for (const query of [LINKED_DESIGNS_QUERY, SHARED_ASSETS_QUERY, SHARED_DRAWINGS_QUERY]) assert.match(query, /^\s*query [a-z]{3,}_[a-z]{4,}\(/i);
 });
 
 const revB = { ...drawing, revision: 'B', status: 'superseded' };
@@ -304,6 +304,19 @@ test('a bad key, a bad row and a design of another app are skipped, and only the
   const out = await shared([[hidden, null, { node: null }, { node: { columns: 'x' } }, { node: { columns: [null, { key: 'other', value: null }] } }, row(drawing, 'WO-6')]]);
   assert.deepEqual(out.items.map((i) => i.key), ['WO-6']);
   assert.deepEqual(warn.mock.calls.map((c) => c.arguments), [['Graph rows without data', { rows: 5 }]]);
+});
+
+test('linked assets are listed once, with the other work orders on them and never this one', async () => {
+  const cell = (label, key, id = `ari:${key}`) => ({ node: { columns: [
+    { key: 'object', value: { id: `o:${label}`, data: { label, objectKey: 'BLDG-1' } } }, { key: 'other', value: { id, data: { key } } },
+  ] } });
+  const read = (body) => readLinkedAssets({ cloudId: 'x', issueId: '1', issueKey: 'WO-1', requestGraph: async () => ({ ok: true, json: async () => body }) });
+  const rows = (edges) => ({ data: { customQuery: { edges, pageInfo: { hasNextPage: false } } } });
+  const out = await read(rows([cell('CV-3', 'OLD-1', 'ari:cloud:jira:x:issue/1'), cell('CV-3', 'WO-1'), cell('CV-3', 'WO-2'), cell('CV-3', 'WO-2'),
+    cell('CV-3', '../x'), cell(null, 'WO-9'), null, { node: { columns: 'x' } }]));
+  assert.deepEqual([out.assets.map((a) => a.label), out.orders, out.error], [['CV-3'], ['WO-2'], null]);
+  assert.deepEqual(await read(rows([])), { assets: [], orders: [], error: null });
+  assert.ok((await read({ errors: [{ message: 'no' }] })).error);
 });
 
 // A graph that keeps what was written. As documented, a set of associations replaces the one before it; without one the old stays.
