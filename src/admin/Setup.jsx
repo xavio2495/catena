@@ -68,7 +68,7 @@ const Graph = ({ overview, run, busy, message }) => {
 const Procedure = ({ overview }) => {
   const { state, reason, name } = overview.procedure;
   if (state === 'found') return <Text>{`Found: ${name}.`}</Text>;
-  if (state === 'stale') return <Message appearance="warning" lines={['The space has more than 250 pages, so Catena could not check them all. Give the procedures a space of their own with the key CATENA.']} />;
+  if (state === 'stale') return <Message appearance="warning" lines={['The space has more than 1,000 pages, so Catena could not check them all. Give the procedures a space of their own with the key CATENA.']} />;
   return (
     <Stack space="space.150">
       <Text>Confluence needs a space with the key CATENA and a published page with "impairment" in its title.</Text>

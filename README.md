@@ -36,13 +36,14 @@ Catena turns a Jira work order on a physical asset into a complete work pack. Ji
 
 ## Try it
 
-You need a site with Jira Service Management and Confluence where you are an administrator. Demo mode is on, so one person can play every role.
+You need a site with Jira Service Management and Confluence where you are an administrator. Use a company-managed service project (a team-managed one can't carry the release rule), and a work order you raised yourself through its customer portal. Demo mode is on, so one person can play every role.
 
 1. **Install:** open the [install link](https://catena.xavio.dev/install) and install Catena in Jira, then again in Confluence.
 2. **Set up:** open Jira settings > Apps > **Catena setup** and press **Load demo site**. The page then takes you through the Teamwork Graph, the procedure page, the workflow rule and the first work order. The Teamwork Graph step can be skipped.
 3. **Build a pack:** open a work order, open **Catena work pack**, press **Fill in demo details**, then save. The pack is ready to release.
 4. **See it refuse:** in Catena setup > Demo, press **Issue FP-201 Rev D**. Now try to release the work order: Jira refuses and says why. **Use Rev D** fixes it.
-5. **Prove the work:** open a field record on the Evidence tab, then open the same request in the customer portal. **Use a sample** gives you a reused photo, which is refused, and a good one, which passes.
+5. **Open the field record:** on the Evidence tab, link your own account to Sam Okafor, choose **Restored** and press **Open field record**.
+6. **Prove the work:** open the same request in the customer portal and press **Print tag**. Under **Use a sample** choose **Reused photo**, fill in the other items and submit: the photo is refused. Replace it with **Good photo** and submit again: it passes.
 
 On a site created minutes ago, the setup page can show an error until Atlassian has finished preparing the site. Rovo has to be on for the assistant; a new site may not show it.
 
@@ -286,8 +287,10 @@ Run on our own test sites on 2026-12-21 and 2026-12-22, over several app version
 - **A tag on paper:** not tried. On the phone the tag was shown on a screen.
 - **SharePoint and Google Drive:** not built and not tested. Procedures come from Confluence only.
 - **A real second person:** the second approver and an independent reviewer were simulated by demo mode.
+- **Installing through the public link:** the link opens Atlassian's install page. Our own installs were made with the Forge CLI.
 - **Clearing the demo data:** tested locally, never run on a site.
-- **The assistant on the production version:** it was tried on the development version only.
+- **Erasing a closed account's data:** tested locally only.
+- **Some runs on the production version:** the assistant, the full run with CAD drawings and the two-contractor test were done on the development version, on a site of our own.
 - **Every CAD title block:** of 26 public or supplied CAD files, 2 were read completely and 3 in part. The others draw their text as lines, label nothing or hold several drawings, so a person types the details.
 - **Where someone stood:** a photo of the tag shows that the sender had the tag, not that they were at the asset.
 
@@ -394,7 +397,7 @@ Last changed on 2026-12-22.
 
 **How long it is kept**
 
-- Until it is removed or the app is uninstalled. There is no automatic expiry, except for unsent text in the portal form, which is dropped after a day.
+- Until it is removed or the app is uninstalled. There is no automatic expiry, with two exceptions: unsent text in the portal form is dropped after a day, and a drawing PDF is deleted once it is read, or after an hour.
 - An administrator can remove a contractor record that is not on open work. Evidence already sent keeps the name that was on it.
 - After an uninstall, Atlassian keeps a recoverable copy for a limited time, 28 days according to its documentation.
 
