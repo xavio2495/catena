@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800" font-family="Arial, Helvetica, sans-serif">
+<title>FP-201 Rev E, demo drawing, not for use</title>
+<polygon points="0,0 1200,0 1200,800 0,800" fill="#ffffff" stroke="#ffffff" stroke-width="2"/>
+<polygon points="16,16 1184,16 1184,784 16,784" fill="none" stroke="#1d2125" stroke-width="2"/>
+<text x="600" y="56" font-size="26" fill="#1d2125" text-anchor="middle" font-weight="bold">Level 2 sprinkler plan, zone 3</text>
+<text x="600" y="82" font-size="16" fill="#c9372c" text-anchor="middle">Demo drawing, not for use</text>
+<polygon points="60,120 1140,120 1140,620 60,620" fill="none" stroke="#1d2125" stroke-width="4"/>
+<polyline points="365,120 365,335" fill="none" stroke="#8590a2" stroke-width="2"/>
+<polyline points="595,120 595,335" fill="none" stroke="#8590a2" stroke-width="2"/>
+<polyline points="825,120 825,335" fill="none" stroke="#8590a2" stroke-width="2"/>
+<polyline points="365,405 365,620" fill="none" stroke="#8590a2" stroke-width="2"/>
+<polyline points="595,405 595,620" fill="none" stroke="#8590a2" stroke-width="2"/>
+<polyline points="825,405 825,620" fill="none" stroke="#8590a2" stroke-width="2"/>
+<polyline points="160,335 1140,335" fill="none" stroke="#8590a2" stroke-width="2"/>
+<polyline points="160,405 1140,405" fill="none" stroke="#8590a2" stroke-width="2"/>
+<text x="350" y="142" font-size="13" fill="#8590a2" text-anchor="end">Room 2.01</text>
+<text x="350" y="608" font-size="13" fill="#8590a2" text-anchor="end">Room 2.05</text>
+<text x="580" y="142" font-size="13" fill="#8590a2" text-anchor="end">Room 2.02</text>
+<text x="580" y="608" font-size="13" fill="#8590a2" text-anchor="end">Room 2.06</text>
+<text x="810" y="142" font-size="13" fill="#8590a2" text-anchor="end">Room 2.03</text>
+<text x="810" y="608" font-size="13" fill="#8590a2" text-anchor="end">Room 2.07</text>
+<text x="1040" y="142" font-size="13" fill="#8590a2" text-anchor="end">Room 2.04</text>
+<text x="1040" y="608" font-size="13" fill="#8590a2" text-anchor="end">Room 2.08</text>
+<polyline points="75,370 940,370" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<polygon points="104,370 88,363 88,377" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="374,370 358,363 358,377" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="134,359 134,381 166,359 166,381" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<text x="150" y="400" font-size="15" fill="#1d2125" text-anchor="middle" font-weight="bold">CV-3</text>
+<polyline points="115,283 190,370" fill="none" stroke="#1d2125" stroke-width="1"/>
+<circle cx="190" cy="370" r="3" fill="#1d2125" stroke="#1d2125" stroke-width="2"/>
+<polygon points="70,270 160,270 160,296 70,296" fill="#ffffff" stroke="#1d2125" stroke-width="1"/>
+<text x="115" y="288" font-size="14" fill="#1d2125" text-anchor="middle">105 psi</text>
+<text x="1130" y="375" font-size="13" fill="#8590a2" text-anchor="end">Corridor</text>
+<polyline points="250,180 250,560" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<polygon points="250,311 257,327 243,327" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="250,429 243,413 257,413" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<circle cx="250" cy="180" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="250" cy="180" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<circle cx="250" cy="260" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="250" cy="260" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polyline points="250,480 320,480" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<circle cx="250" cy="480" r="7" fill="#ffffff" stroke="#c9372c" stroke-width="2" stroke-dasharray="6 4"/>
+<circle cx="250" cy="480" r="1.5" fill="none" stroke="#c9372c" stroke-width="2" stroke-dasharray="6 4"/>
+<circle cx="320" cy="480" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="320" cy="480" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polyline points="250,560 320,560" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<circle cx="250" cy="560" r="7" fill="#ffffff" stroke="#c9372c" stroke-width="2" stroke-dasharray="6 4"/>
+<circle cx="250" cy="560" r="1.5" fill="none" stroke="#c9372c" stroke-width="2" stroke-dasharray="6 4"/>
+<circle cx="320" cy="560" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="320" cy="560" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polyline points="480,180 480,560" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<polygon points="480,311 487,327 473,327" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="480,429 473,413 487,413" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<circle cx="480" cy="180" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="480" cy="180" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<circle cx="480" cy="260" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="480" cy="260" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<circle cx="480" cy="480" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="480" cy="480" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<circle cx="480" cy="560" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="480" cy="560" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polyline points="710,180 710,560" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<polygon points="710,311 717,327 703,327" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="710,429 703,413 717,413" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<circle cx="710" cy="180" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="710" cy="180" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<circle cx="710" cy="260" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="710" cy="260" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<circle cx="710" cy="480" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="710" cy="480" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<circle cx="710" cy="560" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="710" cy="560" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polyline points="940,180 940,560" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<polygon points="940,311 947,327 933,327" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<polygon points="940,429 933,413 947,413" fill="#0c66e4" stroke="#0c66e4" stroke-width="2"/>
+<circle cx="940" cy="180" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="940" cy="180" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<circle cx="940" cy="260" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="940" cy="260" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<circle cx="940" cy="480" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="940" cy="480" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<circle cx="940" cy="560" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="940" cy="560" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polyline points="940,180 1050,180" fill="none" stroke="#0c66e4" stroke-width="4"/>
+<circle cx="940" cy="180" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="940" cy="180" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<circle cx="1050" cy="180" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="1050" cy="180" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polygon points="230,455 345,455 345,585 230,585" fill="none" stroke="#c9372c" stroke-width="2" stroke-dasharray="6 4"/>
+<polygon points="345,429 330,455 360,455" fill="#ffffff" stroke="#c9372c" stroke-width="2"/>
+<text x="345" y="451" font-size="13" fill="#c9372c" text-anchor="middle" font-weight="bold">E</text>
+<text x="60" y="690" font-size="15" fill="#1d2125" text-anchor="start">Heads in zone 3: 17</text>
+<circle cx="68" cy="716" r="7" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<circle cx="68" cy="716" r="1.5" fill="none" stroke="#1d2125" stroke-width="2"/>
+<text x="86" y="721" font-size="15" fill="#1d2125" text-anchor="start">Sprinkler head</text>
+<circle cx="68" cy="742" r="7" fill="#ffffff" stroke="#c9372c" stroke-width="2" stroke-dasharray="6 4"/>
+<circle cx="68" cy="742" r="1.5" fill="none" stroke="#c9372c" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="86" y="747" font-size="15" fill="#1d2125" text-anchor="start">Position before the move</text>
+<polygon points="700,660 1184,660 1184,784 700,784" fill="#ffffff" stroke="#1d2125" stroke-width="2"/>
+<polyline points="700,696 1184,696" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polyline points="700,732 1184,732" fill="none" stroke="#1d2125" stroke-width="2"/>
+<polyline points="880,696 880,732" fill="none" stroke="#1d2125" stroke-width="2"/>
+<text x="714" y="684" font-size="15" fill="#1d2125" text-anchor="start">TITLE: Level 2 sprinkler plan, zone 3</text>
+<text x="714" y="720" font-size="15" fill="#1d2125" text-anchor="start">DRAWING NO: FP-201</text>
+<text x="894" y="720" font-size="15" fill="#1d2125" text-anchor="start">REV: E</text>
+<polyline points="980,696 980,732" fill="none" stroke="#1d2125" stroke-width="2"/>
+<text x="994" y="720" font-size="15" fill="#1d2125" text-anchor="start">DATE: see register</text>
+<text x="714" y="763" font-size="15" fill="#1d2125" text-anchor="start">NOTE: Two heads moved in Room 2.05, as built</text>
+</svg>

@@ -27,6 +27,7 @@ Catena is a Jira Service Management app for maintenance on physical assets. It c
 | **Category** | Apps for Specialized Industries |
 | **Bonus** | Teamwork Graph ([how it is used](#the-teamwork-graph-both-ways)) |
 | **Version** | 4.2.0 (production) |
+| **Website** | [catena.xavio.dev](https://catena.xavio.dev) (scroll to see it work) |
 | **Install link** | [catena.xavio.dev/install](https://catena.xavio.dev/install) (opens Atlassian's install page) |
 | **Demo video** | To be added |
 | **Support** | [GitHub issues](https://github.com/xavio2495/catena/issues) |
