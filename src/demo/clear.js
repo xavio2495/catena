@@ -96,7 +96,7 @@ export function createClear({ store, connector, fos, kvs, resetClock }) {
   // Files and drafts go before the record that names them, so a failure here can be tried again.
   async function removeRecord(row, removed) {
     if (row.kind === 'evidence') {
-      const files = new Set([...(row.body.files ?? []), ...Object.values(row.body.claims ?? {}).map((c) => c.objectKey).filter(Boolean)]);
+      const files = new Set([...(row.body.files ?? []), ...(row.body.toDelete ?? []), ...Object.values(row.body.claims ?? {}).map((c) => c.objectKey).filter(Boolean)]);
       for (const key of files) await fos.delete(key);
       for (const person of row.body.people ?? []) await kvs.delete(`draft:${row.id}:${person.id}`);
       removed.files += files.size;

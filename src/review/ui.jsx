@@ -1,13 +1,13 @@
 // The Evidence and Gaps tabs of the work order panel. They share one read, made when either is first opened.
 import React, { useEffect, useState } from 'react';
 import {
-  Button, ButtonGroup, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, Select, Stack, Text, Textfield, User,
+  Button, ButtonGroup, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, Select, Stack, Text, Textfield,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { REASONS, REASONS_FOR } from './review.js';
 import { labelOf, words } from '../rules/label.js';
 import { Accounts } from './Accounts.jsx';
-import { Card, Problem, Reveal, Row, Small } from '../ui/parts.jsx';
+import { Card, Person, Problem, Reveal, Row, Small } from '../ui/parts.jsx';
 
 const options = (values, label = (v) => v) => values.map((v) => ({ label: label(v), value: v }));
 
@@ -75,7 +75,7 @@ const Item = ({ item, record, canReview, review, time }) => {
       </Row>
       {s?.value != null ? <Text>{`${s.value} ${s.unit} (allowed ${item.range})`}</Text> : null}
       {s?.text ? <Text>{s.text}</Text> : null}
-      {s?.certificate ? <Text>{`${s.certificate.number}, ${s.certificate.issuer}, expires ${s.certificate.expires}`}</Text> : null}
+      {s?.certificate ? <Text>{s.certificate.number ? `${s.certificate.number}, ${s.certificate.issuer}, expires ${s.certificate.expires}` : 'Certificate erased: the account was closed'}</Text> : null}
       {item.url ? <Link href={item.url} openNewTab>View file</Link> : null}
       {item.checks.map((c, i) => <Text key={i}>{time(`${c.level === 'reject' ? 'Rejected' : 'Flagged'}: ${c.text}`)}</Text>)}
       {decided?.simulated ? <Small>Demo: own evidence</Small> : null}
@@ -258,7 +258,7 @@ const Gap = ({ gap, canEdit, review, time }) => {
         <Reveal label={`History (${past})`} closeLabel="Hide history">
           <Stack space="space.075">
             {gap.takeovers.map((t) => (
-              <Stack key={t.at}><Text>{`Taken over from ${t.from.workOrderKey} ${time(t.at)}: ${t.reason}`}</Text><User accountId={t.by} /></Stack>
+              <Stack key={t.at}><Text>{`Taken over from ${t.from.workOrderKey} ${time(t.at)}: ${t.reason}`}</Text><Person id={t.by} /></Stack>
             ))}
             {gap.escalations.map((e) => <Text key={e.cause}>{time(`Escalated ${e.at}: ${e.text}`)}</Text>)}
           </Stack>
@@ -357,7 +357,7 @@ export const GapsTab = ({ review, drawings, time }) => {
               <Text>{`${u.title}: ${u.note}`}</Text>
               <Lozenge appearance={u.status === 'open' ? 'moved' : 'success'}>{u.status === 'open' ? `due ${u.dueDate}` : `closed by Rev ${u.closedBy.revision}`}</Lozenge>
             </Row>
-            <User accountId={u.accountId} />
+            <Person id={u.accountId} />
           </Stack>
         ))}
         {canEdit ? <FieldChange review={review} drawings={drawings} /> : null}

@@ -146,6 +146,9 @@ modules:
     - key: gap-sweep-hourly
       function: gap-sweep
       interval: hour
+    - key: personal-data-daily
+      function: personal-data
+      interval: day
   consumer:
     - key: migration-consumer
       queue: schema-migration
@@ -173,6 +176,9 @@ modules:
       handler: index.deskResolver
     - key: gap-sweep
       handler: index.sweepGaps
+      timeoutSeconds: 900
+    - key: personal-data
+      handler: index.reportPersonalData
       timeoutSeconds: 900
     - key: issue-updated
       handler: index.onIssueUpdated
@@ -214,6 +220,7 @@ permissions:
     - write:object:jira
     - delete:object:jira
     - storage:app
+    - report:personal-data
     - read:graph:design:external
     - read:graph:issue:jira
     - read:graph:assets-object:atlassian

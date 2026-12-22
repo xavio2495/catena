@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Box, Button, ButtonGroup, Heading, Inline, LinkButton, Lozenge, Stack, Text, User, xcss } from '@forge/react';
+import { Box, Button, ButtonGroup, Heading, Inline, LinkButton, Lozenge, Stack, Text, xcss } from '@forge/react';
+import { Person } from '../ui/parts.jsx';
 import { siteTimes } from '../rules/time.js';
 import { AddDrawings } from './AddDrawings.jsx';
 import { Message } from './message.jsx';
@@ -85,7 +86,7 @@ const Rule = ({ overview, run, busy, message }) => {
       {ruleRanAt ? <Text>{siteTimes(`Seen working on ${ruleRanAt}.`)}</Text> : null}
       {!ruleRanAt && ruleMarked ? (
         <Inline space="space.050" alignBlock="center" shouldWrap>
-          <Text>Marked done by</Text><User accountId={ruleMarked.by} /><Text>{siteTimes(`on ${ruleMarked.at}. Not seen working yet.`)}</Text>
+          <Text>Marked done by</Text><Person id={ruleMarked.by} /><Text>{siteTimes(`on ${ruleMarked.at}. Not seen working yet.`)}</Text>
         </Inline>
       ) : null}
       <Text>Choose the status that means work may start, for example In progress. Add "Catena: release to field" to every transition into it, and leave "Customers can make this transition" off.</Text>

@@ -204,6 +204,7 @@ test('a field record carries the named people who have an account, and needs at 
   await s.store.save('people', 'main', { people: [{ ...person, accountId: 'acc-sam' }, lee] }, 1);
   await s.call('openFieldRecord', { outcome: 'restored' });
   assert.equal(opened[0].requestKey, 'WO-31');
+  assert.equal(opened[0].coordinatorId, 'priya');
   assert.deepEqual(opened[0].people.map((p) => p.id), ['acc-sam']);
 });
 

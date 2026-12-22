@@ -339,6 +339,7 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       await openRecord(who.store, {
         requestKey: who.issueKey, issueId: who.issueId, assetKey: site.assetKey, outcome: p.outcome, window: site.window, timeZone: site.timeZone,
         coordinator: (me.ok && (await me.json()).displayName) || 'Site coordinator',
+        coordinatorId: who.accountId,
         gapId: gap?.id ?? null, people,
       });
       return null;

@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Box, Button, DynamicTable, Heading, Inline, Label, Link, Lozenge, SectionMessage, Stack, Tab, TabList, TabPanel, Tabs, Text, Textfield, User, xcss,
+  Box, Button, DynamicTable, Heading, Inline, Label, Link, Lozenge, SectionMessage, Stack, Tab, TabList, TabPanel, Tabs, Text, Textfield, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { Off } from '../pack/Off.jsx';
 import { DemoBanner } from '../demo/Banner.jsx';
 import { labelOf } from '../rules/label.js';
 import { siteTimes } from '../rules/time.js';
-import { Card, Problem, Reveal, Row, Small, TabBody } from '../ui/parts.jsx';
+import { Card, Person, Problem, Reveal, Row, Small, TabBody } from '../ui/parts.jsx';
 import { byUrgency, headline, limitAt, listNote, lostNote, matching, timeLeft, unread } from './list.js';
 
 const GAP_STATE = { reached: 'removed', warning: 'moved', met: 'success' };
@@ -62,7 +62,7 @@ const Handover = ({ gaps, busy, failed, acknowledge }) => (
             ['asset', 'Asset', (g) => Asset(g, g.actual)],
             ['confirm', 'Confirm now', (g) => (g.reconfirm.length ? <Stack>{g.reconfirm.map((label) => <Text key={label}>{label}</Text>)}</Stack> : <Text>Nothing</Text>)],
             ['last', 'Last handover', (g) => (g.lastHandover
-              ? <Stack space="space.025"><Small>{siteTimes(g.lastHandover.at, g.timeZone)}</Small><User accountId={g.lastHandover.by} /></Stack> : <Text>None</Text>)],
+              ? <Stack space="space.025"><Small>{siteTimes(g.lastHandover.at, g.timeZone)}</Small><Person id={g.lastHandover.by} /></Stack> : <Text>None</Text>)],
           ]}
         />
         {failed ? <Problem text={`${failed} could not be acknowledged. Check you may edit their work orders, then try again.`} /> : null}

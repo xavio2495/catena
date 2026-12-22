@@ -9,6 +9,7 @@ import { OffError, REFUSED, createAccess } from './access.js';
 import { readPhoto } from './image.js';
 import { findRecord } from '../workOrder.js';
 import { findAsset } from '../assets/index.js';
+import { certKey } from '../rules/certificates.js';
 import { checkProof } from '../rules/proof.js';
 import { evaluateGap } from '../rules/limits.js';
 import { instant, isDate, isTimeZone } from '../rules/time.js';
@@ -40,7 +41,7 @@ const text = (v, max, what) => {
 
 // Called by whatever creates the work order, after it has checked that the user may do so.
 export async function openRecord(store, input) {
-  const { requestKey, issueId, assetKey, outcome, window, timeZone, coordinator, gapId, people } = input;
+  const { requestKey, issueId, assetKey, outcome, window, timeZone, coordinator, coordinatorId, gapId, people } = input;
   if (!isRequestKey(requestKey)) throw new UserError('invalid request key');
   if (!(instant(window?.start) < instant(window?.end)) || !isTimeZone(timeZone)) throw new UserError('invalid window or time zone');
   if (!Array.isArray(people) || !people.length || people.some((p) => !p?.id || !p.name || !p.role)) {
@@ -54,6 +55,8 @@ export async function openRecord(store, input) {
     window: { start: window.start, end: window.end },
     timeZone,
     coordinator: text(coordinator, 100, 'coordinator'),
+    coordinatorId,
+    openedAt: new Date().toISOString(), // real time, also in demo mode
     gapId: gapId ?? null,
     people,
     tag: null,
@@ -273,6 +276,9 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
             expires: item.certificate.expires,
             personId: personOf(record, accountId),
           };
+          // The same number sent again keeps its refusal: the other person's number is erased and cannot be compared.
+          const before = record.claims[def.id]?.certificate;
+          if (before?.reused && certKey(before.number) === certKey(claim.certificate.number)) claim.certificate.reused = true;
         } else if (def.kind === 'marked-up-drawing') {
           claim.drawingNumber = text(item.drawingNumber, 50, 'drawing number');
           claim.revision = text(item.revision, 20, 'revision');
@@ -332,7 +338,7 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
     return {
       // shortcut: two records checked at the same moment can both miss each other's file.
       photos: [...history, ...drawings, ...others.flatMap((r) => r.seenPhotos.map((p) => ({ recordId: r.recordId, ...p })))],
-      certificates: others.flatMap((r) => Object.values(r.claims).filter((c) => c.certificate)
+      certificates: others.flatMap((r) => Object.values(r.claims).filter((c) => c.certificate?.number) // none once its owner's account was closed
         .map((c) => ({
           number: c.certificate.number, personId: personOf(r, c.certificate.personId), assetKey: r.assetKey,
           accepted: r.decisions.some((d) => d.itemId === c.itemId && d.decision === 'accept'),
@@ -412,11 +418,15 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
     let stored = await store.get('evidence', requestKey);
     const sentAt = stored?.body.checkingAt;
     let read;
+    let readFrom;
     // The work window can change while this runs. Then the same files are judged again on the new window.
     for (let tries = 5; stored?.body.status === 'checking' && stored.body.checkingAt === sentAt; tries--) {
       let outcome;
       try {
-        read ??= await readClaims(stored.body);
+        // A claim can be erased meanwhile, and must not come back from the first reading.
+        const from = JSON.stringify([stored.body.claims, stored.body.people]);
+        if (from !== readFrom) read = await readClaims(stored.body);
+        readFrom = from;
         outcome = await judge(requestKey, stored.body, read);
       } catch (error) {
         console.error('evidence check failed', error?.name);

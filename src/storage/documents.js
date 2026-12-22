@@ -6,7 +6,7 @@ export const CREATE_DOCUMENTS = `CREATE TABLE IF NOT EXISTS documents (
   PRIMARY KEY (kind, id)
 )`;
 
-const KINDS = new Set(['register', 'asset', 'pack', 'gap', 'update', 'evidence', 'people', 'projects', 'link']);
+const KINDS = new Set(['register', 'asset', 'pack', 'gap', 'update', 'evidence', 'people', 'projects', 'link', 'privacy']);
 // Forge SQL accepts requests up to 1 MiB; this leaves room for the statement and JSON escaping.
 export const MAX_BYTES = 700_000;
 // A query response may hold 4 MiB, so a page has room for 40 KB a row. A gap open for 30 days with three shifts a day is about 18 KB.
@@ -109,6 +109,17 @@ export function createStore(sql, firstVersion = () => Math.floor(Date.now() / 10
     return (await run('SELECT id FROM documents WHERE kind = ? LIMIT 1', kind)).length > 0;
   }
 
+  // Every document of a kind, a page at a time, for work that must not miss one.
+  async function* rows(kind) {
+    checkKey(kind, 'all');
+    for (let after = ''; ;) {
+      const page = await run(`SELECT id, version, body FROM documents WHERE kind = ? AND id > ? ORDER BY id LIMIT ${PAGE}`, kind, after);
+      for (const row of page) yield { id: row.id, version: row.version, body: JSON.parse(row.body) };
+      if (page.length < PAGE) return;
+      after = page.at(-1).id;
+    }
+  }
+
   async function readPages(kind) {
     const items = [];
     let chars = 0;
@@ -164,5 +175,5 @@ export function createStore(sql, firstVersion = () => Math.floor(Date.now() / 10
     if (result.affectedRows !== 1) throw new ConflictError();
   }
 
-  return { get, getMany, save, has, list, hold, remove };
+  return { get, getMany, save, has, list, rows, hold, remove };
 }

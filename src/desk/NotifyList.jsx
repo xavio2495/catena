@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Heading, Stack, Text, User } from '@forge/react';
+import { Button, Heading, Stack, Text } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { siteTimes } from '../rules/time.js';
-import { Problem, Row, Small } from '../ui/parts.jsx';
+import { Person, Problem, Row, Small } from '../ui/parts.jsx';
 
 // Read only once it is on screen.
 export const NotifyList = ({ timeZone, visible }) => {
@@ -31,7 +31,7 @@ export const NotifyList = ({ timeZone, visible }) => {
             {!item.at && data.canEdit ? <Button spacing="compact" onClick={() => run('tick', { name: item.name })}>Mark as told</Button> : null}
             {!item.at && !data.canEdit ? <Small>not told yet</Small> : null}
           </Row>
-          {item.by ? <User accountId={item.by} /> : null}
+          {item.by ? <Person id={item.by} /> : null}
           {item.at ? <Small>{siteTimes(`Told ${item.at}`, timeZone)}</Small> : null}
         </Stack>
       ))}
