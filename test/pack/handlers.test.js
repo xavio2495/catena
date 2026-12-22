@@ -313,7 +313,8 @@ test('a lost drawing is written again, although a design of another app makes up
   await read();
   assert.equal(graph.writes.length, 1, 'nothing changed, nothing written');
   graph.lost.add(designId({ number: 'FP-105', revision: (await s.store.get('pack', '10031')).body.drawings['FP-105'] }));
-  assert.equal((await read()).state, 'not-connected');
+  const late = await read();
+  assert.deepEqual([late.state, late.shared.state, late.shared.errors.length], ['incomplete', 'incomplete', 1], 'the graph answered, so nothing says not connected or none');
   graph.lost.clear();
   assert.equal((await read()).state, 'found');
   assert.equal(graph.writes.length, 2);
@@ -440,6 +441,9 @@ test('no other work orders is only said when every read could be done and the pa
   };
   assert.deepEqual(await state({}), ['none', 0]);
   assert.deepEqual(await state({ read: async () => ({ state: 'not-connected', items: [], error: 'not indexed' }) }), ['not-connected', 1]);
+  const late = async () => ({ state: 'incomplete', items: [], error: 'shows 1 of 2' });
+  assert.deepEqual(await state({ read: late }), ['incomplete', 1]);
+  assert.deepEqual(await state({ read: late, links: { C: ['WO-7'] } }, (s) => { s.jira.fail = 'bulkfetch'; }), ['not-connected', 2]);
   assert.deepEqual(await state({ connected: false }), ['not-connected', 1]);
   assert.deepEqual(await state({ links: { C: ['WO-7'] } }, (s) => { s.jira.fail = 'bulkfetch'; }), ['not-connected', 1]);
   assert.deepEqual(await state({}, (s) => {

@@ -83,21 +83,21 @@ async function readPages(requestGraph, query, variables, field) {
 }
 
 // expected holds the drawing ids as they were sent to the graph.
-// Source states match the rule engine: found, none, not-connected. A missing scope returns an empty
+// States: found, none, incomplete when the graph answered without every drawing, as it does for a while after a write,
+// and not-connected when it could not be read. A missing scope returns an empty
 // result rather than an error, and designs of other apps are in the same list. So it only passes when every
 // expected drawing id came back.
 export async function readLinkedDesigns({ requestGraph, cloudId, issueId, expected, now = new Date() }) {
   const answer = (state, items, extra) => ({ state, source: 'Catena register', at: now.toISOString(), items, ...extra });
   const { nodes: items, error } = await readPages(requestGraph, LINKED_DESIGNS_QUERY, { id: issueAri(cloudId, issueId) }, 'jiraWorkItemLinkedExternalDesigns');
-  const blocked = (reason) => answer('not-connected', items, { error: reason });
-  if (error) return blocked(error);
+  if (error) return answer('not-connected', items, { error });
   const returned = new Set(items.map((item) => item?.externalId));
   const matched = expected.filter((id) => returned.has(id)).length;
   if (matched < expected.length) {
     console.error('Linked drawings missing from the graph', { expected: expected.length, matched, returned: items.length });
-    return blocked(items.length && !matched
+    return answer('incomplete', items, { error: items.length && !matched
       ? `The graph returned ${items.length} design(s), but their ids did not match the ${expected.length} linked drawing(s)`
-      : `The graph shows ${matched} of ${expected.length} linked drawings. After a change it can take a minute; if it stays, Catena may lack a graph permission`);
+      : `The graph shows ${matched} of ${expected.length} linked drawings. After a change it can take a minute; if it stays, Catena may lack a graph permission` });
   }
   return answer(items.length ? 'found' : 'none', items);
 }
