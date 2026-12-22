@@ -1,0 +1,21 @@
+<!-- Set up your site | The five steps on the Catena setup page. -->
+<p class="lead">A Jira administrator does this once, in <b>Settings &gt; Apps &gt; Catena setup</b>. The page shows one step at a time.</p>
+<h2 id="drawings">1. Drawings</h2>
+<p>Press <b>Load demo site</b> to start with sample drawings, or choose <b>Use my own drawings</b> and upload your list. See <a href="/docs/drawings">Drawings</a> for the file format.</p>
+<h2 id="graph">2. Teamwork Graph</h2>
+<p>Press <b>Open Atlassian Administration</b>, find Catena in the list of connected apps, then choose <b>Connections</b> and <b>Connect</b>. This lets Rovo find your drawings and lets Catena show who else uses them. You can press <b>Skip for now</b> and do it later.</p>
+<h2 id="procedure">3. Procedure page</h2>
+<p>In Confluence, create a space with the key <code>CATENA</code> and publish your procedure there. For fire sprinkler work, the page title must contain the word "impairment".</p>
+<h2 id="rule">4. Workflow rule</h2>
+<p>This is the rule that lets Jira stop a job.</p>
+<ol>
+  <li>Choose the status that means work may start, for example <b>In progress</b>.</li>
+  <li>Press <b>Open workflows</b> and edit your service project's workflow.</li>
+  <li>Add the validator <b>Catena: release to field</b> to <b>every</b> transition into that status. A transition without it skips the check.</li>
+  <li>On each of them, leave <b>Customers can make this transition</b> off.</li>
+</ol>
+<p>The step shows "Seen working" after Jira has used the rule for the first time.</p>
+<h2 id="first">5. First work order</h2>
+<p>Choose your service project to turn Catena on for it. Catena stays off everywhere else. Then open a work order there and <a href="/docs/work-packs">build its work pack</a>.</p>
+<h2 id="contractors">Contractors</h2>
+<p>On the <b>Contractors</b> tab, add each person with their role and certificates: type, number, issuer and expiry date. The demo site includes two people. These details stay in Catena and never go into the Teamwork Graph.</p>

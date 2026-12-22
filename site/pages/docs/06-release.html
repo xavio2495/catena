@@ -1,0 +1,21 @@
+<!-- Starting a job | How Jira stops a job that isn't ready, and how to fix or override it. -->
+<p class="lead">When someone moves the work order to "work may start", Jira asks Catena first. Catena checks everything again at that moment.</p>
+<figure><img src="/img/doc-change.webp" width="1214" height="556" alt="See change: the drawing in the work pack beside the current one" loading="lazy"></figure>
+<h2 id="blocked">Fix a blocked job</h2>
+<table>
+  <thead><tr><th>Reason</th><th>What to do</th></tr></thead>
+  <tbody>
+    <tr><td>A drawing was superseded (replaced by a newer one)</td><td>Press <b>Use Rev …</b> to switch to the new one. For the demo drawings, <b>See change</b> shows both side by side.</td></tr>
+    <tr><td>The procedure has a newer version</td><td>Switch to the current version</td></tr>
+    <tr><td>A role is missing</td><td>Add the person on the <b>Details</b> tab</td></tr>
+    <tr><td>A certificate is missing or not valid for the planned time</td><td>Choose someone else, or ask an administrator to update the certificate</td></tr>
+    <tr><td>Another job has an open gap on the same equipment</td><td>Close that gap first</td></tr>
+    <tr><td>The work was not approved</td><td>Ask someone other than the requester to approve it in Jira</td></tr>
+    <tr><td>The planned time has passed</td><td>Enter a new start and end</td></tr>
+  </tbody>
+</table>
+<p>If you change the details after the approval, the job needs approval again.</p>
+<h2 id="override">Override</h2>
+<p>A project administrator can start a job anyway. They have to give a reason, and the work order shows it as "Released by override" with the name and time. An override covers only the problems listed at that moment. A new problem blocks the job again.</p>
+<h2 id="limits">What the check doesn't do</h2>
+<p>Catena checks documents, people and dates. It doesn't inspect the site, and it doesn't replace your own safety rules.</p>

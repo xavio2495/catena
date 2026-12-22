@@ -1,0 +1,25 @@
+<!-- Work packs | Gather everything a job needs on the work order itself. -->
+<p class="lead">Open a work order and choose <b>Catena work pack</b>. The first time, it asks for a few details.</p>
+<h2 id="details">Enter the details</h2>
+<ol>
+  <li><b>Asset:</b> the equipment the job is on, such as <code>CV-3</code>. If the work order has a Jira Assets field, Catena suggests it.</li>
+  <li><b>Start, end and time zone:</b> when the work is planned, in the site's own time.</li>
+  <li><b>People:</b> who will do the work.</li>
+  <li>Press <b>Save and assemble</b>.</li>
+</ol>
+<p>Catena then finds the current drawings for that asset and the procedure, and checks everything.</p>
+<h2 id="reading">Read the result</h2>
+<p>One line at the top says whether the job may start. Below it are the five things Catena checks:</p>
+<table>
+  <thead><tr><th>Check</th><th>What it needs</th></tr></thead>
+  <tbody>
+    <tr><td>Drawings</td><td>The latest issued revision of each one</td></tr>
+    <tr><td>Procedure</td><td>The version that is current in Confluence</td></tr>
+    <tr><td>People</td><td>Every role filled, with certificates valid for the planned time</td></tr>
+    <tr><td>Gaps</td><td>No conflicting temporary problem on the same equipment</td></tr>
+    <tr><td>Approval</td><td>Agreed by someone other than the person who asked for the work</td></tr>
+  </tbody>
+</table>
+<p>For fire sprinkler work, the pack needs a technician and a fire watch: a person who looks out for fire while the sprinklers are off.</p>
+<h2 id="states">When something couldn't be read</h2>
+<p>Catena always says where it looked and what happened: found, none found, stale or not connected. You never get an empty list that could mean either "no problems" or "we couldn't check".</p>

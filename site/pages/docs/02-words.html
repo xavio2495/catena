@@ -1,0 +1,22 @@
+<!-- The words Catena uses | A short explanation of work packs, field records, gaps and the other words you see on screen. -->
+<p class="lead">Seven words cover almost everything you see on screen.</p>
+<dl>
+  <dt>Work order</dt><dd>One job on one piece of equipment. In Jira it is a normal service request.</dd>
+  <dt>Asset</dt><dd>The equipment the job is on, such as the valve CV-3.</dd>
+  <dt>Work pack</dt><dd>Everything the job needs, in one place: drawings, procedure, people, open problems and approval.</dd>
+  <dt>Release to field</dt><dd>The moment the job is allowed to start. Jira refuses it when the work pack is not in order.</dd>
+  <dt>Field record</dt><dd>The proof of the work: photos, readings, certificates and statements, each accepted or rejected by a person.</dd>
+  <dt>Gap</dt><dd>Something temporary that is still open, such as a valve shut for a repair. Every gap has a limit.</dd>
+  <dt>As-built update</dt><dd>A drawing that has to be corrected because something was changed on site.</dd>
+</dl>
+<h2 id="roles">Who does what</h2>
+<table>
+  <thead><tr><th>Person</th><th>Where</th><th>What they do</th></tr></thead>
+  <tbody>
+    <tr><td>Jira administrator</td><td>Catena setup</td><td>Loads drawings, adds contractors, turns Catena on</td></tr>
+    <tr><td>Coordinator</td><td>Work order in Jira</td><td>Builds the work pack and starts the job</td></tr>
+    <tr><td>Approver</td><td>Work order in Jira</td><td>Agrees to the work; never the person who asked for it</td></tr>
+    <tr><td>Contractor</td><td>Customer portal</td><td>Prints the tag and sends the proof</td></tr>
+    <tr><td>Reviewer</td><td>Work order in Jira</td><td>Accepts or rejects each item and closes the work</td></tr>
+  </tbody>
+</table>

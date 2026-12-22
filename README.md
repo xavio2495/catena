@@ -27,8 +27,9 @@ Catena is a Jira Service Management app for maintenance on physical assets. It c
 | **Category** | Apps for Specialized Industries |
 | **Bonus** | Teamwork Graph ([how it is used](#the-teamwork-graph-both-ways)) |
 | **Version** | 4.2.0 (production) |
-| **Website** | [catena.xavio.dev](https://catena.xavio.dev) (scroll to see it work) |
-| **Install link** | [catena.xavio.dev/install](https://catena.xavio.dev/install) (opens Atlassian's install page) |
+| **Website** | [catena.xavio.dev](https://catena.xavio.dev) |
+| **How to use it** | [Docs](https://catena.xavio.dev/docs) |
+| **Install link** | [install.catena.xavio.dev](https://install.catena.xavio.dev) (opens Atlassian's install page) |
 | **Demo video** | To be added |
 | **Support** | [GitHub issues](https://github.com/xavio2495/catena/issues) |
 | **First pack** | Fire sprinkler impairment, in [fire-impairment.json](src/packs/fire-impairment.json) |
@@ -39,7 +40,7 @@ Catena is a Jira Service Management app for maintenance on physical assets. It c
 
 You need a site with Jira Service Management and Confluence where you are an administrator. Use a company-managed service project (a team-managed one can't carry the release rule), and a work order you raised yourself through its customer portal. Demo mode is on, so one person can play every role.
 
-1. **Install:** open the [install link](https://catena.xavio.dev/install) and install Catena in Jira, then again in Confluence.
+1. **Install:** open the [install link](https://install.catena.xavio.dev) and install Catena in Jira, then again in Confluence.
 2. **Set up:** open Jira settings > Apps > **Catena setup** and press **Load demo site**. The page then takes you through the Teamwork Graph, the procedure page, the workflow rule and the first work order. The Teamwork Graph step can be skipped.
 3. **Build a pack:** open a work order, open **Catena work pack**, press **Fill in demo details**, then save. The pack is ready to release.
 4. **See it refuse:** in Catena setup > Demo, press **Issue FP-201 Rev D**. Now try to release the work order: Jira refuses and says why. **Use Rev D** fixes it.

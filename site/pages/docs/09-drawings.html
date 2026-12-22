@@ -1,0 +1,18 @@
+<!-- Drawings | Load your drawing list, and what happens when a new revision comes out. -->
+<p class="lead">Catena keeps a list of your drawings and knows which revision is current. The drawings themselves can stay where they are.</p>
+<h2 id="csv">Upload a list</h2>
+<p>In <b>Catena setup</b>, open the <b>Drawings</b> tab and upload a CSV file, up to 400 KB, with these columns:</p>
+<pre><code>number,title,revision,status,issued date,url,asset keys
+FP-201,"Sprinkler plan, zone 3",C,superseded,2026-09-01,https://example.com/fp-201-c.pdf,CV-3
+FP-201,"Sprinkler plan, zone 3",D,issued,2026-11-16,https://example.com/fp-201-d.pdf,CV-3;CV-4</code></pre>
+<ul>
+  <li><b>status</b> is <code>issued</code> or <code>superseded</code>.</li>
+  <li><b>issued date</b> is written as year-month-day.</li>
+  <li><b>asset keys</b> are the equipment shown on the drawing, separated with a semicolon. This is how Catena finds the drawings for a job.</li>
+</ul>
+<h2 id="pdf">Add one drawing from a PDF</h2>
+<p>Choose <b>Add one drawing instead</b> and pick a PDF of up to 15 MB. Catena reads the number, title, revision and date from the title block where it can. Check them, fill in what is missing, and save. The PDF is deleted after reading.</p>
+<h2 id="new">When a new revision comes out</h2>
+<p>Add it the same way. Catena then tells you which open work orders are still on the old revision. Those jobs can't start until someone switches them to the new one.</p>
+<h2 id="who">Who can see them</h2>
+<p>Drawing titles and equipment names are visible to everyone on your site once they are in the Teamwork Graph. Don't put anything confidential in a title.</p>
