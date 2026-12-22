@@ -6,7 +6,7 @@
 
 # Catena
 
-### **Stop field work on outdated drawings.**
+### **Safer field work, straight from Jira.**
 
 Catena is a Jira Service Management app for maintenance on physical assets. It checks the drawings, procedure and certificates behind a work order, and Jira blocks the job if any of them is out of date. Contractors then prove the work with photos from their phone.
 
