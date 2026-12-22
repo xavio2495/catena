@@ -138,8 +138,8 @@ const edges = (list, pageInfo) => ({ data: { jiraWorkItemLinkedExternalDesigns: 
 test('source states fail closed', async () => {
   assert.equal((await read(edges([node('a')]), ['a'])).state, 'found');
   assert.equal((await read(edges([]))).state, 'none');
-  assert.equal((await read(edges([]), ['a'])).state, 'not-connected');
-  assert.equal((await read(edges([node('a')]), ['a', 'b'])).state, 'not-connected');
+  assert.equal((await read(edges([]), ['a'])).state, 'incomplete');
+  assert.equal((await read(edges([node('a')]), ['a', 'b'])).state, 'incomplete');
   assert.equal((await read({ errors: [{}], ...edges([]) })).state, 'not-connected');
   assert.equal((await read({ data: null })).state, 'not-connected');
   assert.equal((await read(edges([]), [], false)).state, 'not-connected');
@@ -147,12 +147,12 @@ test('source states fail closed', async () => {
 
 test('a design of another app never stands in for a drawing, and ids that do not match are never a pass', async () => {
   const lost = await read(edges([node('a'), node('figma')]), ['a', 'b']);
-  assert.equal(lost.state, 'not-connected');
+  assert.equal(lost.state, 'incomplete');
   assert.match(lost.error, /shows 1 of 2 linked/);
   // The graph may give ids in a form nobody has seen yet, or leave them out.
   for (const list of [[node('ari:x/a'), node('ari:x/b')], [node('A'), node(undefined)], [{ node: null }, { node: {} }]]) {
     const out = await read(edges(list), ['a', 'b']);
-    assert.equal(out.state, 'not-connected');
+    assert.equal(out.state, 'incomplete');
     assert.match(out.error, /ids did not match/);
   }
   assert.equal((await read(edges([node('figma'), node('b'), node('a')]), ['a', 'b'])).state, 'found');

@@ -280,14 +280,14 @@ export function createPackHandlers({
       const linkedRead = async () => {
         const answer = await within(graphTimeout, readGraph({ ...query, expected }));
         // The graph may still be catching up, or have lost a drawing. Writing again next time repairs that.
-        if (answer.state === 'not-connected' && who.canEdit) await connector.writeAgain(who.issueKey);
+        if (answer.error && who.canEdit) await connector.writeAgain(who.issueKey);
         return answer;
       };
       const sharedRead = async () => within(graphTimeout, readShared({ ...query, issueKey: who.issueKey, register: all }));
       const [result, others] = await Promise.all([linkedRead().catch(orFailed(failed)), sharedRead().catch(orFailed(failedShared))]);
       // An empty list means nothing while the pack's own drawings could not be read from the graph.
-      const shared = !others.items.length && !others.error && result.state === 'not-connected'
-        ? failedShared('The pack drawings could not be confirmed in the graph') : others;
+      const shared = !others.items.length && !others.error && result.error
+        ? { ...failedShared('The pack drawings could not be confirmed in the graph'), late: result.state === 'incomplete' } : others;
       const current = new Set(inPack.length ? expected : []);
       const items = result.items.map((item) => ({ ...item, earlier: earlier.has(item?.externalId), inPack: current.has(item?.externalId) }));
       return { ...result, items, writeError, shared };
@@ -421,11 +421,13 @@ export function createPackHandlers({
         .catch(orElse('Other work orders not read', { items: [], finished: 0, partial: false, error: 'Jira could not be asked about the other work orders' }));
       const errors = [graph.error, stored.error, named.error].filter(Boolean);
       const { items, finished, partial } = named;
-      const nothing = partial ? 'incomplete' : 'none';
+      // A graph that is only late did answer, so the list is unfinished and not unread.
+      const unread = stored.error || named.error || (graph.error && !graph.late);
+      const nothing = partial || graph.late ? 'incomplete' : 'none';
       return {
         ...result,
         shared: {
-          state: items.length ? 'found' : errors.length ? 'not-connected' : nothing,
+          state: items.length ? 'found' : unread ? 'not-connected' : nothing,
           source: [!graph.error && 'the Teamwork Graph', !stored.error && "Catena's own links"].filter(Boolean).join(' and '),
           at: now().toISOString(), items, finished, partial, errors,
         },
