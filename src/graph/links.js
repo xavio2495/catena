@@ -19,7 +19,7 @@ query catena_linkedDesigns($id: ID!, $after: String) {
 }`;
 
 // Registered once for this app. A query cannot be changed: new text gets a new key.
-export const SHARED_DRAWINGS_KEY = '';
+export const SHARED_DRAWINGS_KEY = '5dc6b087-0e82-48be-a32f-e8eabaa0cec0';
 
 // The registered text goes work order -> design -> other work order. Each row is one design and one work order.
 export const SHARED_DRAWINGS_QUERY = `
