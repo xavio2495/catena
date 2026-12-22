@@ -43,7 +43,8 @@ const Graph = ({ overview, run, busy, message }) => {
       <Stack space="space.150">
         <Text>{siteTimes(`Connected on ${graph.connectedAt}. ${graph.count} drawing(s) in the graph.`)}</Text>
         {graph.error ? <Message appearance="error" lines={[`The last write failed: ${graph.error}.`]} /> : null}
-        {graph.error ? <Inline><Button appearance="primary" isDisabled={busy} onClick={() => run('publish')}>Write to graph</Button></Inline> : null}
+        {graph.error ? null : <Text>After an app update, write the drawings again so Rovo finds them by everything Catena now sends.</Text>}
+        <Inline><Button appearance={graph.error ? 'primary' : 'default'} isDisabled={busy} onClick={() => run('publish')}>Write to graph</Button></Inline>
         {message('publish')}
       </Stack>
     );

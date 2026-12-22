@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { demoId } from '../demo/register.js';
-import { designId, toDesignObject } from './design.js';
+import { currentRevisions, designId, toDesignObject } from './design.js';
 
 const CONNECTION = 'graph:connection';
 const linksKey = (id) => `graph:links:${id}`;
@@ -40,13 +40,15 @@ export function createConnector({ kvs, graph, register, clearing = async () => f
   }
 
   // Associations replace the whole set on each write, so every write resends the stored links.
-  async function publish(drawings) {
+  // registered is the whole register, for a caller that has just read it.
+  async function publish(drawings, registered) {
     const connection = await status();
     if (!connection) return { ok: false, notConnected: true, error: 'Not connected: click Connect for Catena in Atlassian Administration' };
     if (await refused(drawings)) return CLEARING;
     const time = now();
+    const current = currentRevisions(registered ?? await register());
     const links = await readAll(drawings.map((d) => linksKey(designId(d))));
-    const objects = drawings.map((d) => toDesignObject(d, { now: time, issueKeys: links.get(linksKey(designId(d))) ?? [] }));
+    const objects = drawings.map((d) => toDesignObject(d, { now: time, current, issueKeys: links.get(linksKey(designId(d))) ?? [] }));
     let accepted = 0;
     for (let i = 0; i < objects.length; i += BATCH) {
       const batch = objects.slice(i, i + BATCH);
@@ -70,7 +72,8 @@ export function createConnector({ kvs, graph, register, clearing = async () => f
     await kvs.set(CONNECTION, { ...connection, error: 'The last publish did not finish' });
     let result;
     try {
-      result = await publish(await register());
+      const all = await register();
+      result = await publish(all, all);
     } catch (error) {
       console.error('Register publish failed', { name: error.name });
       result = { ok: false, error: 'The register could not be published' };
@@ -86,28 +89,30 @@ export function createConnector({ kvs, graph, register, clearing = async () => f
 
   // The caller checks that the user may edit the issue before calling this.
   // Links are stored first, so a failed graph write is repaired by the next publish.
-  async function link(drawings, issueKey) {
+  async function link(drawings, issueKey, registered) {
     const ids = [...new Set(drawings.map(designId))];
     const [clearingNow, stored] = await Promise.all([
       refused(drawings), readAll([CONNECTION, writtenKey(issueKey), issueKeyOf(issueKey), ...ids.map(linksKey)]),
     ]);
     if (clearingNow) return CLEARING;
+    const all = registered ?? await register();
     // shortcut: read-modify-write without a lock, use a transaction if two users can link at once
     const add = async (key, values) => {
       const had = stored.get(key) ?? [];
-      const all = [...new Set([...had, ...values])];
-      if (all.length > had.length) await kvs.set(key, all);
-      return all;
+      const next = [...new Set([...had, ...values])];
+      if (next.length > had.length) await kvs.set(key, next);
+      return next;
     };
     const links = new Map();
     for (const id of ids) links.set(id, await add(linksKey(id), [issueKey]));
     await add(issueKeyOf(issueKey), ids);
     // Every register publish changes the connection record, so the hash never outlives what another write replaced.
     const connection = stored.get(CONNECTION);
-    const objects = drawings.map((d) => toDesignObject(d, { now: new Date(0), issueKeys: links.get(designId(d)) }));
+    const current = currentRevisions(all);
+    const objects = drawings.map((d) => toDesignObject(d, { now: new Date(0), current, issueKeys: links.get(designId(d)) }));
     const hash = createHash('sha256').update(JSON.stringify([connection, objects])).digest('hex');
     if (connection && stored.get(writtenKey(issueKey)) === hash) return { ok: true, count: drawings.length };
-    const result = await publish(drawings);
+    const result = await publish(drawings, all);
     if (result.ok) await kvs.set(writtenKey(issueKey), hash);
     return result;
   }
