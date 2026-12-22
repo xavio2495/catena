@@ -66,6 +66,12 @@ export function exif(bytes) {
     if (taken !== null) {
       const at = u32(taken + 8);
       out.time = tiff.toString('latin1', at, at + 19);
+      // Phones write their own UTC offset next to the time, and it can differ from the site's.
+      const zone = entry(u32(sub + 8), 0x9011);
+      const offset = zone === null ? '' : tiff.toString('latin1', u32(zone + 8), u32(zone + 8) + 6);
+      if (/^\d{4}(:\d\d){2} \d\d(:\d\d){2}$/.test(out.time) && /^[+-]\d\d:\d\d$/.test(offset)) {
+        out.time = `${out.time.slice(0, 10).replaceAll(':', '-')}T${out.time.slice(11)}${offset}`;
+      }
     }
   } catch { /* truncated or malformed EXIF */ }
   return out;
