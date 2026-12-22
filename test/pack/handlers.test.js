@@ -222,7 +222,7 @@ test('bad details are refused with a message', async () => {
   }
 });
 
-const noOthers = async () => ({ state: 'none', items: [], finished: [] });
+const noOthers = async () => ({ items: [], error: null });
 
 function fakeGraph({ link = async () => ({ ok: true }), read = async ({ expected }) => ({ state: 'found', items: [], expected }), shared = noOthers } = {}) {
   const linked = [];
@@ -353,43 +353,15 @@ test('a failed or slow graph shows its state and leaves the verdict alone', asyn
   }
 });
 
-test('linked drawings and other work orders are read apart: one can fail alone, and neither moves the verdict', async () => {
-  const items = [{ key: 'WO-2', summary: 'Valve', drawings: [] }];
-  const others = async () => ({ state: 'found', items, finished: [] });
-  const breaks = [() => new Promise(() => {}), async () => { throw new Error('no'); }, () => { throw new Error('no'); }];
-  for (const broken of breaks) {
-    for (const [parts, linked, shared] of [[{ read: broken, shared: others }, 'not-connected', 'found'], [{ shared: broken }, 'found', 'not-connected']]) {
-      const s = await site(fakeGraph(parts));
-      const before = (await s.assembled()).result;
-      const out = await s.handlers.graph({ context });
-      assert.deepEqual([out.state, out.shared.state], [linked, shared]);
-      if (shared === 'found') assert.deepEqual(out.shared.items, items.map((i) => ({ ...i, others: [] })));
-      else assert.ok(out.shared.graphError);
-      assert.deepEqual((await s.open()).result, before);
-      assert.deepEqual(await s.release(), { result: true });
-    }
-  }
-});
-
-test('no other work orders is only said when the pack drawings were confirmed in the graph', async () => {
-  const lost = async () => ({ state: 'not-connected', items: [], error: 'not indexed' });
-  const s = await site(fakeGraph({ read: lost }));
-  await s.assembled();
-  const { shared } = await s.handlers.graph({ context });
-  assert.deepEqual([shared.state, /could not be confirmed/.test(shared.graphError)], ['not-connected', true]);
-  const off = fakeGraph();
-  off.connector.status = async () => null;
-  const t = await site(off);
-  await t.assembled();
-  assert.equal((await t.handlers.graph({ context })).shared.state, 'not-connected');
-});
-
 const issue = (id, key, category = 'new', more = {}) => ({ id, key, fields: { project: PROJECT, summary: `Work ${key}`, status: { statusCategory: { key: category } } }, ...more });
+const REV_C = { number: 'FP-201', revision: 'C', superseded: true };
+const REV_D = { number: 'FP-201', revision: 'D', superseded: false };
+const inGraph = (...keys) => async () => ({ items: keys.map((key) => ({ key, drawings: [REV_D] })), error: null });
 
-// WO-31 only ever had FP-201 Rev D. The other work orders are linked to Rev C.
-async function revisions({ connected = true, links = ['WO-7'], ...extra } = {}) {
+// WO-31 only ever had FP-201 Rev D. links holds the work orders Catena itself linked to each revision.
+async function revisions({ connected = true, links = { C: ['WO-7'] }, ...extra } = {}) {
   const kvs = memoryKvs(new Map(connected ? [['graph:connection', { connectionId: 'c1' }]] : []));
-  kvs.data.set(`graph:links:${designId({ number: 'FP-201', revision: 'C' })}`, links);
+  for (const [revision, keys] of Object.entries(links)) kvs.data.set(`graph:links:${designId({ number: 'FP-201', revision })}`, keys);
   const connector = createConnector({ kvs, register: async () => [], graph: { setObjects: async () => ({ success: true }) } });
   const s = await site({ ...fakeGraph(extra), connector });
   await loadRegister(s.store, DEMO_REV_D, '2026-12-22');
@@ -397,64 +369,98 @@ async function revisions({ connected = true, links = ['WO-7'], ...extra } = {}) 
   assert.equal((await s.store.get('pack', '10031')).body.drawings['FP-201'], 'D');
   return { ...s, kvs, shared: async () => (await s.handlers.graph({ context })).shared };
 }
-const REV_C = { number: 'FP-201', revision: 'C', superseded: true };
+
+test('linked drawings and other work orders are read apart: one can fail alone, and none moves the verdict', async () => {
+  const breaks = [() => new Promise(() => {}), async () => { throw new Error('no'); }, () => { throw new Error('no'); }];
+  for (const broken of breaks) {
+    for (const [parts, linked, found] of [[{ read: broken, shared: inGraph('WO-2') }, 'not-connected', ['WO-2', 'WO-7']], [{ shared: broken }, 'found', ['WO-7']]]) {
+      const s = await revisions(parts);
+      s.jira.issues = [issue('2', 'WO-2'), issue('7', 'WO-7')];
+      const before = (await s.open()).result;
+      const out = await s.handlers.graph({ context });
+      assert.deepEqual([out.state, out.shared.items.map((i) => i.key)], [linked, found]);
+      assert.equal(out.shared.errors.length, parts.shared === broken ? 1 : 0);
+      assert.deepEqual((await s.open()).result, before);
+      assert.deepEqual(await s.release(), { result: true });
+    }
+  }
+});
+
+test('no other work orders is only said when every read could be done and the pack drawings are in the graph', async () => {
+  const state = async (options, break_ = () => {}) => {
+    const s = await revisions({ links: {}, ...options });
+    break_(s);
+    const { state: word, errors } = await s.shared();
+    return [word, errors.length];
+  };
+  assert.deepEqual(await state({}), ['none', 0]);
+  assert.deepEqual(await state({ read: async () => ({ state: 'not-connected', items: [], error: 'not indexed' }) }), ['not-connected', 1]);
+  assert.deepEqual(await state({ connected: false }), ['not-connected', 1]);
+  assert.deepEqual(await state({ links: { C: ['WO-7'] } }, (s) => { s.jira.fail = 'bulkfetch'; }), ['not-connected', 1]);
+  assert.deepEqual(await state({}, (s) => {
+    const { batchGet } = s.kvs;
+    s.kvs.batchGet = async (keys) => { if (keys.some(({ key }) => key.endsWith(designId(REV_C)))) throw new Error('no'); return batchGet(keys); };
+  }), ['not-connected', 1]);
+});
 
 test('a crew on Rev C is named in a pack that only ever had Rev D, with or without the graph', async () => {
   for (const connected of [true, false]) {
     const s = await revisions({ connected });
-    // The same revision is the graph's to answer for.
-    s.kvs.data.set(`graph:links:${designId({ number: 'FP-201', revision: 'D' })}`, ['WO-6']);
-    s.jira.issues = [issue('6', 'WO-6'), issue('7', 'WO-7')];
+    s.jira.issues = [issue('7', 'WO-7')];
     const out = await s.shared();
     assert.equal(out.state, 'found');
-    assert.deepEqual(out.items, [{ key: 'WO-7', summary: 'Work WO-7', drawings: [], others: [REV_C] }]);
-    assert.deepEqual([Boolean(out.graphError), out.otherError], [!connected, null]);
+    assert.deepEqual(out.items, [{ key: 'WO-7', summary: 'Work WO-7', drawings: [], stored: [REV_C] }]);
+    assert.equal(out.errors.length, connected ? 0 : 1);
     assert.ok(s.asked.filter((a) => a.includes('bulkfetch')).every((a) => a.startsWith('user ')));
   }
 });
 
-test('other revisions leave out this work order, finished work and what the person may not see', async () => {
-  const s = await revisions({ links: ['WO-31', 'WO-7', 'WO-8', 'HIDDEN-1', 'OLD-2'] });
-  s.jira.issues = [issue('10031', 'WO-31'), issue('7', 'WO-7'), issue('8', 'WO-8', 'done'), issue('9', 'NEW-2', 'new', { asked: 'OLD-2' })];
+test('a crew on the same revision is named although its graph write failed', async () => {
+  const s = await revisions({ links: { D: ['WO-31', 'WO-2'] } });
+  s.jira.permissions = ['BROWSE_PROJECTS'];
+  s.jira.issues = [issue('10031', 'WO-31'), issue('2', 'WO-2')];
   const out = await s.shared();
-  assert.deepEqual(out.items.map((i) => [i.key, i.others]), [['WO-7', [REV_C]], ['NEW-2', []]]);
-  assert.equal(out.finished, 1);
-  assert.ok(!JSON.stringify(out).includes('HIDDEN'));
+  assert.deepEqual([out.state, out.items], ['found', [{ key: 'WO-2', summary: 'Work WO-2', drawings: [], stored: [REV_D] }]]);
 });
 
-test('one work order from both reads is one item, and Jira decides whether it is finished', async () => {
-  const D = { number: 'FP-201', revision: 'D', superseded: false };
-  const shared = async () => ({ state: 'found', items: [{ key: 'WO-7', summary: 'old', drawings: [D, REV_C] }, { key: 'WO-8', summary: '', drawings: [D] }], finished: ['WO-9'] });
-  const s = await revisions({ shared, links: ['WO-7', 'WO-8', 'WO-9'] });
-  s.jira.issues = [issue('7', 'WO-7'), issue('8', 'WO-8', 'done'), issue('9', 'WO-9')];
-  const out = await s.shared();
-  assert.deepEqual(out.items, [
-    { key: 'WO-7', summary: 'Work WO-7', drawings: [D, REV_C], others: [] },
-    { key: 'WO-9', summary: 'Work WO-9', drawings: [], others: [REV_C] },
-  ]);
-  assert.equal(out.finished, 1);
+test('this work order, finished work, spaces where Catena is off and what the person may not see are left out on both paths', async () => {
+  const keys = ['WO-31', 'WO-7', 'WO-8', 'HIDDEN-1', 'MINE-1', 'OLD-2'];
+  const off = issue('5', 'MINE-1');
+  off.fields.project = OTHER;
+  for (const parts of [{ links: { C: keys } }, { links: {}, shared: inGraph(...keys) }]) {
+    const s = await revisions(parts);
+    s.jira.issues = [issue('10031', 'WO-31'), issue('7', 'WO-7'), issue('8', 'WO-8', 'done'), off, issue('9', 'NEW-2', 'new', { asked: 'OLD-2' })];
+    const out = await s.shared();
+    assert.deepEqual(out.items.map((i) => [i.key, i.drawings.length + i.stored.length]), [['WO-7', 1], ['NEW-2', 0]]);
+    assert.equal(out.finished, 1);
+    assert.doesNotMatch(JSON.stringify(out), /HIDDEN|MINE/);
+  }
 });
 
-test('links that cannot be read are never "none found", and a long list says it is not complete', async () => {
-  const s = await revisions();
-  s.jira.fail = 'bulkfetch';
-  const before = (await s.open()).result;
-  const failed = await s.shared();
-  assert.deepEqual([failed.state, Boolean(failed.otherError), failed.graphError], ['not-connected', true, null]);
-  assert.deepEqual((await s.open()).result, before);
+test('one work order from both reads is one item, and each drawing is named once', async () => {
+  const s = await revisions({ shared: inGraph('WO-7'), links: { C: ['WO-7'], D: ['WO-7'] } });
+  s.jira.issues = [issue('7', 'WO-7')];
+  assert.deepEqual((await s.shared()).items, [{ key: 'WO-7', summary: 'Work WO-7', drawings: [REV_D], stored: [REV_C] }]);
+});
 
-  const orders = await revisions({ links: Array.from({ length: 201 }, (_, i) => `WO-${i + 100}`) });
-  assert.equal((await orders.shared()).partial, true);
+test('a list over a limit is never "none found", even when the person may see none of what was read', async () => {
+  const orders = await revisions({ links: { C: Array.from({ length: 1001 }, (_, i) => `WO-${i + 100}`) } });
+  const out = await orders.shared();
+  assert.deepEqual([out.state, out.partial, out.items.length], ['incomplete', true, 0]);
 
-  const many = await revisions();
-  const { body, version } = await many.store.get('register', 'main');
-  const old = Array.from({ length: 60 }, (_, i) => ({ ...body.drawings.find((d) => d.number === 'FP-201'), revision: `A${i}`, status: 'superseded', issuedDate: '2001-01-01' }));
-  await many.store.save('register', 'main', { ...body, drawings: [...old, ...body.drawings] }, version);
-  many.jira.issues = [issue('7', 'WO-7')];
-  many.kvs.calls.length = 0;
-  const out = await many.shared();
-  assert.deepEqual([out.partial, out.items.length], [true, 1], 'the newest revisions are read first');
-  assert.ok(many.kvs.calls.filter((c) => c === 'batchGet').length <= 4);
+  // The pack's own revision is always read, then the newest others.
+  for (const [issuedDate, found] of [['2001-01-01', ['WO-2', 'WO-7']], ['2030-01-01', ['WO-2']]]) {
+    const many = await revisions({ links: { C: ['WO-7'], D: ['WO-2'] } });
+    const { body, version } = await many.store.get('register', 'main');
+    const known = body.drawings.find((d) => d.number === 'FP-201');
+    const more = Array.from({ length: 60 }, (_, n) => ({ ...known, revision: `X${n}`, status: 'superseded', issuedDate }));
+    await many.store.save('register', 'main', { ...body, drawings: [...more, ...body.drawings] }, version);
+    many.jira.issues = [issue('2', 'WO-2'), issue('7', 'WO-7')];
+    many.kvs.calls.length = 0;
+    const read = await many.shared();
+    assert.deepEqual([read.partial, read.items.map((o) => o.key)], [true, found]);
+    assert.ok(many.kvs.calls.filter((c) => c === 'batchGet').length <= 4);
+  }
 });
 
 test('a missing Confluence space and refused access block release with different reasons', async () => {

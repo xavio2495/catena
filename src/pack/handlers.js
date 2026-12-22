@@ -11,7 +11,7 @@ import { ConflictError } from '../storage/documents.js';
 import { belongs, findRecord, keysOf, moveWindow } from '../workOrder.js';
 import { OFF, enabledIds, projectOf } from '../projects.js';
 import { createIssueAccess, createTurnOn, orOff } from './access.js';
-import { joinShared, readOtherRevisions } from './otherRevisions.js';
+import { nameOrders, readStoredLinks } from './sharedOrders.js';
 
 const UNCHECKED = 'Catena could not check this pack, so release is refused. Open the pack panel and try again.';
 const RELEASE_OFF = `${OFF} Release is refused until a Jira administrator turns it on.`;
@@ -248,7 +248,7 @@ export function createPackHandlers({
   // reading is the promise of the pack and of every drawing in the register.
   async function fromGraph(who, cloudId, reading) {
     const failed = (error) => ({ state: 'not-connected', source: 'Catena register', at: now().toISOString(), items: [], error });
-    const failedShared = (error) => ({ items: [], finished: [], error });
+    const failedShared = (error) => ({ items: [], error });
     const orFailed = (fallback) => (error) => {
       if (needsConsent(error)) throw error;
       console.error('Graph read-back failed', { name: error.name });
@@ -282,8 +282,8 @@ export function createPackHandlers({
       const sharedRead = async () => within(graphTimeout, readShared({ ...query, issueKey: who.issueKey, register: all }));
       const [result, others] = await Promise.all([linkedRead().catch(orFailed(failed)), sharedRead().catch(orFailed(failedShared))]);
       // An empty list means nothing while the pack's own drawings could not be read from the graph.
-      const shared = others.state === 'none' && result.state === 'not-connected'
-        ? { ...others, state: 'not-connected', error: 'The pack drawings could not be confirmed in the graph' } : others;
+      const shared = !others.items.length && !others.error && result.state === 'not-connected'
+        ? failedShared('The pack drawings could not be confirmed in the graph') : others;
       const current = new Set(inPack.length ? expected : []);
       const items = result.items.map((item) => ({ ...item, earlier: earlier.has(item?.externalId), inPack: current.has(item?.externalId) }));
       return { ...result, items, writeError, shared };
@@ -398,21 +398,34 @@ export function createPackHandlers({
       const who = await authorise(context, 'BROWSE_PROJECTS');
       const reading = Promise.all([read(who.issueId, who.issueKey), store.get('register', 'main')])
         .then(([{ doc }, register]) => ({ doc, all: register?.body.drawings ?? [] }));
-      const others = async () => {
-        const { doc, all } = await reading;
-        return within(graphTimeout, readOtherRevisions({
-          client: api.asUser(), route, linksOf: connector.linksOf, issueId: who.issueId, inPack: doc.drawings, register: all,
-        }));
+      const orElse = (label, fallback) => (error) => {
+        if (needsConsent(error)) throw error;
+        console.error(label, { name: error.name });
+        return fallback;
       };
-      const [{ shared, ...result }, other] = await Promise.all([
+      const links = async () => {
+        const { doc, all } = await reading;
+        return within(graphTimeout, readStoredLinks({ linksOf: connector.linksOf, inPack: doc.drawings, register: all }));
+      };
+      const [{ shared: graph, ...result }, stored] = await Promise.all([
         fromGraph(who, context.cloudId, reading),
-        others().catch((error) => {
-          if (needsConsent(error)) throw error;
-          console.error('Other revisions not read', { name: error.name });
-          return { items: [], finished: [], partial: false, error: 'The links Catena keeps could not be read' };
-        }),
+        links().catch(orElse('Stored links not read', { byKey: new Map(), partial: false, error: 'The links Catena keeps could not be read' })),
       ]);
-      return { ...result, shared: joinShared(shared, other) };
+      const name = async () => nameOrders({ client: api.asUser(), route, issueId: who.issueId, enabled: await enabledIds(store), graph, stored });
+      // Shorter than the graph's own limit: this comes after a write and a read, and all three must fit in one call.
+      const named = await within(Math.min(graphTimeout, 5000), name())
+        .catch(orElse('Other work orders not read', { items: [], finished: 0, partial: false, error: 'Jira could not be asked about the other work orders' }));
+      const errors = [graph.error, stored.error, named.error].filter(Boolean);
+      const { items, finished, partial } = named;
+      const nothing = partial ? 'incomplete' : 'none';
+      return {
+        ...result,
+        shared: {
+          state: items.length ? 'found' : errors.length ? 'not-connected' : nothing,
+          source: [!graph.error && 'the Teamwork Graph', !stored.error && "Catena's own links"].filter(Boolean).join(' and '),
+          at: now().toISOString(), items, finished, partial, errors,
+        },
+      };
     },
 
     async validate(event) {

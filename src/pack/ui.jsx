@@ -16,7 +16,7 @@ import { Problem, Reveal, Row, Small, TabBody } from '../ui/parts.jsx';
 import { Chain, Lines } from './Chain.jsx';
 import { chainOf, closedOf, sourceLine } from './chain.js';
 
-const SOURCE = { none: 'default', stale: 'moved', 'not-connected': 'removed' };
+const SOURCE = { none: 'default', stale: 'moved', incomplete: 'moved', 'not-connected': 'removed' };
 const TABS = ['pack', 'evidence', 'gaps', 'details'];
 const SIMULATED = ['the second person who approves', 'a second reviewer, when you review your own evidence'];
 
@@ -122,7 +122,7 @@ const useGraph = (data) => {
     invoke('graph')
       .catch(() => {
         const failed = { state: 'not-connected', items: [], error: 'The graph could not be read.' };
-        return { ...failed, shared: { state: 'not-connected', items: [], graphError: 'The graph could not be read', otherError: 'The links Catena keeps could not be read' } };
+        return { ...failed, shared: { state: 'not-connected', errors: ['They could not be read'] } };
       })
       .then((reply) => { if (current) setGraph(reply); });
     return () => { current = false; };
@@ -154,29 +154,27 @@ const Graph = ({ graph, again, timeZone }) => (
   </Linked>
 );
 
-// A link stays after a drawing is swapped, so this says "linked to", never "uses".
+// A link can outlast the pack it came from, so this says "linked to", never "uses".
 const Shared = ({ graph, again, timeZone }) => {
   const shared = graph?.shared;
   const items = shared?.items ?? [];
+  const errors = shared?.errors ?? [];
   const list = (drawings) => drawings.map((d) => `${d.number} Rev ${d.revision}${d.superseded ? ', superseded' : ''}`).join('; ');
-  const problems = [
-    shared?.graphError && `Work orders on the same revision may be missing. ${shared.graphError}.`,
-    shared?.otherError && `Work orders on other revisions may be missing. ${shared.otherError}.`,
-    shared?.partial && 'Not all links to other revisions were looked at.',
-  ].filter(Boolean);
   return (
     <Linked title="Also on these drawings" state={shared?.state ?? 'reading'} source={shared} timeZone={timeZone} note="work orders you can see">
       {items.map((order) => (
         <Stack key={order.key}>
           <Link href={`/browse/${order.key}`} openNewTab>{[order.key, order.summary].filter(Boolean).join(' ')}</Link>
-          {order.drawings.length ? <Small>{`Linked to ${list(order.drawings)}`}</Small> : null}
-          {order.others.length || !order.drawings.length ? <Small>{`Other revision: ${list(order.others) || 'of a drawing in this pack'}. From Catena's own links`}</Small> : null}
+          {order.drawings.length ? <Small>{`Linked to ${list(order.drawings)} (Teamwork Graph)`}</Small> : null}
+          {order.stored.length ? <Small>{`Linked to ${list(order.stored)} (Catena's own links)`}</Small> : null}
+          {order.drawings.length || order.stored.length ? null : <Small>Linked to a drawing in this pack (Catena's own links)</Small>}
         </Stack>
       ))}
-      {items.some((order) => [...order.drawings, ...order.others].some((d) => d.superseded)) ? <Small>A link to a superseded revision may be from before a swap.</Small> : null}
+      {items.length ? <Small>A link may be from before a change to that work order's pack.</Small> : null}
       {shared?.finished ? <Small>{`Finished work orders left out: ${shared.finished}`}</Small> : null}
-      {problems.map((text) => <Text key={text}>{text}</Text>)}
-      {shared && (shared.otherError || (shared.graphError && graph.state === 'found')) ? <Inline><Button spacing="compact" onClick={again}>Read again</Button></Inline> : null}
+      {shared?.partial ? <Text>There are too many links to look at all of them, so some work orders may be missing.</Text> : null}
+      {errors.map((text) => <Text key={text}>{`Some work orders may be missing. ${text}.`}</Text>)}
+      {errors.length && (graph.state === 'found' || graph.connected === false) ? <Inline><Button spacing="compact" onClick={again}>Read again</Button></Inline> : null}
     </Linked>
   );
 };
