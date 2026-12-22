@@ -35,7 +35,8 @@ export function useReview({ wanted, version, onVerdict }) {
       setError({ key, text: e.message || 'That did not work. Reload the page.' });
     }
     setBusy(false);
-    if (done && CHANGES_VERDICT.includes(name)) onVerdict();
+    // Also after a failure: the work can be closed even when closing one of its gaps then failed.
+    if (CHANGES_VERDICT.includes(name)) onVerdict();
     return done;
   };
   // Read again when the work order details change: its gaps and people depend on them.

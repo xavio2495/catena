@@ -14,7 +14,7 @@ import { STATE_LABEL } from '../rules/release.js';
 import { siteTimes } from '../rules/time.js';
 import { Problem, Reveal, Row, Small, TabBody } from '../ui/parts.jsx';
 import { Chain, Lines } from './Chain.jsx';
-import { chainOf, sourceLine } from './chain.js';
+import { chainOf, closedOf, sourceLine } from './chain.js';
 
 const SOURCE = { none: 'default', stale: 'moved', 'not-connected': 'removed' };
 const TABS = ['pack', 'evidence', 'gaps', 'details'];
@@ -150,7 +150,7 @@ const Graph = ({ graph, again, timeZone }) => (
   </Linked>
 );
 
-const PackTab = ({ data, graph, again, run, busy, time, problem }) => {
+const PackTab = ({ data, closed, graph, again, run, busy, time, problem }) => {
   const timeZone = data.details.timeZone;
   const from = (link) => {
     const source = data.result.sources.find((s) => s.link === link);
@@ -158,7 +158,7 @@ const PackTab = ({ data, graph, again, run, busy, time, problem }) => {
   };
   return (
     <Stack space="space.250">
-      {data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} problem={problem} /> : null}
+      {!closed && data.isAdmin && data.result.blocks.length ? <Override result={data.result} run={run} busy={busy} problem={problem} /> : null}
       <Linked title="Drawings" {...from('drawings')}>
         {data.drawings.map((d) => (
           <DrawingLink key={d.number} url={d.url} label={[`${d.number} Rev ${d.revision}`, d.title].filter(Boolean).join(', ')} issuedDate={d.issuedDate} />
@@ -194,7 +194,7 @@ const PackTab = ({ data, graph, again, run, busy, time, problem }) => {
 const App = () => {
   const [data, setData] = useState(null);
   const [demo, setDemo] = useState(null);
-  const [evidence, setEvidence] = useState(null);
+  const [record, setRecord] = useState({ evidence: null, closedAt: null });
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(true);
   const [tab, setTab] = useState('pack');
@@ -207,7 +207,7 @@ const App = () => {
       setError(reply.error ? { name, text: reply.error } : null);
       // Before the pack itself, or the demo button would ask for its status again.
       if (reply.demo) setDemo(reply.demo);
-      if (Object.hasOwn(reply, 'evidence')) setEvidence(reply.evidence);
+      if (Object.hasOwn(reply, 'evidence')) setRecord({ evidence: reply.evidence, closedAt: reply.closedAt });
       if (!reply.error) {
         setData(reply);
         done = reply;
@@ -241,17 +241,24 @@ const App = () => {
     );
   }
 
-  const { title, tone, general, rows } = chainOf(data);
-  const waiting = review.data ? review.data.record?.status : evidence;
+  const closed = record.evidence === 'accepted' ? closedOf(data, record.closedAt, data.details.timeZone) : null;
+  const chain = chainOf(data);
+  const { general, rows } = chain;
+  const { title, tone } = closed ?? chain;
+  const waiting = review.data ? review.data.record?.status : record.evidence;
   const fix = (f) => (f.tab ? setTab(f.tab) : run(f.call, f.payload));
   const lines = { time, busy, fix, canEdit: data.canEdit };
   return (
     <Stack space="space.200">
       <Box xcss={VERDICT[tone]}>
-        <Row><Heading as="h2" size="small">{title}</Heading>{badge}</Row>
+        <Stack space="space.075">
+          <Row><Heading as="h2" size="small">{title}</Heading>{badge}</Row>
+          {closed?.at ? <Text>{closed.at}</Text> : null}
+          {closed?.gaps ? <Inline><Lozenge appearance="moved">{closed.gaps}</Lozenge></Inline> : null}
+        </Stack>
       </Box>
-      {general.length ? <Stack space="space.075"><Lines lines={general} {...lines} /></Stack> : null}
-      <Chain rows={rows} {...lines} />
+      {!closed && general.length ? <Stack space="space.075"><Lines lines={general} {...lines} /></Stack> : null}
+      {closed ? null : <Chain rows={rows} {...lines} />}
       <Problem text={problem('load', 'swapDrawing', 'relinkProcedure', 'dropLink')} />
       {data.canEdit && waiting === 'submitted' && tab !== 'evidence' ? (
         <Row><Text weight="medium">Evidence to review</Text><Button spacing="compact" onClick={() => setTab('evidence')}>Review</Button></Row>
@@ -260,7 +267,7 @@ const App = () => {
       <Tabs id="catena-pack" selected={TABS.indexOf(tab)} onChange={(i) => setTab(TABS[i])}>
         <TabList><Tab>Pack</Tab><Tab>Evidence</Tab><Tab>Gaps</Tab><Tab>Details</Tab></TabList>
         <TabPanel>
-          <TabBody><PackTab data={data} graph={graph} again={again} run={run} busy={busy} time={time} problem={problem('override')} /></TabBody>
+          <TabBody><PackTab data={data} closed={Boolean(closed)} graph={graph} again={again} run={run} busy={busy} time={time} problem={problem('override')} /></TabBody>
         </TabPanel>
         <TabPanel><TabBody><EvidenceTab review={review} time={time} /></TabBody></TabPanel>
         <TabPanel>

@@ -531,6 +531,31 @@ test('opening the pack makes one permission check, tells whether evidence waits,
   assert.deepEqual([partial.evidence, partial.result.verdict], ['unknown', 'pass']);
 });
 
+test('closed work is reported with its date and its own open gaps, and the release check still refuses it once the window has passed', async () => {
+  const s = await site();
+  await s.assembled();
+  const gap = (issueId, status) => ({ issueId, status, assetKey: 'CV-3', type: 'impairment', actual: 'Valve shut', workOrderKey: 'WO-31' });
+  await s.store.save('evidence', 'WO-31', { issueId: '10031', status: 'submitted', claims: {} }, 0);
+  s.clock.at = '2026-12-22T17:00:00Z';
+  const before = await s.open();
+  assert.deepEqual([before.evidence, before.closedAt, before.openGaps], ['submitted', null, 0]);
+  assert.match(texts(before), /window has already ended/);
+
+  const { version, body } = await s.store.get('evidence', 'WO-31');
+  await s.store.save('evidence', 'WO-31', { ...body, status: 'accepted', acceptedAt: '2026-12-22T15:30:00Z' }, version);
+  const closed = await s.open();
+  assert.deepEqual([closed.evidence, closed.closedAt, closed.openGaps], ['accepted', '2026-12-22T15:30:00Z', 0]);
+  assert.deepEqual(closed.result, before.result, 'the release check does not change');
+  assert.equal((await s.release()).result, false);
+
+  // Another work order's gap and a closed one do not count.
+  for (const [id, g] of [['GAP-1', gap('10031', 'open')], ['GAP-2', gap('10031', 'closed')], ['GAP-3', gap('10099', 'open')]]) await s.store.save('gap', id, g, 0);
+  assert.equal((await s.open()).openGaps, 1);
+  const { list } = s.store;
+  s.store.list = async (...args) => ({ ...(await list(...args)), truncated: true });
+  assert.equal((await s.open()).openGaps, null);
+});
+
 test('before the permission check has passed, nothing is written and only the list of projects is read', async () => {
   const s = await site();
   await s.assembled();

@@ -8,7 +8,7 @@ import {
 } from './sources.js';
 import { needsConsent } from '../errors.js';
 import { ConflictError } from '../storage/documents.js';
-import { findRecord, keysOf, moveWindow } from '../workOrder.js';
+import { belongs, findRecord, keysOf, moveWindow } from '../workOrder.js';
 import { OFF, enabledIds, projectOf } from '../projects.js';
 import { createIssueAccess, createTurnOn, orOff } from './access.js';
 
@@ -147,6 +147,9 @@ export function createPackHandlers({
       choices: who.canEdit ? (stored.people ?? []).map(({ id, name, role }) => ({ id, name, role })) : [],
       override: doc.overrides.at(-1) ?? null,
       dropped: doc.dropped ?? [],
+      // This work order's own gaps, whatever their asset. null when the list is too long to count.
+      openGaps: stored.gaps.truncated ? null
+        : stored.gaps.items.filter((g) => g.body.status !== 'closed' && belongs(g.body, who.issueId, keysOf(doc, who.issueKey))).length,
       assembledAt: doc.assembledAt ?? null,
       assembledBy: doc.assembledBy ?? null,
       canEdit: who.canEdit,
@@ -186,16 +189,16 @@ export function createPackHandlers({
     const who = await authorise(context, 'BROWSE_PROJECTS');
     const open = async () => {
       const reading = read(who.issueId, who.issueKey);
-      // Only says whether evidence waits for review, so a failure here must not hide the verdict.
-      const evidence = reading
+      // Says whether evidence waits for review or the work is closed. A failure here must not hide the verdict.
+      const record = reading
         .then(({ doc }) => (doc.details ? findRecord(store, who.issueId, who.issueKey, doc) : null))
-        .then((found) => found?.body.status ?? null)
+        .then((found) => ({ evidence: found?.body.status ?? null, closedAt: found?.body.acceptedAt ?? null }))
         .catch((error) => {
           console.error('Evidence status failed', { name: error.name });
-          return 'unknown';
+          return { evidence: 'unknown', closedAt: null };
         });
       const view = await assemble(who, reading);
-      return { ...view, evidence: await evidence, demo: demoStatus() };
+      return { ...view, ...(await record), demo: demoStatus() };
     };
     // Two people opening the pack at once both save a snapshot. Nobody's edit is in this save, so it can be done again.
     return open().catch((error) => {

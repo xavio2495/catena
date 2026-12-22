@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chainOf, sourceLine } from '../../src/pack/chain.js';
+import { chainOf, closedOf, sourceLine } from '../../src/pack/chain.js';
 import { releaseCheck } from '../../src/rules/release.js';
 import { NOW, fire, snapshot } from '../rules/fixtures.js';
 import { cases } from '../rules/release.cases.js';
@@ -76,4 +76,12 @@ test('a source line reads as a sentence, with the day on the site calendar', () 
   assert.equal(sourceLine({ source: 'Catena register', at: '2026-12-21T20:28:00Z' }, 'Asia/Kolkata'), 'From the Catena register, 22 Dec 2026');
   assert.equal(sourceLine({ source: 'SharePoint', at: 'soon' }, 'nowhere'), 'From SharePoint');
   assert.equal(sourceLine(undefined), null);
+});
+
+test('closed work says so with its date and zone, and names what is still open', () => {
+  const at = '2026-12-22T20:28:00Z';
+  assert.deepEqual(closedOf({ openGaps: 0 }, at, 'Asia/Kolkata'), { title: 'Work closed', tone: 'success', gaps: null, at: '2026-12-23 01:58 (Asia/Kolkata)' });
+  assert.deepEqual([1, 2, null].map((openGaps) => { const c = closedOf({ openGaps }, at, 'UTC'); return [c.tone, c.gaps]; }),
+    [['warning', '1 open gap'], ['warning', '2 open gaps'], ['warning', 'open gaps could not be counted']]);
+  assert.equal(closedOf({ openGaps: 0 }, null, 'UTC').at, null);
 });
