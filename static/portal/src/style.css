@@ -9,7 +9,7 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--ds-space-200, 16px);
-  max-width: 560px;
+  max-width: 640px;
   margin: 0;
   padding: var(--ds-space-050, 4px) var(--ds-space-050, 4px) var(--ds-space-200, 16px);
   color: var(--ds-text, #292a2e);

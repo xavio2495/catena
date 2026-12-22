@@ -345,7 +345,8 @@ export function createPackHandlers({
         }));
         // The graph may still be catching up, or have lost a drawing. Writing again next time repairs that.
         if (result.state === 'not-connected' && who.canEdit) await connector.writeAgain(who.issueKey);
-        const items = result.items.map((item) => (earlier.has(item?.externalId) ? { ...item, earlier: true } : item));
+        const current = new Set(inPack.length ? expected : []);
+        const items = result.items.map((item) => ({ ...item, earlier: earlier.has(item?.externalId), inPack: current.has(item?.externalId) }));
         return { ...result, items, writeError };
       } catch (error) {
         if (needsConsent(error)) throw error;

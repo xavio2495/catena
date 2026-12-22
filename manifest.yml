@@ -43,7 +43,7 @@ modules:
       function: release-validator
       projectTypes:
         - company-managed
-  jiraServiceManagement:portalRequestDetailPanel:
+  jiraServiceManagement:portalRequestDetail:
     - key: catena-evidence
       title: Work evidence
       resource: portal-evidence

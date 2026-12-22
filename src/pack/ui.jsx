@@ -144,7 +144,8 @@ const Linked = ({ title, state, source, timeZone, note, children }) => {
 
 const Graph = ({ graph, again, timeZone }) => (
   <Linked title="Teamwork Graph" state={graph?.state ?? 'reading'} source={graph ?? undefined} timeZone={timeZone} note="not part of the release check">
-    {(graph?.items ?? []).map((d) => <DrawingLink key={d.id} url={d.url} label={d.earlier ? `${d.displayName} (earlier revision)` : d.displayName} />)}
+    {graph?.state === 'found' && graph.items.some((d) => d.inPack) ? <Text>{`Pack drawings found: ${graph.items.filter((d) => d.inPack).length}`}</Text> : null}
+    {(graph?.items ?? []).filter((d) => !d.inPack).map((d) => <DrawingLink key={d.id} url={d.url} label={d.earlier ? `${d.displayName} (earlier revision)` : d.displayName} />)}
     {graph?.connected === false ? null : [graph?.writeError, graph?.error].filter(Boolean).map((e) => <Text key={e}>{e}</Text>)}
     {graph && graph.connected !== false && graph.state !== 'found' ? <Inline><Button spacing="compact" onClick={again}>Read again</Button></Inline> : null}
   </Linked>
