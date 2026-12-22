@@ -88,7 +88,7 @@ const Rule = ({ overview, run, busy, message }) => {
           <Text>Marked done by</Text><User accountId={ruleMarked.by} /><Text>{siteTimes(`on ${ruleMarked.at}. Not seen working yet.`)}</Text>
         </Inline>
       ) : null}
-      <Text>Add "Catena: release to field" to every transition into the release status, and leave "Customers can make this transition" off on each: one path without the rule skips the check.</Text>
+      <Text>Choose the status that means work may start, for example In progress. Add "Catena: release to field" to every transition into it, and leave "Customers can make this transition" off.</Text>
       <Inline space="space.100">
         <External href="/secure/admin/workflows/ListWorkflows.jspa" primary={!ruleRanAt && !ruleMarked}>Open workflows</External>
         {ruleRanAt ? null : (

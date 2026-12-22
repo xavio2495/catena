@@ -58,6 +58,10 @@ const App = () => {
     const timer = setTimeout(refresh, 15000);
     return () => clearTimeout(timer);
   }, [overview]);
+  // With setup finished, a demo goes on from the Demo tab. Kept as a choice, so clearing the demo does not move the page away.
+  useEffect(() => {
+    if (overview?.ready && overview.demo.demoMode && !currentStep(overview.steps) && [null, 'Setup'].includes(tab)) setTab('Demo');
+  }, [overview]);
 
   const run = async (name, payload) => {
     setBusy(true);
