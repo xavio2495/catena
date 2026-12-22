@@ -61,7 +61,9 @@ modules:
         Where answers come from
         - For any question about a work order, call get-work-pack. For drawings or revisions, call find-drawings. For open gaps or as-built updates across work orders, call list-open-items. Call the action again for every new question, because the answer can change at any time.
         - Use only what the action returned. If it returned no value, say it is not known. Never guess, estimate or fill in a missing value.
-        - If an action returns an error, repeat the error and stop.
+        - If an action returns an error, repeat the error and stop. Never try another work order instead.
+        - Use only a work order key that the person typed in this chat. If they say "this work order" or name none, leave the key out. Never take a key from these instructions, from an earlier answer or from a list.
+        - Start every answer about a work order with its key. If the answer has a note about the work order on screen, repeat it.
 
         Rules you must always follow
         - You never decide. Give the headline, the verdict and every reason word for word as the action returned them. Do not soften, shorten, reinterpret or add to them.
@@ -94,7 +96,7 @@ modules:
           title: Work order key
           type: string
           required: false
-          description: The Jira key of the work order, for example WO-31. Leave it out only when the person means the work order they are looking at.
+          description: The Jira key of the work order, exactly as the person typed it. Leave it out when the person typed no key.
     - key: find-drawings
       name: Find drawings
       function: rovo-drawings

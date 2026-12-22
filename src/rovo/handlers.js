@@ -91,10 +91,13 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
 
   async function getWorkPack(payload, accountId) {
     // Only a key left out means the work order on screen. A wrong one must not be answered with another work order.
-    const key = keyIn(blank(payload.workOrderKey) ? payload.context?.jira?.issueKey : payload.workOrderKey);
-    if (!key) throw new UserError('Give the key of a work order, for example WO-31.');
+    const onScreen = keyIn(payload.context?.jira?.issueKey);
+    const key = blank(payload.workOrderKey) ? onScreen : keyIn(payload.workOrderKey);
+    if (!key) throw new UserError('Give the key of a work order.');
+    // A model may fill in a key nobody typed, so the answer says when it is not about the work order on screen.
+    const elsewhere = onScreen && onScreen !== key ? `This is about ${key}. The work order on screen is ${onScreen}.` : null;
     const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}?fields=project`);
-    if ([400, 401, 403, 404].includes(res.status)) throw new UserError(NOT_FOUND);
+    if ([400, 401, 403, 404].includes(res.status)) throw new UserError([NOT_FOUND, elsewhere && `The work order on screen is ${onScreen}.`].filter(Boolean).join(' '));
     if (!res.ok) throw new UserError(`Jira could not read the work order just now (status ${res.status}).`);
     const issue = await res.json();
     const db = readOnly(store);
@@ -103,7 +106,7 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
     if (data.off) return { workOrder: issue.key, error: OFF };
     const checkedAt = siteTimes(now().toISOString(), data.details?.timeZone);
     if (!data.details) {
-      return { workOrder: issue.key, headline: 'No work details yet', verdict: data.result.verdict, reasons: cut(data.result.blocks.map((b) => b.text)), checkedAt, note: clockNote() };
+      return { workOrder: issue.key, headline: 'No work details yet', verdict: data.result.verdict, reasons: cut(data.result.blocks.map((b) => b.text)), checkedAt, note: [elsewhere, clockNote()].filter(Boolean).join(' ') || null };
     }
     const { timeZone, assetKey, local } = data.details;
     const time = (text) => siteTimes(text, timeZone);
@@ -144,7 +147,7 @@ export function createRovoHandlers({ api, route, store, pack, demoMode, now = ()
       override: data.override ? { at: time(data.override.at), reason: data.override.reason } : null,
       ...open,
       checkedAt,
-      note: [!closed && data.jiraRefuses ? OLDER_CHECK : null, clockNote()].filter(Boolean).join(' ') || null,
+      note: [elsewhere, !closed && data.jiraRefuses ? OLDER_CHECK : null, clockNote()].filter(Boolean).join(' ') || null,
     };
   }
 

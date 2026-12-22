@@ -202,7 +202,7 @@ test('only a key left out means the work order on screen, and bad input is refus
     assert.match((await s.ask({ workOrderKey })).error, /Give the key/);
   }
   for (const workOrderKey of ['the valve', 'WO31', '../WO-31', 'WO-31?expand=x', 31, { key: 'WO-31' }]) {
-    assert.match((await s.ask({ workOrderKey, context })).error, /Give the key .* WO-31/);
+    assert.match((await s.ask({ workOrderKey, context })).error, /^Give the key of a work order\.$/);
   }
   assert.equal((await s.ask({ workOrderKey: ' wo-31 ' })).workOrder, 'WO-31');
   assert.match((await s.rovo.getWorkPack(undefined, caller)).error, /Give the key/);
@@ -210,6 +210,18 @@ test('only a key left out means the work order on screen, and bad input is refus
     assert.ok((await s.rovo.findDrawings(bad, caller)).error, JSON.stringify(bad));
   }
   for (const projectKey of ['W O', 'WO-31', 7]) assert.match((await s.rovo.listOpenItems({ projectKey }, caller)).error, /not a valid project key/);
+});
+
+// Seen in Rovo: asked about "this work order", the model used a key from an example and then one from a list.
+test('an answer about another work order than the one on screen says so', async () => {
+  const s = await site();
+  const context = { jira: { issueKey: 'WO-32' } };
+  assert.match((await s.ask({ workOrderKey: 'WO-31', context })).note, /^This is about WO-31\. The work order on screen is WO-32\./);
+  assert.doesNotMatch(String((await s.ask({ context })).note), /on screen/);
+  assert.doesNotMatch(String((await s.ask({ workOrderKey: 'WO-31' })).note), /on screen/);
+  const [hidden, missing] = await Promise.all(['HID-1', 'WO-999'].map((workOrderKey) => s.ask({ workOrderKey, context })));
+  assert.equal(hidden.error, 'No work order with this key was found, or you cannot see it. The work order on screen is WO-32.');
+  assert.deepEqual(hidden, missing);
 });
 
 test('find-drawings gives every revision and says which is current', async () => {
