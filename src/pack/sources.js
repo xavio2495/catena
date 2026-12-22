@@ -26,7 +26,11 @@ export function drawingsSource(register, assetKey, links) {
   const current = issuedFor(register.drawings);
   const items = Object.entries(links).map(([number, revision]) => {
     const linked = register.drawings.find((d) => upper(d.number) === number && upper(d.revision) === upper(revision));
-    return { ...(linked ?? { number, revision }), currentRevision: current.get(number)?.revision ?? null };
+    const now = current.get(number);
+    return {
+      ...(linked ?? { number, revision }),
+      currentRevision: now?.revision ?? null, currentIssuedDate: now?.issuedDate ?? null, currentUrl: now?.url ?? null,
+    };
   });
   const result = listed(source, register.loadedOn ?? null, items);
   const unlinked = [...current.values()].some((d) => d.assetKeys.includes(assetKey) && !Object.hasOwn(links, upper(d.number)));

@@ -26,7 +26,8 @@ function describe(block, data, found, used) {
       return line(`${d.number}: no revision is issued`, found.drawings ? { call: 'dropLink', payload: { kind: 'drawings', id: number }, label: 'Drop link' } : null);
     }
     if (d && upper(d.currentRevision) !== upper(d.revision)) {
-      return line(`${d.number}: Rev ${d.revision}, now Rev ${d.currentRevision}`, { call: 'swapDrawing', payload: { number: d.number }, label: `Use Rev ${d.currentRevision}` });
+      const swap = { call: 'swapDrawing', payload: { number: d.number }, label: `Use Rev ${d.currentRevision}` };
+      return { ...line(`${d.number}: Rev ${d.revision}, now Rev ${d.currentRevision}`, swap), changed: d };
     }
   }
   if (rule === 'procedure') {

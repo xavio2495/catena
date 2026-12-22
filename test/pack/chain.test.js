@@ -48,9 +48,11 @@ test('a superseded drawing and a changed page carry their fix, a missing one off
   const drawing = shown((s) => { s.drawings.items[0].revision = 'C'; });
   assert.equal(drawing.title, 'Release blocked: 1 to fix');
   assert.equal(row(drawing, 'drawings').word, 'superseded');
-  assert.deepEqual(row(drawing, 'drawings').lines, [{
+  const [{ changed, ...line }] = row(drawing, 'drawings').lines;
+  assert.deepEqual([changed.number, changed.revision, changed.currentRevision], ['FP-201', 'C', 'D'], 'both revisions, for the comparison');
+  assert.deepEqual(line, {
     id: 'drawings:FP-201', text: 'FP-201: Rev C, now Rev D', fix: { call: 'swapDrawing', payload: { number: 'FP-201' }, label: 'Use Rev D' },
-  }]);
+  });
   // Two pages with one name each keep their own fix.
   const pages = shown((s) => {
     s.procedure.items = [{ id: '7', name: 'P', linkedVersion: 1, currentVersion: 2 }, { id: '8', name: 'P', linkedVersion: 3, currentVersion: null }];

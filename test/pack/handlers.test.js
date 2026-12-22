@@ -1020,3 +1020,15 @@ test('Jira Assets fills in one known asset, names only the open work this person
   s.jira.permissions = [];
   await assert.rejects(read());
 });
+
+test('a superseded drawing comes with the address and date of both revisions, and says nothing it does not know', async () => {
+  const { drawingsSource } = await import('../../src/pack/sources.js');
+  const at = (revision, status, issuedDate) => ({ number: 'P-1', title: 'Plan', revision, status, issuedDate, url: `https://x.test/${revision}`, assetKeys: ['CV-3'] });
+  const register = { drawings: [at('A', 'superseded', '2026-01-02'), at('B', 'issued', '2026-03-04')] };
+  const [d] = drawingsSource(register, 'CV-3', { 'P-1': 'a' }).items;
+  assert.deepEqual([d.url, d.issuedDate, d.currentRevision, d.currentUrl, d.currentIssuedDate], ['https://x.test/A', '2026-01-02', 'B', 'https://x.test/B', '2026-03-04']);
+  const [gone] = drawingsSource({ drawings: [at('A', 'superseded', '2026-01-02')] }, 'CV-3', { 'P-1': 'A' }).items;
+  assert.deepEqual([gone.currentRevision, gone.currentUrl, gone.currentIssuedDate], [null, null, null]);
+  const [lost] = drawingsSource({ drawings: [at('B', 'issued', '2026-03-04')] }, 'CV-3', { 'P-1': 'A' }).items;
+  assert.deepEqual([lost.revision, lost.url, lost.currentUrl], ['A', undefined, 'https://x.test/B']);
+});
