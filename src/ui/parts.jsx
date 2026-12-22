@@ -1,8 +1,11 @@
 // Small pieces every Catena screen shares, so the same thing looks the same everywhere.
 import React, { useState } from 'react';
-import { Box, Button, Inline, SectionMessage, Stack, Text, xcss } from '@forge/react';
+import { Box, Button, Inline, SectionMessage, Stack, Text, User, xcss } from '@forge/react';
 
 export const Small = ({ children }) => <Text size="small" color="color.text.subtle">{children}</Text>;
+
+// Whoever did something. A closed account has a label in place of its id.
+export const Person = ({ id }) => (id?.startsWith('closed:') ? <Text>A closed account</Text> : <User accountId={id} />);
 
 export const Problem = ({ text }) => (text ? <SectionMessage appearance="error"><Text>{text}</Text></SectionMessage> : null);
 

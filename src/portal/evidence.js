@@ -40,7 +40,7 @@ const text = (v, max, what) => {
 
 // Called by whatever creates the work order, after it has checked that the user may do so.
 export async function openRecord(store, input) {
-  const { requestKey, issueId, assetKey, outcome, window, timeZone, coordinator, gapId, people } = input;
+  const { requestKey, issueId, assetKey, outcome, window, timeZone, coordinator, coordinatorId, gapId, people } = input;
   if (!isRequestKey(requestKey)) throw new UserError('invalid request key');
   if (!(instant(window?.start) < instant(window?.end)) || !isTimeZone(timeZone)) throw new UserError('invalid window or time zone');
   if (!Array.isArray(people) || !people.length || people.some((p) => !p?.id || !p.name || !p.role)) {
@@ -54,6 +54,8 @@ export async function openRecord(store, input) {
     window: { start: window.start, end: window.end },
     timeZone,
     coordinator: text(coordinator, 100, 'coordinator'),
+    coordinatorId,
+    openedAt: new Date().toISOString(), // real time, also in demo mode
     gapId: gapId ?? null,
     people,
     tag: null,
@@ -332,7 +334,7 @@ export function createEvidence({ api, route, fos, kvs, store, queue, pack, fetch
     return {
       // shortcut: two records checked at the same moment can both miss each other's file.
       photos: [...history, ...drawings, ...others.flatMap((r) => r.seenPhotos.map((p) => ({ recordId: r.recordId, ...p })))],
-      certificates: others.flatMap((r) => Object.values(r.claims).filter((c) => c.certificate)
+      certificates: others.flatMap((r) => Object.values(r.claims).filter((c) => c.certificate?.number) // none once its owner's account was closed
         .map((c) => ({
           number: c.certificate.number, personId: personOf(r, c.certificate.personId), assetKey: r.assetKey,
           accepted: r.decisions.some((d) => d.itemId === c.itemId && d.decision === 'accept'),

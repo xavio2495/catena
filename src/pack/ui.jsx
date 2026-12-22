@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Box, Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, Stack, Tab, TabList, TabPanel, Tabs, Text, TextArea, Textfield, User, xcss,
+  Box, Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, Stack, Tab, TabList, TabPanel, Tabs, Text, TextArea, Textfield, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { Off } from './Off.jsx';
@@ -12,7 +12,7 @@ import { demoDetails } from '../demo/details.js';
 import { labelOf } from '../rules/label.js';
 import { STATE_LABEL } from '../rules/release.js';
 import { siteTimes } from '../rules/time.js';
-import { Problem, Reveal, Row, Small, TabBody } from '../ui/parts.jsx';
+import { Person, Problem, Reveal, Row, Small, TabBody } from '../ui/parts.jsx';
 import { Chain, Lines } from './Chain.jsx';
 import { chainOf, closedOf, othersLine, sourceLine } from './chain.js';
 
@@ -243,10 +243,10 @@ const PackTab = ({ data, closed, graph, again, assets, run, busy, time, problem 
       {data.override || data.dropped.length || data.assembledAt ? (
         <Reveal label="History" closeLabel="Hide history">
           <Stack space="space.100">
-            {data.assembledAt ? <Stack><Text>{time(`Assembled ${data.assembledAt}`)}</Text><User accountId={data.assembledBy} /></Stack> : null}
-            {data.override ? <Stack><Text>{time(`Override ${data.override.at}: ${data.override.reason}`)}</Text><User accountId={data.override.by} /></Stack> : null}
+            {data.assembledAt ? <Stack><Text>{time(`Assembled ${data.assembledAt}`)}</Text><Person id={data.assembledBy} /></Stack> : null}
+            {data.override ? <Stack><Text>{time(`Override ${data.override.at}: ${data.override.reason}`)}</Text><Person id={data.override.by} /></Stack> : null}
             {data.dropped.map((d) => (
-              <Stack key={`${d.id}-${d.at}`}><Text>{time(`Link dropped ${d.at}: ${d.label}`)}</Text><User accountId={d.by} /></Stack>
+              <Stack key={`${d.id}-${d.at}`}><Text>{time(`Link dropped ${d.at}: ${d.label}`)}</Text><Person id={d.by} /></Stack>
             ))}
           </Stack>
         </Reveal>
