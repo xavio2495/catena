@@ -220,7 +220,6 @@ permissions:
     - write:object:jira
     - delete:object:jira
     - storage:app
-    - report:personal-data
     - read:graph:design:external
     - read:graph:issue:jira
     - read:graph:assets-object:atlassian
