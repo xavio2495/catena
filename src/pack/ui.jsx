@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
   Box, Button, CheckboxGroup, Heading, Inline, Label, Link, Lozenge, Stack, Tab, TabList, TabPanel, Tabs, Text, TextArea, Textfield, xcss,
 } from '@forge/react';
-import { invoke } from '@forge/bridge';
+import { invoke, rovo, view } from '@forge/bridge';
 import { Off } from './Off.jsx';
 import { EvidenceTab, GapsTab, useReview } from '../review/ui.jsx';
 import { NotifyList } from '../desk/NotifyList.jsx';
@@ -14,7 +14,7 @@ import { STATE_LABEL } from '../rules/release.js';
 import { siteTimes } from '../rules/time.js';
 import { Person, Problem, Reveal, Row, Small, TabBody } from '../ui/parts.jsx';
 import { Chain, Lines } from './Chain.jsx';
-import { chainOf, closedOf, othersLine, sourceLine } from './chain.js';
+import { askPrompt, chainOf, closedOf, othersLine, sourceLine } from './chain.js';
 
 const SOURCE = { none: 'default', stale: 'moved', incomplete: 'moved', 'not-connected': 'removed' };
 const TABS = ['pack', 'evidence', 'gaps', 'details'];
@@ -146,6 +146,27 @@ const useAssets = (ready) => {
   };
   useEffect(() => { if (ready) read(); }, [ready]);
   return { assets, again: read };
+};
+
+// Opens the Catena agent in Rovo Chat. ask stays null, and the button away, until Rovo says it is on and the page names its work order.
+const useAsk = () => {
+  const [key, setKey] = useState(null);
+  const [failed, setFailed] = useState(null);
+  useEffect(() => {
+    const check = async () => {
+      if (await rovo.isEnabled() === true) setKey((await view.getContext())?.extension?.issue?.key);
+    };
+    check().catch(() => {});
+  }, []);
+  const ask = async (tone) => {
+    setFailed(null);
+    try {
+      await rovo.open({ type: 'forge', agentName: 'Catena assistant', agentKey: 'catena-assistant', prompt: askPrompt(key, tone) });
+    } catch {
+      setFailed('Rovo Chat could not be opened.');
+    }
+  };
+  return { ask: askPrompt(key) ? ask : null, failed };
 };
 
 // A list that was read shows where it came from. Any other state shows as a word beside the heading.
@@ -285,6 +306,7 @@ const App = () => {
   useEffect(() => { run('load'); }, []);
   const { graph, again } = useGraph(data);
   const assets = useAssets(Boolean(data && !data.off));
+  const { ask, failed } = useAsk();
   const onReview = tab === 'evidence' || tab === 'gaps';
   // Closing work or moving a gap can change the verdict above the tabs.
   const review = useReview({ wanted: Boolean(data?.details) && onReview, version: data?.details?.updatedAt, onVerdict: () => run('load') });
@@ -330,13 +352,18 @@ const App = () => {
         <Stack space="space.075">
           <Row>
             <Heading as="h2" size="small">{title}</Heading>
-            <Inline space="space.100" alignBlock="center">{badge}<Button spacing="compact" isDisabled={busy} onClick={checkAgain}>Check again</Button></Inline>
+            <Inline space="space.100" alignBlock="center" shouldWrap>
+              {badge}
+              {ask ? <Button appearance="subtle" spacing="compact" onClick={() => ask(tone)}>Ask Catena</Button> : null}
+              <Button spacing="compact" isDisabled={busy} onClick={checkAgain}>Check again</Button>
+            </Inline>
           </Row>
           {closed?.at ? <Text>{closed.at}</Text> : null}
           {(closed?.left ?? []).map((text) => <Inline key={text}><Lozenge appearance="moved">{text}</Lozenge></Inline>)}
         </Stack>
       </Box>
       <Problem text={problem('load')} />
+      <Problem text={failed} />
       {!closed && general.length ? <Stack space="space.075"><Lines lines={general} {...lines} /></Stack> : null}
       {closed ? null : <Chain rows={rows} {...lines} />}
       {!closed && otherAsset ? (

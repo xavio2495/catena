@@ -123,6 +123,12 @@ export function closedOf({ openGaps, owedUpdates, closedAt }, timeZone) {
   };
 }
 
+// The first question for the Catena agent. It always names the work order, because Rovo does not know which one is open. Null without a proper key.
+export function askPrompt(key, tone) {
+  if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(key ?? '')) return null;
+  return tone === 'danger' ? `Why is ${key} blocked?` : `Summarise ${key}`;
+}
+
 // One line on the other work orders on this pack's drawings, or null when none was found. A list that may be cut says so.
 export function othersLine(shared) {
   const n = shared?.items?.length;

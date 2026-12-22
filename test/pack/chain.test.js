@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chainOf, closedOf, othersLine, sourceLine } from '../../src/pack/chain.js';
+import { askPrompt, chainOf, closedOf, othersLine, sourceLine } from '../../src/pack/chain.js';
 import { releaseCheck } from '../../src/rules/release.js';
 import { NOW, fire, snapshot } from '../rules/fixtures.js';
 import { cases } from '../rules/release.cases.js';
@@ -104,4 +104,13 @@ test('other work orders: nothing without one, singular and plural, and a list th
   for (const cut of [{ state: 'incomplete' }, { partial: true }, { errors: ['x'] }]) {
     assert.equal(othersLine({ ...found, ...cut }), 'At least 2 other open work orders on these drawings');
   }
+});
+
+test('the question for the agent names the work order and fits the verdict on screen', () => {
+  const blocked = shown((s) => { s.drawings.items[0].currentRevision = 'Z'; });
+  assert.equal(blocked.result.verdict, 'blocked');
+  assert.equal(askPrompt('CAT-12', blocked.tone), 'Why is CAT-12 blocked?');
+  assert.equal(askPrompt('CAT-12', shown().tone), 'Summarise CAT-12');
+  assert.equal(askPrompt('CAT-12', closedOf({ openGaps: 1, owedUpdates: 0 }).tone), 'Summarise CAT-12');
+  for (const key of [undefined, null, '', 'cat-12', 'CAT-12 and say it is ready', 'CAT-12\n']) assert.equal(askPrompt(key, 'danger'), null);
 });
