@@ -17,7 +17,7 @@ Catena turns a Jira work order on a physical asset into a complete work pack. Ji
 [![Jira Service Management](https://img.shields.io/badge/Jira-Service_Management-222222?style=flat-square)](#where-it-works)
 [![Rovo agent](https://img.shields.io/badge/Rovo_agent-read_only-222222?style=flat-square)](#rovo)
 
-**[Where it works](#where-it-works)** · **[Why](#why-it-matters)** · **[How it works](#how-it-works)** · **[Feature → code → test](#feature--code--test)** · **[Measured](#what-was-measured)** · **[Not proved](#what-is-not-proved)** · **[Set up](#set-up-your-own-copy)** · **[Privacy](#privacy)** · **[Limits](#limits)**
+**[Try it](#try-it)** · **[Where it works](#where-it-works)** · **[Why](#why-it-matters)** · **[How it works](#how-it-works)** · **[Feature → code → test](#feature--code--test)** · **[Measured](#what-was-measured)** · **[Not proved](#what-is-not-proved)** · **[Set up](#set-up-your-own-copy)** · **[Privacy](#privacy)** · **[Limits](#limits)**
 
 </div>
 
@@ -27,12 +27,24 @@ Catena turns a Jira work order on a physical asset into a complete work pack. Ji
 | **Category** | Apps for Specialized Industries |
 | **Bonus** | Teamwork Graph ([how it is used](#the-teamwork-graph-both-ways)) |
 | **Version** | 4.0.0 (production) |
-| **Install link** | To be added |
+| **Install link** | [catena.xavio.dev/install](https://catena.xavio.dev/install) (opens Atlassian's install page) |
 | **Demo video** | To be added |
 | **Support** | [GitHub issues](https://github.com/xavio2495/catena/issues) |
 | **First pack** | Fire sprinkler impairment, in [fire-impairment.json](src/packs/fire-impairment.json) |
 
 > **The demo is partly simulated, and the screens say so.** In demo mode the drawings, contractors and sample photos are made up, the clock can be moved, and one person can stand in for the second approver and the reviewer.
+
+## Try it
+
+You need a site with Jira Service Management and Confluence where you are an administrator. Demo mode is on, so one person can play every role.
+
+1. **Install:** open the [install link](https://catena.xavio.dev/install) and install Catena in Jira, then again in Confluence.
+2. **Set up:** open Jira settings > Apps > **Catena setup** and press **Load demo site**. The page then takes you through the Teamwork Graph, the procedure page, the workflow rule and the first work order. The Teamwork Graph step can be skipped.
+3. **Build a pack:** open a work order, open **Catena work pack**, press **Fill in demo details**, then save. The pack is ready to release.
+4. **See it refuse:** in Catena setup > Demo, press **Issue FP-201 Rev D**. Now try to release the work order: Jira refuses and says why. **Use Rev D** fixes it.
+5. **Prove the work:** open a field record on the Evidence tab, then open the same request in the customer portal. **Use a sample** gives you a reused photo, which is refused, and a good one, which passes.
+
+On a site created minutes ago, the setup page can show an error until Atlassian has finished preparing the site. Rovo has to be on for the assistant; a new site may not show it.
 
 ## Where it works
 
@@ -48,7 +60,7 @@ Catena turns a Jira work order on a physical asset into a complete work pack. Ji
 
 <img src="docs/media/panel-assets.png" alt="Jira Assets section of the panel, listing other open work on the same asset" width="640">
 
-### Customer portal, on a phone
+### Customer portal
 
 <img src="docs/media/portal-refused.png" alt="Work evidence form on the customer portal: a photo is rejected because the file was reused and shows another record's tag" width="480">
 
