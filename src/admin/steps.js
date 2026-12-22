@@ -13,6 +13,18 @@ export const merged = (old, next) => ({ ...old, ...next, steps: { ...old?.steps,
 export const currentStep = (steps) => STEPS.find(({ id }) => (steps[id] ?? 'todo') === 'todo')?.id ?? null;
 export const finished = (steps) => STEPS.filter(({ id }) => (steps[id] ?? 'todo') !== 'todo').length;
 
+const MOST_KEYS = 20;
+
+// Who is still on a revision that was just superseded, one line for each: { text, keys }. It always says something.
+export function stillLines({ groups, partial, failed }) {
+  if (failed) return [{ text: 'Catena could not check which work orders are still on an old revision.', keys: [] }];
+  const lines = groups.map(({ number, revision, keys }) => ({
+    text: `Still on ${number} Rev ${revision}:`, keys: keys.slice(0, MOST_KEYS), more: Math.max(0, keys.length - MOST_KEYS),
+  }));
+  if (partial) lines.push({ text: 'There are too many work orders to check them all, so some may be missing.', keys: [] });
+  return lines.length ? lines : [{ text: 'No open work order you can see is still on an old revision.', keys: [] }];
+}
+
 const MOST = 100;
 const has = (value, search) => String(value).toLowerCase().includes(search);
 

@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Refused } from '../../src/admin/guards.js';
 import { createSetupState } from '../../src/admin/setupState.js';
+import { readStillOn } from '../../src/admin/stillOn.js';
+import { stillLines } from '../../src/admin/steps.js';
+import { OTHER, PROJECT, enable } from '../project.js';
 import { createAdmin } from '../../src/admin/handlers.js';
 import { findAsset } from '../../src/assets/index.js';
 import { DEMO_REV_D } from '../../src/demo/register.js';
@@ -11,7 +14,7 @@ import { createStore } from '../../src/storage/documents.js';
 import { sqliteSql } from '../storage/sqlite.js';
 import { pdf } from '../register/pdf.js';
 
-function setup({ writeOk = true, noTable = false, clearing = false, clearedMeanwhile = false, demoMode = false, now, procedure = { state: 'found' }, siteUrl = async () => 'https://site.test' } = {}) {
+function setup({ writeOk = true, noTable = false, clearing = false, clearedMeanwhile = false, demoMode = false, now, procedure = { state: 'found' }, readStillOn: still = async () => null, siteUrl = async () => 'https://site.test' } = {}) {
   const docs = new Map();
   const store = {
     get: async (kind, id) => {
@@ -38,7 +41,7 @@ function setup({ writeOk = true, noTable = false, clearing = false, clearedMeanw
   const queued = [];
   let looks = 0;
   const clearJob = { status: async () => ({ state: clearing ? 'running' : 'none', startedAt: clearedMeanwhile ? looks += 1 : 1 }), start: async () => ({ state: 'running' }) };
-  const admin = createAdmin({ demoMode, clearJob, readPages: async () => procedure, siteUrl, ...(now && { now }), store, connector, setupState, readServiceProject: async (id) => { if (id !== '7') throw new Refused('Catena works in service projects only'); return { id, key: 'WO', name: 'Work orders' }; }, setUpDatabase: async () => queued.push(1) });
+  const admin = createAdmin({ readStillOn: still, demoMode, clearJob, readPages: async () => procedure, siteUrl, ...(now && { now }), store, connector, setupState, readServiceProject: async (id) => { if (id !== '7') throw new Refused('Catena works in service projects only'); return { id, key: 'WO', name: 'Work orders' }; }, setUpDatabase: async () => queued.push(1) });
   return { store, connector, setupState, admin, written, queued };
 }
 
@@ -197,4 +200,61 @@ test('clearing is refused outside demo mode, and nothing is loaded while it runs
   await assert.rejects(setup().admin.previewClear(), Refused);
   // Cleared between the first look and the end of loading.
   await assert.rejects(setup({ demoMode: true, clearedMeanwhile: true }).admin.loadDemo(), /while it was being loaded/);
+});
+
+test('a load names the revisions it superseded once, and only when there are any', async () => {
+  const asked = [];
+  const answer = { groups: [], partial: false, failed: false };
+  const { admin } = setup({ readStillOn: async (superseded) => (asked.push(superseded), answer) });
+  assert.equal((await admin.loadDemo()).still, null);
+  assert.equal((await admin.upload(DEMO_REV_D)).still, answer);
+  assert.equal((await admin.upload(DEMO_REV_D)).still, null);
+  assert.deepEqual(asked, [[{ number: 'FP-201', revision: 'C', by: 'D' }]]);
+});
+
+async function onOldRevision({ status = 200, truncated = false, packs = {} } = {}) {
+  const store = createStore(sqliteSql());
+  await enable(store);
+  const on = { 'FP-201': 'c' };
+  for (const [id, drawings] of Object.entries({ 1: on, 2: on, 3: on, 4: on, 5: { 'FP-201': 'D' }, 6: { 'FP-201': 'B' }, 7: undefined, ...packs })) {
+    await store.save('pack', id, { issueKey: `OLD-${id}`, drawings }, 0);
+  }
+  const asked = [];
+  const issue = (id, project = PROJECT, done = false) => ({ id, key: `WO-${id}`, fields: { project: { id: project.id }, summary: 'x', status: { statusCategory: { key: done ? 'done' : 'new' } } } });
+  // Jira leaves out 4, which this person may not see. 2 is finished and 3 is in a space where Catena is off.
+  const jira = [issue('1'), issue('2', PROJECT, true), issue('3', OTHER), issue('5'), issue('6'), issue('8')];
+  const client = { requestJira: async (path, { body }) => {
+    const ids = JSON.parse(body).issueIdsOrKeys;
+    asked.push(...ids);
+    return { ok: status === 200, status, json: async () => ({ issues: jira.filter((i) => ids.includes(i.id)) }) };
+  } };
+  const list = async (kind) => ({ ...await store.list(kind), ...(truncated && { truncated }) });
+  const superseded = [{ number: 'FP-201', revision: 'C', by: 'D' }, { number: 'FP-9', revision: 'A', by: 'B' }];
+  const still = await readStillOn({ client, route: String.raw, store: { ...store, list }, superseded });
+  return { still, asked, said: stillLines(still).map(({ text, keys }) => [text, ...keys].join(' ')) };
+}
+
+test('work orders still on the old revision: only open ones this person sees, where Catena is on, by the key they have now', async () => {
+  const { still, asked, said } = await onOldRevision();
+  assert.deepEqual(asked, ['1', '2', '3', '4'], 'a pack on another revision is not asked about');
+  assert.deepEqual(still, { groups: [{ number: 'FP-201', revision: 'C', keys: ['WO-1'] }], partial: false, failed: false });
+  assert.deepEqual(said, ['Still on FP-201 Rev C: WO-1']);
+  const two = await onOldRevision({ packs: { 8: { 'FP-201': 'C', 'FP-9': 'A' } } });
+  assert.deepEqual(two.said, ['Still on FP-201 Rev C: WO-1 WO-8', 'Still on FP-9 Rev A: WO-8']);
+});
+
+test('work orders still on the old revision: none, cut short and failed each say so', async () => {
+  const { said } = await onOldRevision({ packs: { 1: { 'FP-201': 'D' } } });
+  assert.deepEqual(said, ['No open work order you can see is still on an old revision.'], 'the others are hidden, finished or off');
+  const cut = await onOldRevision({ truncated: true });
+  assert.deepEqual([cut.said.length, cut.said[0]], [2, 'Still on FP-201 Rev C: WO-1']);
+  assert.match(cut.said[1], /some may be missing/);
+  const cutNone = await onOldRevision({ truncated: true, packs: { 1: { 'FP-201': 'D' } } });
+  assert.equal(cutNone.said.length, 1);
+  assert.match(cutNone.said[0], /some may be missing/);
+  const down = await onOldRevision({ status: 503 });
+  assert.equal(down.still.failed, true);
+  assert.match(down.said.join(), /could not check/);
+  const [many] = stillLines({ groups: [{ number: 'P', revision: 'A', keys: Array.from({ length: 23 }, (_, i) => `WO-${i}`) }], partial: false });
+  assert.deepEqual([many.keys.length, many.more], [20, 3]);
 });

@@ -14,6 +14,7 @@ import { adminDefine, readServiceProject, serviceProjects, siteUrl } from './def
 import { createAdmin } from './handlers.js';
 import { createPeople } from './people.js';
 import { createSetupState } from './setupState.js';
+import { readStillOn } from './stillOn.js';
 
 // The bridge limits a request to 500 KB.
 const isCsv = (value) => typeof value === 'string' && value.length > 0 && value.length <= 400_000;
@@ -30,6 +31,7 @@ export const clearDemoData = (event) => (demoMode ? clearJob.run(event) : undefi
 
 const admin = createAdmin({
   store, connector, setupState: createSetupState({ kvs }), siteUrl, readServiceProject, demoMode, clearJob, clearPreview, setUpDatabase: enqueueMigration, now: clock.now,
+  readStillOn: (superseded) => readStillOn({ client: api.asUser(), route, store, superseded }),
   readPages: () => readProcedure({ api, route, asApp: false, match }),
 });
 const people = createPeople({ store, pack: fireImpairment, now: clock.now });

@@ -9,7 +9,7 @@ import { Refused } from './guards.js';
 
 // Every handler here runs only after the caller was confirmed as a Jira administrator.
 export function createAdmin({
-  store, connector, setupState, siteUrl, readServiceProject, readPages, setUpDatabase, demoMode, clearJob, clearPreview, now = () => new Date(),
+  store, connector, setupState, siteUrl, readServiceProject, readPages, setUpDatabase, demoMode, clearJob, clearPreview, readStillOn, now = () => new Date(),
 }) {
   // shortcut: dates are UTC, so a site ahead of UTC cannot load a drawing issued "today" for a few hours
   const today = () => now().toISOString().slice(0, 10);
@@ -19,7 +19,10 @@ export function createAdmin({
     const result = await loadRegister(store, csv, today());
     if (result.errors.length) return result;
     // The register is saved at this point: a graph failure is reported separately and can be retried.
-    return { ...result, published: await connector.publishRegister() };
+    const [published, still] = await Promise.all([
+      connector.publishRegister(), result.superseded.length ? readStillOn(result.superseded) : null,
+    ]);
+    return { ...result, published, still };
   }
 
   // procedure is left out after an action: nothing on this page can change it, and it costs two Confluence calls.

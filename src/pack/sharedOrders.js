@@ -40,6 +40,7 @@ export function stillLinked(orders, stored, inPack) {
 
 // Jira has the last word on every work order, whichever read found it: whether this person may see it, whether Catena
 // is on in its space (enabled holds the project ids), and whether it is finished. client is the person's own.
+// The stored links may also be kept by issue id.
 export async function nameOrders({ client, route, issueId, enabled, graph, stored }) {
   const inGraph = new Map(graph.items.map((o) => [o.key, o.drawings]));
   const keys = [...new Set([...stored.byKey.keys(), ...inGraph.keys()])];
@@ -57,7 +58,7 @@ export async function nameOrders({ client, route, issueId, enabled, graph, store
     // Jira answers for an old key with the new one, and then the drawing is not known. The work order still counts.
     items.push({
       key, summary: String(fields.summary ?? '').slice(0, 255), drawings,
-      stored: (stored.byKey.get(key) ?? []).filter((d) => !known.has(designId(d))),
+      stored: (stored.byKey.get(key) ?? stored.byKey.get(id) ?? []).filter((d) => !known.has(designId(d))),
     });
   }
   return { items, finished, partial: stored.partial || keys.length > MAX_ORDERS };

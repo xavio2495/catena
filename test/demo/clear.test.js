@@ -34,6 +34,7 @@ beforeEach(async () => {
   const fos = { delete: async (key) => { const during = hook.file; hook.file = null; await during?.(); if (fail.files) throw new Error('no'); files.delete(key); } };
   const connector = createConnector({ kvs, store, graph, register: async () => (await store.get('register', 'main'))?.body.drawings ?? [] });
   const admin = createAdmin({
+    readStillOn: async () => null,
     store, connector, demoMode: true, siteUrl: async () => 'https://site.test',
     clearJob: { status: async () => ({ state: 'none' }) },
   });
