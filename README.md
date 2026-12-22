@@ -26,7 +26,7 @@ Catena turns a Jira work order on a physical asset into a complete work pack. Ji
 | **Event** | Atlassian Codegeist 2026 |
 | **Category** | Apps for Specialized Industries |
 | **Bonus** | Teamwork Graph ([how it is used](#the-teamwork-graph-both-ways)) |
-| **Version** | 4.1.0 (production) |
+| **Version** | 4.2.0 (production) |
 | **Install link** | [catena.xavio.dev/install](https://catena.xavio.dev/install) (opens Atlassian's install page) |
 | **Demo video** | To be added |
 | **Support** | [GitHub issues](https://github.com/xavio2495/catena/issues) |
@@ -276,7 +276,7 @@ Run on our own test sites on 2026-12-21 and 2026-12-22, over several app version
 
 | Off the site | Result |
 |---|---|
-| Local tests (`npm test`) | 725 passed, 0 failed |
+| Local tests (`npm test`) | 735 passed, 0 failed |
 | Tag reading on simulated photos, up to 60 cm and 30 degrees | 50 of 50 |
 | Look-alike check on 50 generated scenes | 180 of 200 altered copies flagged, 0 of 1,225 unrelated pairs |
 
@@ -286,10 +286,10 @@ Run on our own test sites on 2026-12-21 and 2026-12-22, over several app version
 - **A tag on paper:** not tried. On the phone the tag was shown on a screen.
 - **SharePoint and Google Drive:** not built and not tested. Procedures come from Confluence only.
 - **A real second person:** the second approver and an independent reviewer were simulated by demo mode.
-- **Two contractors on a live site:** their separation is tested only locally, against a fake Jira.
+- **Two contractors, both ways, on a live site:** one real customer account was kept out of another contractor's work orders. The reverse needs a second customer account; it is tested locally, against a fake Jira.
 - **Clearing the demo data:** tested locally, never run on a site.
 - **The assistant on the production version:** it was tried on the development version only.
-- **Drawings from a real CAD system:** the PDF reader was tried on small generated PDFs.
+- **Every CAD title block:** of 26 public or supplied CAD files, 2 were read completely and 3 in part. The others draw their text as lines, label nothing or hold several drawings, so a person types the details.
 - **Where someone stood:** a photo of the tag shows that the sender had the tag, not that they were at the asset.
 
 ## Set up your own copy
@@ -364,7 +364,7 @@ The tests run locally, without a Forge login or a site. `npm run test:corpus` ru
 
 ## Data and permissions
 
-- **No calls outside Atlassian.** The manifest declares no external addresses. The Forge CLI reported version 4.1.0 as eligible for Runs on Atlassian on 2026-12-22.
+- **No calls outside Atlassian.** The manifest declares no external addresses. The Forge CLI reported version 4.2.0 as eligible for Runs on Atlassian on 2026-12-22.
 - **Personal data** is described under [Privacy](#privacy).
 - **Drawing details in the Teamwork Graph** are visible to everyone on the site, including titles and asset keys.
 - **Permissions are checked on the server** for each call. The person and the work order come from Forge, not from what the browser sends.
@@ -416,8 +416,8 @@ Open a [GitHub issue](https://github.com/xavio2495/catena/issues) with the versi
 
 - One pack (fire sprinkler impairment), in English.
 - The pack goes by the asset keys in the drawing register. Jira Assets only fills in the asset and shows differences; it never changes the release check. The asset's name or object key in Jira Assets must match the key in the register.
-- Procedures are read from one Confluence space with a fixed key, `CATENA`. If the space has more than 250 pages, the procedure shows as stale and blocks release.
-- Register CSV up to 400 KB. PDF drawings up to 340 KB, one sheet, with a text layer.
+- Procedures are read from one Confluence space with a fixed key, `CATENA`. If the space has more than 1,000 pages, the procedure shows as stale and blocks release.
+- Register CSV up to 400 KB. Drawing PDFs up to 15 MB and 30 sheets, one drawing per file. What the PDF does not say is typed. A plain "DATE" is never taken as the issue date, because it is often the day the sheet was drawn.
 - Evidence files up to 15 MB each, and 50 uploads per work order. A reviewer can allow more.
 - The drawing register holds up to 700 KB, about 3,000 revisions counting superseded ones. A larger one is refused before anything is saved.
 - Catena reads up to 5,000 records of each kind (work packs, field records, gaps, as-built updates), closed ones included. Past that, it reports the list as incomplete or refuses the check; it does not guess.
