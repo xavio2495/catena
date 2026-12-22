@@ -4,7 +4,7 @@ import { kvs } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import { alongside, createSetupState } from '../admin/setupState.js';
 import { connector } from '../graph/app.js';
-import { readLinkedDesigns } from '../graph/links.js';
+import { readLinkedDesigns, readSharedDrawings } from '../graph/links.js';
 import { openRecord } from '../portal/evidence.js';
 import { store } from '../storage/app.js';
 import { loadPack } from '../rules/pack.js';
@@ -20,12 +20,12 @@ const { pack, errors } = loadPack(fireImpairment);
 if (!pack) throw new Error(`The fire impairment pack is not valid: ${errors.join('; ')}`);
 
 const checks = new Queue({ key: 'evidence-checks' });
+const requestGraph = (q, variables) => api.asUser().requestTeamworkGraph(q, variables);
 const handlers = createPackHandlers({
   checkEvidence: (requestKey) => checks.push({ body: { requestKey } }),
   api, route, pack, store, connector, demoMode, now: clock.now, demoStatus: clock.status,
-  readGraph: (query) => readLinkedDesigns({
-    requestGraph: (q, variables) => api.asUser().requestTeamworkGraph(q, variables), ...query,
-  }),
+  readGraph: (query) => readLinkedDesigns({ requestGraph, ...query }),
+  readShared: (query) => readSharedDrawings({ requestGraph, ...query }),
 });
 const review = createReviewHandlers({ api, route, fos, pack, store, demoMode, openRecord, now: clock.now });
 
