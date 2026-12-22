@@ -234,9 +234,10 @@ export function createPackHandlers({
     try {
       const { doc, all } = await reading;
       const inPack = Object.entries(doc.drawings);
-      if (who.canEdit && inPack.length) {
-        const drawings = all.filter((d) => inPack.some(([number, revision]) => upper(d.number) === number && d.revision === revision));
-        const written = await within(graphTimeout, connector.link(drawings, who.issueKey, all))
+      // Also for a pack without drawings: the ones it had before have to lose their link.
+      if (who.canEdit && doc.details) {
+        const drawings = all.filter((d) => inPack.some(([number, revision]) => upper(d.number) === number && upper(d.revision) === upper(revision)));
+        const written = await within(graphTimeout, connector.link(drawings, who.issueKey, { registered: all, numbers: Object.keys(doc.drawings) }))
           .catch(() => ({ ok: false, error: 'The graph write failed or timed out' }));
         writeError = written.ok ? null : written.error;
       }
@@ -245,9 +246,12 @@ export function createPackHandlers({
         const error = 'The graph connector is not connected';
         return { ...failed(error), connected: false, shared: failedShared(error) };
       }
-      // Links are only added, so a drawing swapped for a new revision stays linked. Only the pack's own must be there.
+      // A drawing swapped for a new revision stays linked at the old one too. Only the pack's own must be there.
       const expected = inPack.length ? inPack.map(([number, revision]) => designId({ number, revision })) : linked;
-      const earlier = new Set(all.filter((d) => ![undefined, d.revision].includes(doc.drawings[upper(d.number)])).map(designId));
+      const earlier = new Set(all.filter((d) => {
+        const linkedRevision = doc.drawings[upper(d.number)];
+        return linkedRevision && upper(linkedRevision) !== upper(d.revision);
+      }).map(designId));
       const query = { cloudId, issueId: who.issueId, now: now() };
       const linkedRead = async () => {
         const answer = await within(graphTimeout, readGraph({ ...query, expected }));

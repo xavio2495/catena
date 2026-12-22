@@ -52,7 +52,7 @@ test('a long list of assets is cut on a whole key and says how many more there a
 
 test('the register and a work order write the same object for the same drawing', async () => {
   const register = [old, newer];
-  for (const given of [[], [register]]) {
+  for (const given of [[], [{ registered: register }]]) {
     const { connector, writes } = setup({ success: true }, register);
     await connect(connector);
     await connector.link([old], 'WO-1', ...given);
@@ -70,7 +70,7 @@ test('a work order that has just read the register does not read it again', asyn
     kvs: memoryKvs(new Map([['graph:connection', { connectionId: 'c1' }]])),
     graph: { setObjects: async () => ({ success: true }) }, register: async () => { reads += 1; return [old, newer]; },
   });
-  await connector.link([old], 'WO-1', [old, newer]);
+  await connector.link([old], 'WO-1', { registered: [old, newer] });
   assert.equal(reads, 0);
   await connector.publishRegister();
   assert.equal(reads, 1);
@@ -303,4 +303,90 @@ test('a bad key, a bad row and a design of another app are skipped, and finished
     row(drawing, 'WO-6', { category: null, summary: { html: 1 } }),
   ]]);
   assert.deepEqual([out.items.map((i) => [i.key, i.summary]), out.finished], [[['WO-6', '']], ['WO-5']]);
+});
+
+// A graph that keeps what was written. As documented, a set of associations replaces the one before it; without one the old stays.
+function keeping(register) {
+  const kvs = memoryKvs(new Map([['graph:connection', { connectionId: 'c1' }]]));
+  const linked = new Map();
+  const state = { down: false };
+  const graph = {
+    setObjects: async ({ objects }) => {
+      if (state.down) return { success: false };
+      for (const o of objects) if (o.associations) linked.set(o.id, o.associations.set[0].values);
+      return { success: true };
+    },
+    deleteObjectsByExternalId: async ({ externalIds }) => { externalIds.forEach((id) => linked.delete(id)); return { success: true }; },
+  };
+  const connector = createConnector({ kvs, graph, register: async () => register });
+  const both = (d) => [kvs.data.get(`graph:links:${designId(d)}`) ?? [], linked.get(designId(d)) ?? []];
+  return { connector, kvs, state, both };
+}
+const other = { ...drawing, number: 'FP-302' };
+const site = [old, newer, second, other];
+
+test('a drawing number that left the pack loses the work order at every revision, a revision swapped inside the pack keeps it', async () => {
+  const { connector, both } = keeping(site);
+  await connector.link([old, second], 'WO-1');
+  await connector.link([old, second], 'WO-2');
+  await connector.link([newer, second], 'WO-2');
+  assert.deepEqual(both(old), [['WO-1', 'WO-2'], ['WO-1', 'WO-2']]);
+  assert.deepEqual(await connector.link([other], 'WO-2'), { ok: true, count: 1 });
+  // One that others still use, one that nobody uses any more, and the new one.
+  assert.deepEqual([old, second, newer, other].map(both), [[['WO-1'], ['WO-1']], [['WO-1'], ['WO-1']], [[], []], [['WO-2'], ['WO-2']]]);
+  assert.deepEqual(await connector.linkedTo('WO-2'), [designId(other)]);
+  // A pack with no drawings left, and a number that is in the pack although the register has lost its revision.
+  await connector.link([], 'WO-1', { numbers: ['fp-201'] });
+  assert.deepEqual([old, second].map(both), [[['WO-1'], ['WO-1']], [[], []]]);
+  await connector.link([], 'WO-1');
+  assert.deepEqual([both(old), await connector.linkedTo('WO-1')], [[[], []], []]);
+});
+
+test('taking a work order off is finished by the next link, wherever it stopped', async () => {
+  for (const stop of ['graph', 'set', 'delete']) {
+    const { connector, kvs, state, both } = keeping(site);
+    await connector.link([old, second], 'WO-1');
+    await connector.link([old], 'WO-2');
+    const real = { set: kvs.set, delete: kvs.delete };
+    if (stop === 'graph') state.down = true;
+    else kvs[stop] = async () => { throw new Error('429'); };
+    const first = await connector.link([other], 'WO-1').catch(() => ({ ok: false }));
+    assert.equal(first.ok, false, stop);
+    Object.assign(kvs, real);
+    state.down = false;
+    assert.equal((await connector.link([other], 'WO-1')).ok, true);
+    assert.deepEqual([old, second, other].map(both), [[['WO-2'], ['WO-2']], [[], []], [['WO-1'], ['WO-1']]], stop);
+    assert.deepEqual(await connector.linkedTo('WO-1'), [designId(other)]);
+  }
+});
+
+test('without a connection the stored links are still corrected', async () => {
+  const { connector, kvs, both } = keeping(site);
+  kvs.data.delete('graph:connection');
+  await connector.link([old], 'WO-1');
+  await connector.link([other], 'WO-1');
+  assert.deepEqual([both(old)[0], await connector.linkedTo('WO-1')], [[], [designId(other)]]);
+});
+
+test('drawings cleared from the register and the graph while a work order was half taken off leave no link behind', async () => {
+  const register = [...site];
+  const { connector, kvs, state } = keeping(register);
+  await connector.link([old], 'WO-1');
+  state.down = true;
+  await connector.link([other], 'WO-1');
+  state.down = false;
+  await connector.remove([old]);
+  register.splice(0, 1);
+  await connector.link([other], 'WO-1');
+  assert.deepEqual(await connector.linkedTo('WO-1'), [designId(other)]);
+  assert.equal(kvs.data.has(`graph:links:${designId(old)}`), false);
+});
+
+test('while the demo is being cleared, a demo drawing that left the pack is not written either', async () => {
+  const demo = { ...old, url: 'https://site.test/?catenaDemoDrawing=FP-201-C' };
+  const kvs = memoryKvs(new Map([['graph:connection', { connectionId: 'c1' }], ['graph:issue:WO-1', [designId(demo)]]]));
+  const writes = [];
+  const connector = createConnector({ kvs, graph: { setObjects: async (r) => (writes.push(r), { success: true }) }, register: async () => [demo, other], clearing: async () => true });
+  assert.match((await connector.link([other], 'WO-1')).error, /being cleared/);
+  assert.deepEqual([writes.length, kvs.data.size], [0, 2]);
 });
