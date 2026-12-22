@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createConnector } from '../../src/graph/connector.js';
-import { designId, toDesignObject } from '../../src/graph/design.js';
+import { MAX_DESCRIPTION, currentRevisions, designId, toDesignObject } from '../../src/graph/design.js';
 import { LINKED_DESIGNS_QUERY, SHARED_DRAWINGS_QUERY, readLinkedDesigns, readSharedDrawings } from '../../src/graph/links.js';
 import { memoryKvs } from './kvs.js';
 
@@ -20,11 +20,60 @@ function setup(response = { success: true }, register = [drawing]) {
 }
 
 test('design object carries revision and status and a storage-safe id', () => {
-  const object = toDesignObject(drawing, { now: new Date() });
+  const object = toDesignObject(drawing, { now: new Date(), current: new Map() });
   assert.equal(object.schemaVersion, '2.0');
   assert.match(object.displayName, /FP-201 Rev C \[issued\]/);
   assert.equal(object.associations, undefined);
   assert.match(designId({ number: 'A /1.b', revision: '0' }), /^[\w-]+$/);
+});
+
+const text = (d, register = [d]) => toDesignObject(d, { now: new Date(), current: currentRevisions(register) }).description;
+const old = { ...drawing, status: 'superseded', assetKeys: ['CV-3', 'CV-4'] };
+const newer = { ...drawing, number: 'fp-201', revision: 'E' };
+
+test('the description names the assets, and the revision that replaced a superseded one only when the register has it', () => {
+  assert.equal(text(drawing), 'Drawing: FP-201 | Revision: C | Status: issued | Issued: 2025-09-02 | Assets: CV-3');
+  assert.equal(text(old, [old, newer]), 'Drawing: FP-201 | Revision: C | Status: superseded | Issued: 2025-09-02 | Superseded by: Rev E | Assets: CV-3, CV-4');
+  for (const register of [[old], [old, { ...newer, status: 'superseded' }], [old, { ...newer, number: 'FP-202' }]]) {
+    assert.doesNotMatch(text(old, register), /Superseded by/);
+  }
+});
+
+test('a long list of assets is cut on a whole key and says how many more there are', () => {
+  const assetKeys = Array.from({ length: 50 }, (_, i) => `${'PUMP-'.repeat(12)}${i + 10}`);
+  const cut = text({ ...old, assetKeys }, [old, newer]);
+  const [, keys, more] = /Superseded by: Rev E \| Assets: (.+) and (\d+) more$/.exec(cut);
+  const shown = keys.split(', ');
+  assert.deepEqual(shown, assetKeys.slice(0, shown.length));
+  assert.equal(shown.length + Number(more), 50);
+  assert.ok(cut.length <= MAX_DESCRIPTION && cut.length > MAX_DESCRIPTION - 70, String(cut.length));
+  assert.match(text({ ...old, assetKeys: assetKeys.slice(0, 5) }), /14$/, 'a list that fits is whole');
+});
+
+test('the register and a work order write the same object for the same drawing', async () => {
+  const register = [old, newer];
+  for (const given of [[], [register]]) {
+    const { connector, writes } = setup({ success: true }, register);
+    await connect(connector);
+    await connector.link([old], 'WO-1', ...given);
+    await connector.publishRegister();
+    const [, linked, published] = writes.map((w) => w.objects.find((o) => o.id === designId(old)));
+    const same = ({ updateSequenceNumber, associations, ...rest }) => ({ ...rest, issues: associations.set });
+    assert.deepEqual(same(linked), same(published));
+    assert.match(linked.description, /Superseded by: Rev E/);
+  }
+});
+
+test('a work order that has just read the register does not read it again', async () => {
+  let reads = 0;
+  const connector = createConnector({
+    kvs: memoryKvs(new Map([['graph:connection', { connectionId: 'c1' }]])),
+    graph: { setObjects: async () => ({ success: true }) }, register: async () => { reads += 1; return [old, newer]; },
+  });
+  await connector.link([old], 'WO-1', [old, newer]);
+  assert.equal(reads, 0);
+  await connector.publishRegister();
+  assert.equal(reads, 1);
 });
 
 const second = { ...drawing, number: 'FP-105' };

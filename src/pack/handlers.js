@@ -338,7 +338,7 @@ export function createPackHandlers({
         const all = register?.body.drawings ?? [];
         if (who.canEdit && inPack.length) {
           const drawings = all.filter((d) => inPack.some(([number, revision]) => upper(d.number) === number && d.revision === revision));
-          const written = await within(graphTimeout, connector.link(drawings, who.issueKey))
+          const written = await within(graphTimeout, connector.link(drawings, who.issueKey, all))
             .catch(() => ({ ok: false, error: 'The graph write failed or timed out' }));
           writeError = written.ok ? null : written.error;
         }
