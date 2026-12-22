@@ -32,6 +32,7 @@ async function world(extra = {}) {
   const clock = { at: '2026-12-22T11:00:00Z' };
   let user;
   const drafts = new Map();
+  const asked = [];
   const kvs = {
     get: async (key) => drafts.get(key), set: async (key, value, options) => { assert.ok(options.ttl); drafts.set(key, value); },
     delete: async (key) => { drafts.delete(key); },
@@ -48,6 +49,7 @@ async function world(extra = {}) {
       // As the product would: a customer sees only the requests they own.
       asUser: () => ({
         requestJira: async (path) => {
+          asked.push(path);
           const mine = OWNERS[decodeURIComponent(path.split('/').pop())] === user;
           return { ok: mine, status: mine ? 200 : 404, json: async () => ({ serviceDeskId: '1', issueId: '10' }) };
         },
@@ -98,7 +100,7 @@ async function world(extra = {}) {
     await evidence.check(queued.shift());
     return call('load', who, key);
   };
-  return { project, contractors, store, drafts, files, clock, evidence, call, open, put, submit, queued };
+  return { asked, project, contractors, store, drafts, files, clock, evidence, call, open, put, submit, queued };
 }
 
 const items = (photoKey, value = '62') => [
@@ -206,6 +208,43 @@ test('leak test: customer A cannot use B\'s request, tag or evidence', async () 
   // It does not count as used, so B can still send the same scene.
   assert.equal((await w.store.get('evidence', 'ABC-1')).body.seenPhotos.length, 0);
   assert.ok(!JSON.stringify(view).includes('ben'));
+});
+
+test('leak test: two contractor organisations, and A learns nothing about B', async () => {
+  const w = await world();
+  const names = Object.keys(w.evidence.handlers);
+  await w.open('ABC-1', 'ana');
+  await w.open('ABC-2', 'ben', { coordinator: 'Bella', people: [
+    { ...person('ben'), name: 'Ben Birch', certificates: [{ ...cert, number: 'SF-777' }] }, { ...person('bo-account'), name: 'Bo Birch' }] });
+  const a = await w.call('printTag', 'ana', 'ABC-1');
+  const b = await w.call('printTag', 'ben', 'ABC-2');
+  const photo = toJpeg(scene(7, 1600, 1200, b.nonce));
+  const bPhoto = w.put('ABC-2', photo);
+  assert.equal((await w.submit('ben', 'ABC-2', items(bPhoto, '61.73'))).state, 'submitted');
+  // A reviewer's note on B's evidence.
+  const { body, version } = await w.store.get('evidence', 'ABC-2');
+  const noted = decide(body, pack.recipes.restored, { itemId: 'valve-photo', decision: 'reject', reason: 'unclear' }, { accountId: 'priya-account', at: w.clock.at }).record;
+  await w.store.save('evidence', 'ABC-2', noted, version);
+  const before = await w.store.get('evidence', 'ABC-2');
+
+  // Opening B's request, or the link in B's tag, which leads to the same request. A request that does not exist
+  // gets the same answer, so the answer does not say that B's is real.
+  for (const name of names) {
+    for (const key of ['ABC-2', 'ABC-404']) {
+      await assert.rejects(w.call(name, 'ana', key, { items: items(bPhoto), draft: { attest: { text: 'x' } }, requestKey: 'ABC-1', accountId: 'ben' }), /^Error: not your request$/, `${name} ${key}`);
+    }
+  }
+  // Naming B in the payload changes nothing: A's own request answers.
+  assert.equal((await w.call('load', 'ana', 'ABC-1', { requestKey: 'ABC-2', accountId: 'ben' })).requestKey, 'ABC-1');
+  assert.equal((await w.call('printTag', 'ana', 'ABC-1', { requestKey: 'ABC-2' })).nonce, a.nonce);
+  // B's own photo file, sent again by A: refused, and the reason does not name B's work order.
+  const answers = [await w.submit('ana', 'ABC-1', items(w.put('ABC-1', photo))), await w.call('printTag', 'ana', 'ABC-1')];
+  assert.equal(answers[0].state, 'rejected');
+  assert.ok(codes(answers[0], 'valve-photo').includes('C2'));
+  assert.doesNotMatch(JSON.stringify(answers), new RegExp(`ABC-2|Birch|Bella|\\bben\\b|bo-account|SF-777|61\\.73|priya-account|cannot be made out|${b.nonce}`));
+  assert.deepEqual(await w.store.get('evidence', 'ABC-2'), before, "B's record is untouched");
+  // The panel reads the request and nothing else from the product, so internal comments never reach it.
+  assert.deepEqual(w.asked.filter((path) => !/^\/rest\/servicedeskapi\/request\/[A-Z]+-\d+$/.test(path)), []);
 });
 
 test('someone who can see the request but is not named on the window is refused', async () => {

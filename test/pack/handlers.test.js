@@ -8,6 +8,8 @@ import { loadDemoPeople } from '../../src/demo/people.js';
 import { sqliteSql } from '../storage/sqlite.js';
 import { OTHER, PROJECT, enable } from '../project.js';
 import { fire } from '../rules/fixtures.js';
+import { createConnector } from '../../src/graph/connector.js';
+import { memoryKvs } from '../graph/kvs.js';
 import { listProjects, turnOff } from '../../src/projects.js';
 
 const route = (parts, ...values) => parts.reduce((s, p, i) => s + values[i - 1] + p);
@@ -225,6 +227,39 @@ function fakeGraph({ link = async () => ({ ok: true }), read = async ({ expected
     graphTimeout: 20,
   };
 }
+
+test('leak test: the graph gets drawings and work order keys, never people, certificates or emails', async () => {
+  const writes = [];
+  let store;
+  const connector = createConnector({
+    kvs: memoryKvs(), graph: { setObjects: async (r) => (writes.push(r), { success: true }) },
+    register: async () => (await store.get('register', 'main')).body.drawings,
+  });
+  const s = await site({ connector, readGraph: async () => ({ state: 'found', items: [] }) });
+  store = s.store;
+  // Fields nobody asked for, on every drawing in the register and on a person.
+  const { body, version } = await store.get('register', 'main');
+  await store.save('register', 'main', { ...body, drawings: body.drawings.map((d) => ({ ...d, checkedBy: 'Dana Fox', email: 'dana@example.com' })) }, version);
+  const staff = await store.get('people', 'main');
+  const people = staff.body.people.map((p) => ({ ...p, email: 'sam@example.com', accountId: `account-${p.id}` }));
+  await store.save('people', 'main', { ...staff.body, people }, staff.version);
+  await s.assembled();
+  await connector.onConnectionChange({ action: 'CREATED', connectionId: 'c1' });
+  assert.equal((await s.handlers.graph({ context })).writeError, null);
+
+  assert.equal(writes.length, 2, 'the whole register, then the drawings of the pack');
+  const secrets = people.flatMap((p) => [p.id, p.name, p.accountId, ...p.certificates.flatMap((c) => [c.number, c.issuer])]).filter(Boolean);
+  assert.ok(secrets.length > 6);
+  const sent = JSON.stringify(writes);
+  for (const secret of [...secrets, 'Dana', '@example', 'priya', 'sprinkler-fitter']) assert.ok(!sent.includes(secret), secret);
+  // A new field has to be added here on purpose.
+  for (const object of writes.flatMap((w) => w.objects)) {
+    const { associations, ...rest } = object;
+    assert.deepEqual(Object.keys(rest).sort(), ['atlassian:design', 'createdAt', 'description', 'displayName', 'id', 'lastUpdatedAt', 'owners', 'permissions', 'schemaVersion', 'updateSequenceNumber', 'url']);
+    assert.deepEqual([rest.owners, Object.keys(rest['atlassian:design']).sort()], [[{ externalId: 'catena-register' }], ['liveEmbedUrl', 'status', 'type']]);
+    if (associations) assert.deepEqual(associations.set, [{ associationType: 'issueIdOrKeys', values: ['WO-31'] }]);
+  }
+});
 
 test('only an editor links the pack drawings into the graph', async () => {
   const graph = fakeGraph();

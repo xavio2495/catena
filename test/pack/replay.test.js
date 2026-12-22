@@ -9,6 +9,7 @@ import { sqliteSql } from '../storage/sqlite.js';
 import { PROJECT, enable } from '../project.js';
 import { NOW, fire, snapshot } from '../rules/fixtures.js';
 import { cases as releaseCases } from '../rules/release.cases.js';
+import { siteTimes } from '../../src/rules/time.js';
 import { OPEN, cases as limitCases } from '../rules/limits.cases.js';
 
 const route = (parts, ...values) => parts.reduce((s, p, i) => s + values[i - 1] + p);
@@ -82,15 +83,17 @@ for (const [name, change, verdict, , now = NOW] of releaseCases.filter(([n]) => 
     if (!REFRESHED.includes(name)) assert.equal(panel.verdict, verdict, panel.message);
     const after = await validator();
     assert.equal(after.result, panel.ok, 'validator after the panel was opened');
-    // Same reasons too, apart from the procedure text, which the validator keeps general.
+    // The same reasons, all of them and nothing else, with times on the site clock. Only a changed procedure is
+    // worded differently: the validator does not name the page to someone who may not be able to open it.
     if (!panel.ok) {
-      for (const b of panel.blocks.filter((x) => x.rule !== 'procedure' && !/\dT\d/.test(x.text))) assert.ok(after.errorMessage.includes(b.text), b.text);
-      assert.equal(/procedure has changed/.test(after.errorMessage), panel.blocks.some((b) => b.rule === 'procedure' && b.id !== 'procedure:missing'));
+      const general = 'The procedure has changed since the pack was checked. Open the pack panel to see it.';
+      const texts = panel.blocks.map((b) => (b.rule === 'procedure' && b.id !== 'procedure:missing' ? general : b.text));
+      assert.equal(after.errorMessage, siteTimes([...new Set(texts)].join(' '), s.timeZone));
     }
   });
 }
 
-for (const [name, limits, extra, now, state] of limitCases) {
+for (const [name, limits, extra, now, state, decides = null] of limitCases) {
   test(`replay limits: ${name}`, async () => {
     const store = createStore(sqliteSql());
     await enable(store);
@@ -103,7 +106,13 @@ for (const [name, limits, extra, now, state] of limitCases) {
     }, 0);
     const client = { requestJira: async () => reply({ permissions: granted, fields: { project: PROJECT } }) };
     const review = createReviewHandlers({ api: { asUser: () => client }, route, store, pack: fire, now: () => new Date(now) });
-    assert.equal((await review.reviewLoad({ context })).gaps[0].state, state);
-    assert.equal((await sweepGaps(store, now)).escalated, state === 'reached' ? 1 : 0);
+    const [shown] = (await review.reviewLoad({ context })).gaps;
+    assert.equal(shown.state, state);
+    assert.equal(shown.why, shown.limits.find((l) => l.id === decides)?.text ?? null, 'the panel names the limit that decided');
+    const escalated = state === 'reached' ? 1 : 0;
+    assert.equal((await sweepGaps(store, now)).escalated, escalated);
+    const { escalations } = (await store.get('gap', 'GAP-1')).body;
+    assert.equal(escalations.some((e) => e.cause === decides && e.text === shown.why), Boolean(escalated), 'the hourly run records the same one');
+    assert.equal((await sweepGaps(store, now)).escalated, 0, 'once only');
   });
 }
