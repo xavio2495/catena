@@ -342,6 +342,51 @@ test('after a swap the new revision is the current one, and the old one is marke
   assert.equal((await s.handlers.graph({ context })).state, 'found');
 });
 
+test('a work order saved on the wrong asset leaves its drawings when that is corrected', async () => {
+  const graph = realGraph();
+  const s = await site(graph);
+  await s.assembled();
+  await s.handlers.graph({ context });
+  assert.equal((await graph.connector.linkedTo('WO-31')).length, 2);
+  await s.change({ ...details, assetKey: 'HY-1' });
+  const pack = Object.entries((await s.store.get('pack', '10031')).body.drawings).map(([number, revision]) => designId({ number, revision }));
+  assert.ok(pack.length);
+  await s.handlers.graph({ context });
+  assert.deepEqual((await graph.connector.linkedTo('WO-31')).sort(), pack.sort());
+  // An asset that no drawing shows.
+  await s.change({ ...details, assetKey: 'NONE-1' });
+  await s.handlers.graph({ context });
+  assert.deepEqual(await graph.connector.linkedTo('WO-31'), []);
+});
+
+test('a drawing the register has lost keeps its link while its number is in the pack', async () => {
+  const graph = realGraph();
+  const s = await site(graph);
+  await s.assembled();
+  await s.handlers.graph({ context });
+  const { version, body } = await s.store.get('register', 'main');
+  await s.store.save('register', 'main', { ...body, drawings: body.drawings.filter((d) => d.number !== 'FP-105') }, version);
+  await s.handlers.graph({ context });
+  assert.equal((await graph.connector.linkedTo('WO-31')).length, 2);
+});
+
+test('a revision that comes back in another case is the same revision', async () => {
+  const graph = realGraph();
+  const s = await site(graph);
+  await s.assembled();
+  const { body } = await s.store.get('register', 'main');
+  const { title, issuedDate, url, assetKeys } = body.drawings.find((d) => d.number === 'FP-201' && d.revision === 'C');
+  const { errors } = await loadRegister(s.store, `number,title,revision,status,issued date,url,asset keys\nFP-201,${title.replaceAll(',', '')},c,issued,${issuedDate},${url},${assetKeys.join(';')}`, '2026-12-22');
+  assert.deepEqual(errors, []);
+  assert.equal((await s.store.get('register', 'main')).body.drawings.length, body.drawings.length);
+  const view = await s.open();
+  assert.equal(view.result.verdict, 'pass', texts(view));
+  assert.deepEqual(await s.release(), { result: true });
+  const out = await s.handlers.graph({ context });
+  assert.deepEqual([out.state, out.items.filter((d) => d.inPack).length, out.items.some((d) => d.earlier)], ['found', 2, false]);
+  assert.equal(new Set(graph.writes.flat()).size, 2, 'one design for one revision');
+});
+
 test('a failed or slow graph shows its state and leaves the verdict alone', async () => {
   const hang = () => new Promise(() => {});
   for (const broken of [{ read: hang }, { read: async () => { throw new Error('no'); } }, { link: hang }]) {

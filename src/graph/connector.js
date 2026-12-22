@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { demoId } from '../demo/register.js';
-import { currentRevisions, designId, toDesignObject } from './design.js';
+import { currentRevisions, designId, numberOf, toDesignObject } from './design.js';
 
 const CONNECTION = 'graph:connection';
 const linksKey = (id) => `graph:links:${id}`;
@@ -47,14 +47,14 @@ export function createConnector({ kvs, graph, register, clearing = async () => f
 
   // Associations replace the whole set on each write, so every write resends the stored links.
   // registered is the whole register, for a caller that has just read it.
-  async function publish(drawings, registered) {
+  async function publish(drawings, registered, unlinked = false) {
     const connection = await status();
     if (!connection) return { ok: false, notConnected: true, error: 'Not connected: click Connect for Catena in Atlassian Administration' };
     if (await refused(drawings)) return CLEARING;
     const time = now();
     const current = currentRevisions(registered ?? await register());
     const links = await readAll(drawings.map((d) => linksKey(designId(d))));
-    const objects = drawings.map((d) => toDesignObject(d, { now: time, current, issueKeys: links.get(linksKey(designId(d))) ?? [] }));
+    const objects = drawings.map((d) => toDesignObject(d, { now: time, current, issueKeys: links.get(linksKey(designId(d))) ?? [], unlinked }));
     let accepted = 0;
     for (let i = 0; i < objects.length; i += BATCH) {
       const batch = objects.slice(i, i + BATCH);
@@ -93,15 +93,37 @@ export function createConnector({ kvs, graph, register, clearing = async () => f
     return result;
   }
 
+  // Takes a work order off drawings that left its pack. Its own list goes last: until then the next link does this again.
+  async function unlink(ids, issueKey, all) {
+    const links = await readAll(ids.map(linksKey));
+    for (const id of ids) {
+      const rest = (links.get(linksKey(id)) ?? []).filter((key) => key !== issueKey);
+      if (rest.length) await kvs.set(linksKey(id), rest);
+      else await kvs.delete(linksKey(id));
+    }
+    const result = await publish(all.filter((d) => ids.includes(designId(d))), all, true);
+    // Without a connection the graph holds nothing of ours.
+    if (!result.ok && !result.notConnected) return result;
+    const kept = (await linkedTo(issueKey)).filter((id) => !ids.includes(id));
+    if (kept.length) await kvs.set(issueKeyOf(issueKey), kept);
+    else await kvs.delete(issueKeyOf(issueKey));
+    return { ok: true };
+  }
+
   // The caller checks that the user may edit the issue before calling this.
   // Links are stored first, so a failed graph write is repaired by the next publish.
-  async function link(drawings, issueKey, registered) {
+  // numbers is every drawing number in the pack, also of one the register no longer has. An earlier revision of such a
+  // number stays linked: its crew has to be found. A number that is not in the pack any more loses all its revisions.
+  async function link(drawings, issueKey, { registered, numbers = drawings.map((d) => d.number) } = {}) {
     const ids = [...new Set(drawings.map(designId))];
     const [clearingNow, stored] = await Promise.all([
       refused(drawings), readAll([CONNECTION, writtenKey(issueKey), issueKeyOf(issueKey), ...ids.map(linksKey)]),
     ]);
     if (clearingNow) return CLEARING;
     const all = registered ?? await register();
+    const inPack = new Set(numbers.map((number) => number.toUpperCase()));
+    const left = (stored.get(issueKeyOf(issueKey)) ?? []).filter((id) => !inPack.has(numberOf(id)));
+    if (await refused(all.filter((d) => left.includes(designId(d))))) return CLEARING;
     // shortcut: read-modify-write without a lock, use a transaction if two users can link at once
     const add = async (key, values) => {
       const had = stored.get(key) ?? [];
@@ -109,18 +131,22 @@ export function createConnector({ kvs, graph, register, clearing = async () => f
       if (next.length > had.length) await kvs.set(key, next);
       return next;
     };
+    // Its own list first, so a link that is only half made can still be taken away.
+    if (ids.length) await add(issueKeyOf(issueKey), ids);
     const links = new Map();
     for (const id of ids) links.set(id, await add(linksKey(id), [issueKey]));
-    await add(issueKeyOf(issueKey), ids);
     // Every register publish changes the connection record, so the hash never outlives what another write replaced.
     const connection = stored.get(CONNECTION);
     const current = currentRevisions(all);
     const objects = drawings.map((d) => toDesignObject(d, { now: new Date(0), current, issueKeys: links.get(designId(d)) }));
     const hash = createHash('sha256').update(JSON.stringify([connection, objects])).digest('hex');
-    if (connection && stored.get(writtenKey(issueKey)) === hash) return { ok: true, count: drawings.length };
-    const result = await publish(drawings, all);
-    if (result.ok) await kvs.set(writtenKey(issueKey), hash);
-    return result;
+    let result = { ok: true, count: drawings.length };
+    if (!connection || stored.get(writtenKey(issueKey)) !== hash) {
+      result = await publish(drawings, all);
+      if (result.ok) await kvs.set(writtenKey(issueKey), hash);
+    }
+    const freed = left.length ? await unlink(left, issueKey, all) : result;
+    return result.ok && !freed.ok ? freed : result;
   }
 
   const writeAgain = (issueKey) => kvs.delete(writtenKey(issueKey));

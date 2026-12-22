@@ -6,6 +6,9 @@
 export const designId = ({ number, revision }) =>
   Buffer.from(JSON.stringify([number.toUpperCase(), revision.toUpperCase()])).toString('base64url');
 
+// The number in upper case.
+export const numberOf = (id) => JSON.parse(Buffer.from(id, 'base64url').toString())[0];
+
 // The issued revision of each number in the register, which holds at most one.
 export const currentRevisions = (register) =>
   new Map(register.filter((d) => d.status === 'issued').map((d) => [d.number.toUpperCase(), d.revision]));
@@ -26,7 +29,8 @@ function describe({ number, revision, status, issuedDate, assetKeys }, replacedB
 }
 
 // current comes from the whole register, also when only a few drawings are written: every write replaces the text of the last one.
-export function toDesignObject(drawing, { now, current, issueKeys = [] }) {
+// A set of work orders replaces the one before it. unlinked sends the set even when nobody is left in it.
+export function toDesignObject(drawing, { now, current, issueKeys = [], unlinked = false }) {
   const { number, title, revision, status, issuedDate, url } = drawing;
   const issued = `${issuedDate}T00:00:00Z`;
   return {
@@ -42,7 +46,7 @@ export function toDesignObject(drawing, { now, current, issueKeys = [] }) {
     // The schema requires an owner. It names the register, never a person.
     owners: [{ externalId: 'catena-register' }],
     permissions: [{ accessControls: [{ principals: [{ type: 'ATLASSIAN_WORKSPACE' }] }] }],
-    ...(issueKeys.length && {
+    ...((issueKeys.length || unlinked) && {
       associations: {
         lastUpdatedAt: now.toISOString(),
         set: [{ associationType: 'issueIdOrKeys', values: issueKeys }],
