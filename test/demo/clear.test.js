@@ -32,7 +32,7 @@ beforeEach(async () => {
   };
   const hook = {};
   const fos = { delete: async (key) => { const during = hook.file; hook.file = null; await during?.(); if (fail.files) throw new Error('no'); files.delete(key); } };
-  const connector = createConnector({ kvs, graph, register: async () => (await store.get('register', 'main'))?.body.drawings ?? [] });
+  const connector = createConnector({ kvs, store, graph, register: async () => (await store.get('register', 'main'))?.body.drawings ?? [] });
   const admin = createAdmin({
     store, connector, demoMode: true, siteUrl: async () => 'https://site.test',
     clearJob: { status: async () => ({ state: 'none' }) },
@@ -73,7 +73,7 @@ test('clears everything the demo made, in the graph too, and the demo can be loa
   assert.deepEqual(result.removed, { drawings: 13, assets: 10, people: 2, pack: 1, gap: 1, update: 1, evidence: 1, files: 2, unlisted: 0 });
   for (const kind of ['asset', 'pack', 'gap', 'update', 'evidence']) assert.deepEqual(await ids(kind), [], kind);
   assert.deepEqual([await register(), s.objects.size, s.files.size, s.resets()], [[], 0, 0, 1]);
-  assert.deepEqual([...s.data.keys()], ['graph:connection']);
+  assert.deepEqual([...s.data.keys(), ...await ids('link')], ['graph:connection']);
   assert.equal((await s.connector.status()).count, 0);
 
   assert.equal((await s.clear()).ok, true, 'a second run finds nothing and does not fail');
@@ -202,7 +202,7 @@ test('drawings a panel writes again during the run still leave the graph', async
   } };
   const { clear } = createClear({ ...s, fos: {}, connector, resetClock: async () => {} });
   assert.equal((await clear([])).ok, true);
-  assert.deepEqual([s.objects.size, [...s.data.keys()]], [0, ['graph:connection']]);
+  assert.deepEqual([s.objects.size, [...s.data.keys(), ...await ids('link')]], [0, ['graph:connection']]);
 });
 
 test('a work order that was not on the confirmed list stays, and is named', async () => {

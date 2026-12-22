@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { createConnector } from '../../src/graph/connector.js';
 import { MAX_DESCRIPTION, currentRevisions, designId, toDesignObject } from '../../src/graph/design.js';
 import { LINKED_DESIGNS_QUERY, SHARED_DRAWINGS_QUERY, readLinkedDesigns, readSharedDrawings } from '../../src/graph/links.js';
+import { createStore } from '../../src/storage/documents.js';
+import { sqliteSql } from '../storage/sqlite.js';
 import { memoryKvs } from './kvs.js';
 
 const drawing = {
@@ -16,7 +18,7 @@ function setup(response = { success: true }, register = [drawing]) {
   const kvs = memoryKvs(store);
   let time = Date.parse('2026-12-22T09:00:00Z');
   const graph = { setObjects: async (r) => (writes.push(r), response) };
-  return { store, kvs, writes, connector: createConnector({ kvs, graph, register: async () => register, now: () => new Date(time += 1000) }) };
+  return { store, kvs, writes, connector: createConnector({ kvs, store: createStore(sqliteSql()), graph, register: async () => register, now: () => new Date(time += 1000) }) };
 }
 
 test('design object carries revision and status and a storage-safe id', () => {
@@ -67,7 +69,7 @@ test('the register and a work order write the same object for the same drawing',
 test('a work order that has just read the register does not read it again', async () => {
   let reads = 0;
   const connector = createConnector({
-    kvs: memoryKvs(new Map([['graph:connection', { connectionId: 'c1' }]])),
+    store: createStore(sqliteSql()), kvs: memoryKvs(new Map([['graph:connection', { connectionId: 'c1' }]])),
     graph: { setObjects: async () => ({ success: true }) }, register: async () => { reads += 1; return [old, newer]; },
   });
   await connector.link([old], 'WO-1', { registered: [old, newer] });
@@ -93,7 +95,7 @@ test('while the demo is being cleared, only the drawings of the site itself are 
   const store = new Map([['graph:connection', { connectionId: 'c1' }]]);
   const writes = [];
   const connector = createConnector({
-    kvs: memoryKvs(store),
+    store: createStore(sqliteSql()), kvs: memoryKvs(store),
     graph: { setObjects: async (r) => (writes.push(r), { success: true }) }, register: async () => [], clearing: async () => true,
   });
   const demo = { ...drawing, url: 'https://site.test/?catenaDemoDrawing=FP-201-C' };
@@ -212,8 +214,8 @@ test('a link that could not be read in a batch is read again, never written as n
   const many = Array.from({ length: 60 }, (_, i) => ({ ...drawing, number: `FP-${i}` }));
   const { connector, writes, kvs } = setup({ success: true }, many);
   await connect(connector);
-  await connector.link([many[40]], 'WO-1');
   const key = `graph:links:${designId(many[40])}`;
+  kvs.data.set(key, ['WO-1']); // as an earlier version of the app left it
   kvs.failing.add(key);
   kvs.calls.length = 0;
   await connector.publishRegister();
@@ -319,9 +321,10 @@ function keeping(register) {
     },
     deleteObjectsByExternalId: async ({ externalIds }) => { externalIds.forEach((id) => linked.delete(id)); return { success: true }; },
   };
-  const connector = createConnector({ kvs, graph, register: async () => register });
-  const both = (d) => [kvs.data.get(`graph:links:${designId(d)}`) ?? [], linked.get(designId(d)) ?? []];
-  return { connector, kvs, state, both };
+  const store = createStore(sqliteSql());
+  const connector = createConnector({ kvs, store, graph, register: async () => register });
+  const both = async (d) => [(await connector.linksOf([designId(d)])).get(designId(d)), linked.get(designId(d)) ?? []];
+  return { connector, kvs, store, state, both };
 }
 const other = { ...drawing, number: 'FP-302' };
 const site = [old, newer, second, other];
@@ -331,32 +334,33 @@ test('a drawing number that left the pack loses the work order at every revision
   await connector.link([old, second], 'WO-1');
   await connector.link([old, second], 'WO-2');
   await connector.link([newer, second], 'WO-2');
-  assert.deepEqual(both(old), [['WO-1', 'WO-2'], ['WO-1', 'WO-2']]);
+  assert.deepEqual(await both(old), [['WO-1', 'WO-2'], ['WO-1', 'WO-2']]);
   assert.deepEqual(await connector.link([other], 'WO-2'), { ok: true, count: 1 });
   // One that others still use, one that nobody uses any more, and the new one.
-  assert.deepEqual([old, second, newer, other].map(both), [[['WO-1'], ['WO-1']], [['WO-1'], ['WO-1']], [[], []], [['WO-2'], ['WO-2']]]);
+  assert.deepEqual(await Promise.all([old, second, newer, other].map(both)), [[['WO-1'], ['WO-1']], [['WO-1'], ['WO-1']], [[], []], [['WO-2'], ['WO-2']]]);
   assert.deepEqual(await connector.linkedTo('WO-2'), [designId(other)]);
   // A pack with no drawings left, and a number that is in the pack although the register has lost its revision.
   await connector.link([], 'WO-1', { numbers: ['fp-201'] });
-  assert.deepEqual([old, second].map(both), [[['WO-1'], ['WO-1']], [[], []]]);
+  assert.deepEqual(await Promise.all([old, second].map(both)), [[['WO-1'], ['WO-1']], [[], []]]);
   await connector.link([], 'WO-1');
-  assert.deepEqual([both(old), await connector.linkedTo('WO-1')], [[[], []], []]);
+  assert.deepEqual([await both(old), await connector.linkedTo('WO-1')], [[[], []], []]);
 });
 
 test('taking a work order off is finished by the next link, wherever it stopped', async () => {
-  for (const stop of ['graph', 'set', 'delete']) {
-    const { connector, kvs, state, both } = keeping(site);
+  for (const stop of ['graph', 1, 2, 3, 4]) {
+    const { connector, store, state, both } = keeping(site);
     await connector.link([old, second], 'WO-1');
     await connector.link([old], 'WO-2');
-    const real = { set: kvs.set, delete: kvs.delete };
+    const { save } = store;
+    let saves = 0;
     if (stop === 'graph') state.down = true;
-    else kvs[stop] = async () => { throw new Error('429'); };
+    else store.save = async (...args) => { if ((saves += 1) >= stop) throw new Error('429'); return save(...args); };
     const first = await connector.link([other], 'WO-1').catch(() => ({ ok: false }));
     assert.equal(first.ok, false, stop);
-    Object.assign(kvs, real);
+    store.save = save;
     state.down = false;
     assert.equal((await connector.link([other], 'WO-1')).ok, true);
-    assert.deepEqual([old, second, other].map(both), [[['WO-2'], ['WO-2']], [[], []], [['WO-1'], ['WO-1']]], stop);
+    assert.deepEqual(await Promise.all([old, second, other].map(both)), [[['WO-2'], ['WO-2']], [[], []], [['WO-1'], ['WO-1']]], stop);
     assert.deepEqual(await connector.linkedTo('WO-1'), [designId(other)]);
   }
 });
@@ -366,7 +370,7 @@ test('without a connection the stored links are still corrected', async () => {
   kvs.data.delete('graph:connection');
   await connector.link([old], 'WO-1');
   await connector.link([other], 'WO-1');
-  assert.deepEqual([both(old)[0], await connector.linkedTo('WO-1')], [[], [designId(other)]]);
+  assert.deepEqual([(await both(old))[0], await connector.linkedTo('WO-1')], [[], [designId(other)]]);
 });
 
 test('drawings cleared from the register and the graph while a work order was half taken off leave no link behind', async () => {
@@ -387,7 +391,102 @@ test('while the demo is being cleared, a demo drawing that left the pack is not 
   const demo = { ...old, url: 'https://site.test/?catenaDemoDrawing=FP-201-C' };
   const kvs = memoryKvs(new Map([['graph:connection', { connectionId: 'c1' }], ['graph:issue:WO-1', [designId(demo)]]]));
   const writes = [];
-  const connector = createConnector({ kvs, graph: { setObjects: async (r) => (writes.push(r), { success: true }) }, register: async () => [demo, other], clearing: async () => true });
+  const connector = createConnector({ kvs, store: createStore(sqliteSql()), graph: { setObjects: async (r) => (writes.push(r), { success: true }) }, register: async () => [demo, other], clearing: async () => true });
   assert.match((await connector.link([other], 'WO-1')).error, /being cleared/);
   assert.deepEqual([writes.length, kvs.data.size], [0, 2]);
+});
+
+const linksKey = (d) => `graph:links:${designId(d)}`;
+
+test('two people who open work orders on one drawing at once both keep their link, in the graph too', async () => {
+  const { connector, both } = keeping(site);
+  const keys = Array.from({ length: 6 }, (_, i) => `WO-${i + 1}`);
+  await Promise.all(keys.map((key) => connector.link([old, second], key)));
+  for (const d of [old, second]) for (const list of await both(d)) assert.deepEqual(list.toSorted(), keys);
+  for (const key of keys) assert.deepEqual(await connector.linkedTo(key), [old, second].map(designId));
+});
+
+test('a link and an unlink on one drawing at once both hold', async () => {
+  const { connector, both } = keeping(site);
+  await connector.link([old], 'WO-1');
+  await Promise.all([connector.link([old], 'WO-2'), connector.link([other], 'WO-1')]);
+  assert.deepEqual(await Promise.all([old, other].map(both)), [[['WO-2'], ['WO-2']], [['WO-1'], ['WO-1']]]);
+});
+
+test('lists an earlier version stored keep working, are changed without a step by hand, and never come back', async () => {
+  const { connector, kvs, both } = keeping(site);
+  kvs.data.set(linksKey(old), ['WO-1', 'WO-2']).set(linksKey(second), ['WO-1'])
+    .set('graph:issue:WO-1', [old, second].map(designId)).set('graph:issue:WO-2', [designId(old)]);
+  assert.deepEqual([(await both(old))[0], await connector.linkedTo('WO-2')], [['WO-1', 'WO-2'], [designId(old)]]);
+  await Promise.all([connector.link([old], 'WO-3'), connector.link([old], 'WO-4')]);
+  assert.deepEqual((await both(old)).map((l) => l.toSorted()), Array(2).fill(['WO-1', 'WO-2', 'WO-3', 'WO-4']));
+  await connector.link([other], 'WO-1');
+  assert.deepEqual(await Promise.all([second, other].map(both)), [[[], []], [['WO-1'], ['WO-1']]]);
+  assert.deepEqual(await connector.linkedTo('WO-1'), [designId(other)]);
+  await connector.link([second], 'WO-5');
+  assert.deepEqual(await both(second), [['WO-5'], ['WO-5']], 'an emptied list can be filled again');
+});
+
+test('removing drawings takes both forms of their links away, also one that is added meanwhile', async () => {
+  const { connector, kvs, store, both } = keeping(site);
+  kvs.data.set(linksKey(old), ['WO-1']).set(linksKey(second), ['WO-1']).set('graph:issue:WO-1', [old, second].map(designId));
+  await connector.link([old], 'WO-2');
+  const { remove } = store;
+  store.remove = async (...args) => { store.remove = remove; await connector.link([old], 'WO-3'); return remove(...args); };
+  assert.equal((await connector.remove([old, second])).ok, true);
+  for (const d of [old, second]) assert.deepEqual((await both(d))[0], []);
+  for (const key of ['WO-1', 'WO-2', 'WO-3']) assert.deepEqual(await connector.linkedTo(key), [], key);
+  assert.deepEqual([[...kvs.data.keys()], (await store.list('link')).items], [['graph:connection'], []]);
+});
+
+test('links that cannot be read or saved are an error, never no links, and nothing is written', async () => {
+  for (const broken of ['getMany', 'save']) {
+    const { connector, store, both } = keeping(site);
+    await connector.link([old], 'WO-1');
+    const real = store[broken];
+    store[broken] = async () => { throw new Error('down'); };
+    await assert.rejects(connector.link([old], 'WO-2'));
+    if (broken === 'getMany') {
+      await assert.rejects(connector.linksOf([designId(old)]));
+      await assert.rejects(connector.linkedTo('WO-1'));
+      assert.equal((await connector.publishRegister()).ok, false);
+    }
+    store[broken] = real;
+    assert.deepEqual(await both(old), [['WO-1'], ['WO-1']]);
+  }
+});
+
+test('a drawing with a very long number can be linked', async () => {
+  const long = { ...drawing, number: 'N'.repeat(200) };
+  const { connector, both } = keeping([long]);
+  await connector.link([long], 'WO-1');
+  assert.deepEqual(await both(long), [['WO-1'], ['WO-1']]);
+});
+
+test('the graph gets the newest 500 work orders of a drawing, and Catena keeps them all', async () => {
+  const { connector, kvs, both } = keeping(site);
+  kvs.data.set(linksKey(old), Array.from({ length: 500 }, (_, i) => `WO-${i + 1}`));
+  await connector.link([old], 'WO-501');
+  const [stored, inGraph] = await both(old);
+  assert.deepEqual([stored.length, inGraph.length, inGraph[0], inGraph.at(-1)], [501, 500, 'WO-2', 'WO-501']);
+});
+
+test('after a batch that was rejected or failed the later ones are still written, and the count is what was taken', async () => {
+  const many = Array.from({ length: 250 }, (_, i) => ({ ...drawing, number: `FP-${i}` }));
+  const cases = [
+    [async () => ({ success: true, results: { rejected: [{}, {}] } }), 248, /rejected 2 drawing/],
+    [async () => ({ success: false, error: 'no' }), 150, /write failed/],
+    [async () => { throw new Error('network'); }, 150, /write failed/],
+  ];
+  for (const [first, count, error] of cases) {
+    const sizes = [];
+    const connector = createConnector({
+      kvs: memoryKvs(new Map([['graph:connection', { connectionId: 'c1' }]])), store: createStore(sqliteSql()), register: async () => many,
+      graph: { setObjects: async ({ objects }) => (sizes.push(objects.length) === 1 ? first() : { success: true }) },
+    });
+    const result = await connector.publishRegister();
+    assert.deepEqual([result.ok, result.count, sizes], [false, count, [100, 100, 50]]);
+    assert.match(result.error, error);
+    assert.equal((await connector.status()).count, count);
+  }
 });

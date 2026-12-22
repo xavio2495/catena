@@ -6,7 +6,7 @@ export const CREATE_DOCUMENTS = `CREATE TABLE IF NOT EXISTS documents (
   PRIMARY KEY (kind, id)
 )`;
 
-const KINDS = new Set(['register', 'asset', 'pack', 'gap', 'update', 'evidence', 'people', 'projects']);
+const KINDS = new Set(['register', 'asset', 'pack', 'gap', 'update', 'evidence', 'people', 'projects', 'link']);
 // Forge SQL accepts requests up to 1 MiB; this leaves room for the statement and JSON escaping.
 export const MAX_BYTES = 700_000;
 // A query response may hold 4 MiB, so a page has room for 40 KB a row. A gap open for 30 days with three shifts a day is about 18 KB.

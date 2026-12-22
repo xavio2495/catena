@@ -28,6 +28,9 @@ function describe({ number, revision, status, issuedDate, assetKeys }, replacedB
   return upTo(n);
 }
 
+// What the graph takes for one object. The newest links are at the end of the list.
+const MAX_LINKS = 500;
+
 // current comes from the whole register, also when only a few drawings are written: every write replaces the text of the last one.
 // A set of work orders replaces the one before it. unlinked sends the set even when nobody is left in it.
 export function toDesignObject(drawing, { now, current, issueKeys = [], unlinked = false }) {
@@ -49,7 +52,7 @@ export function toDesignObject(drawing, { now, current, issueKeys = [], unlinked
     ...((issueKeys.length || unlinked) && {
       associations: {
         lastUpdatedAt: now.toISOString(),
-        set: [{ associationType: 'issueIdOrKeys', values: issueKeys }],
+        set: [{ associationType: 'issueIdOrKeys', values: issueKeys.slice(-MAX_LINKS) }],
       },
     }),
     'atlassian:design': { liveEmbedUrl: url, status: 'none', type: 'file' },
