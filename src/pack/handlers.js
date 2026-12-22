@@ -1,4 +1,5 @@
 // Pack assembly, panel actions and the release validator, with the Forge clients passed in so refusals can be tested.
+import { designId } from '../graph/design.js';
 import { HIDDEN_PROBLEM } from '../rules/certificates.js';
 import { releaseCheck } from '../rules/release.js';
 import { fromWallClock, instant, isTimeZone, siteTimes } from '../rules/time.js';
@@ -311,8 +312,8 @@ export function createPackHandlers({
       try {
         const [{ doc }, register] = await Promise.all([read(who.issueId, who.issueKey), store.get('register', 'main')]);
         const inPack = Object.entries(doc.drawings);
+        const all = register?.body.drawings ?? [];
         if (who.canEdit && inPack.length) {
-          const all = register?.body.drawings ?? [];
           const drawings = all.filter((d) => inPack.some(([number, revision]) => upper(d.number) === number && d.revision === revision));
           const written = await within(graphTimeout, connector.link(drawings, who.issueKey))
             .catch(() => ({ ok: false, error: 'The graph write failed or timed out' }));
@@ -320,13 +321,16 @@ export function createPackHandlers({
         }
         const [connection, linked] = await Promise.all([connector.status(), connector.linkedTo(who.issueKey)]);
         if (!connection) return { ...failed('The graph connector is not connected'), connected: false };
-        const expected = Math.max(inPack.length, linked.length);
+        // Links are only added, so a drawing swapped for a new revision stays linked. Only the pack's own must be there.
+        const expected = inPack.length ? inPack.map(([number, revision]) => designId({ number, revision })) : linked;
+        const earlier = new Set(all.filter((d) => ![undefined, d.revision].includes(doc.drawings[upper(d.number)])).map(designId));
         const { raw, ...result } = await within(graphTimeout, readGraph({
           cloudId: context.cloudId, issueId: who.issueId, expected, now: now(),
         }));
         // The graph may still be catching up, or have lost a drawing. Writing again next time repairs that.
         if (result.state === 'not-connected' && who.canEdit) await connector.writeAgain(who.issueKey);
-        return { ...result, writeError };
+        const items = result.items.map((item) => (earlier.has(item?.externalId) ? { ...item, earlier: true } : item));
+        return { ...result, items, writeError };
       } catch (error) {
         if (needsConsent(error)) throw error;
         console.error('Graph read-back failed', { name: error.name });

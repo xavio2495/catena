@@ -77,7 +77,8 @@ test('disconnect forgets only the matching connection', async () => {
   assert.equal(await connector.status(), null);
 });
 
-const read = (body, expected = 0, ok = true) =>
+const node = (externalId) => ({ node: { externalId } });
+const read = (body, expected = [], ok = true) =>
   readLinkedDesigns({
     requestGraph: async () => ({ ok, status: ok ? 200 : 401, json: async () => body }),
     cloudId: 'x', issueId: '1', expected,
@@ -85,13 +86,26 @@ const read = (body, expected = 0, ok = true) =>
 const edges = (list, pageInfo) => ({ data: { jiraWorkItemLinkedExternalDesigns: { edges: list, pageInfo } } });
 
 test('source states fail closed', async () => {
-  assert.equal((await read(edges([{ node: {} }]), 1)).state, 'found');
+  assert.equal((await read(edges([node('a')]), ['a'])).state, 'found');
   assert.equal((await read(edges([]))).state, 'none');
-  assert.equal((await read(edges([]), 1)).state, 'not-connected');
-  assert.equal((await read(edges([{ node: {} }]), 2)).state, 'not-connected');
+  assert.equal((await read(edges([]), ['a'])).state, 'not-connected');
+  assert.equal((await read(edges([node('a')]), ['a', 'b'])).state, 'not-connected');
   assert.equal((await read({ errors: [{}], ...edges([]) })).state, 'not-connected');
   assert.equal((await read({ data: null })).state, 'not-connected');
-  assert.equal((await read(edges([]), 0, false)).state, 'not-connected');
+  assert.equal((await read(edges([]), [], false)).state, 'not-connected');
+});
+
+test('a design of another app never stands in for a drawing, and ids that do not match are never a pass', async () => {
+  const lost = await read(edges([node('a'), node('figma')]), ['a', 'b']);
+  assert.equal(lost.state, 'not-connected');
+  assert.match(lost.error, /Expected 2 .* returned 1/);
+  // The graph may give ids in a form nobody has seen yet, or leave them out.
+  for (const list of [[node('ari:x/a'), node('ari:x/b')], [node('A'), node(undefined)], [{ node: null }, { node: {} }]]) {
+    const out = await read(edges(list), ['a', 'b']);
+    assert.equal(out.state, 'not-connected');
+    assert.match(out.error, /ids did not match/);
+  }
+  assert.equal((await read(edges([node('figma'), node('b'), node('a')]), ['a', 'b'])).state, 'found');
 });
 
 test('more than one page is followed; a list that never ends is not a full one', async () => {
@@ -99,7 +113,7 @@ test('more than one page is followed; a list that never ends is not a full one',
     const n = Number(after ?? 0) + 1;
     return { ok: true, json: async () => edges([{ node: { n } }], { hasNextPage: n < last, endCursor: String(n) }) };
   };
-  const go = (last) => readLinkedDesigns({ requestGraph: pages(last), cloudId: 'x', issueId: '1', expected: 0 });
+  const go = (last) => readLinkedDesigns({ requestGraph: pages(last), cloudId: 'x', issueId: '1', expected: [] });
   const two = await go(2);
   assert.deepEqual([two.state, two.items.length], ['found', 2]);
   assert.equal((await go(1000)).state, 'not-connected');

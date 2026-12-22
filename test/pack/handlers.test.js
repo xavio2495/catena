@@ -1,5 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createConnector } from '../../src/graph/connector.js';
+import { designId } from '../../src/graph/design.js';
+import { readLinkedDesigns } from '../../src/graph/links.js';
+import { memoryKvs } from '../graph/kvs.js';
 import { createPackHandlers } from '../../src/pack/handlers.js';
 import { ConflictError, createStore } from '../../src/storage/documents.js';
 import { loadRegister } from '../../src/register/loadRegister.js';
@@ -218,7 +222,8 @@ function fakeGraph({ link = async () => ({ ok: true }), read = async ({ expected
     linked,
     connector: {
       status: async () => ({ connectionId: 'c1' }),
-      linkedTo: async () => linked.map((d) => d.number),
+      linkedTo: async () => linked.map(designId),
+      writeAgain: async () => {},
       link: async (drawings) => { linked.push(...drawings); return link(); },
     },
     readGraph: read,
@@ -236,9 +241,59 @@ test('only an editor links the pack drawings into the graph', async () => {
   s.jira.permissions = ['BROWSE_PROJECTS', 'EDIT_ISSUES'];
   const out = await s.handlers.graph({ context });
   assert.deepEqual(graph.linked.map((d) => d.number).sort(), ['FP-105', 'FP-201']);
-  assert.equal(out.expected, 2);
+  assert.deepEqual(out.expected.toSorted(), graph.linked.map(designId).toSorted());
   s.jira.permissions = [];
   await assert.rejects(s.handlers.graph({ context }));
+});
+
+// The real connector and reader over a graph that holds what was written, plus a design of another app.
+function realGraph() {
+  const objects = new Map();
+  const lost = new Set();
+  const writes = [];
+  const connector = createConnector({
+    kvs: memoryKvs(new Map([['graph:connection', { connectionId: 'c1' }]])), register: async () => [],
+    graph: { setObjects: async ({ objects: sent }) => { writes.push(sent.map((o) => o.id)); sent.forEach((o) => objects.set(o.id, o)); return { success: true }; } },
+  });
+  const nodes = () => [{ externalId: 'figma-1', displayName: 'A Figma file' },
+    ...[...objects.values()].filter((o) => !lost.has(o.id)).map((o) => ({ externalId: o.id, displayName: o.displayName }))];
+  const requestGraph = async () => ({ ok: true, json: async () => ({ data: { jiraWorkItemLinkedExternalDesigns: { edges: nodes().map((node) => ({ node })) } } }) });
+  return { connector, writes, lost, readGraph: (query) => readLinkedDesigns({ requestGraph, ...query }) };
+}
+
+test('a lost drawing is written again, although a design of another app makes up the number', async () => {
+  const graph = realGraph();
+  const s = await site(graph);
+  await s.assembled();
+  const read = () => s.handlers.graph({ context });
+  assert.equal((await read()).state, 'found');
+  await read();
+  assert.equal(graph.writes.length, 1, 'nothing changed, nothing written');
+  graph.lost.add(designId({ number: 'FP-105', revision: (await s.store.get('pack', '10031')).body.drawings['FP-105'] }));
+  assert.equal((await read()).state, 'not-connected');
+  graph.lost.clear();
+  assert.equal((await read()).state, 'found');
+  assert.equal(graph.writes.length, 2);
+});
+
+test('after a swap the new revision is the current one, and the old one is marked as earlier', async () => {
+  const graph = realGraph();
+  const s = await site(graph);
+  await s.assembled();
+  await s.handlers.graph({ context });
+  const { version, body } = await s.store.get('register', 'main');
+  const old = body.drawings.find((d) => d.number === 'FP-201' && d.status === 'issued');
+  const drawings = [...body.drawings.map((d) => (d === old ? { ...d, status: 'superseded' } : d)), { ...old, revision: 'Z' }];
+  await s.store.save('register', 'main', { ...body, drawings }, version);
+  await s.handlers.swapDrawing({ payload: { number: 'FP-201' }, context });
+  const out = await s.handlers.graph({ context });
+  assert.equal(out.state, 'found');
+  const earlier = (revision) => Boolean(out.items.find((d) => d.externalId === designId({ number: 'FP-201', revision })).earlier);
+  assert.deepEqual([earlier('Z'), earlier(old.revision)], [false, true]);
+  assert.equal(out.items.filter((d) => d.earlier).length, 1);
+  // Losing the earlier one is no reason to write again.
+  graph.lost.add(designId(old));
+  assert.equal((await s.handlers.graph({ context })).state, 'found');
 });
 
 test('a failed or slow graph shows its state and leaves the verdict alone', async () => {
