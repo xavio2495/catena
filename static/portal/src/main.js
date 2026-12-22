@@ -244,6 +244,8 @@ function update() {
     const [word, look] = f.wrong?.() ? ['Out of range', 'reject'] : itemState(f.def, f.ready());
     f.badge.textContent = word;
     f.badge.className = `state ${look}`;
+    // They are about what was sent before, not about what is chosen now.
+    for (const problem of f.problems) problem.hidden = f.ready();
   }
   const missing = fields.filter((f) => !f.ready() && !f.def.kept && f.def.required).map((f) => nameOf(f.def));
   const filled = fields.some((f) => f.ready());
@@ -338,7 +340,7 @@ function itemBox(def, i, canSend) {
   const line = el('span', { className: 'line' }, title, badge);
   const card = el('fieldset', {}, el('legend', {}, line), ...problems);
   const body = el('div', { id: `body-${i}` });
-  const field = { def, badge, ...fieldFor(def, body) };
+  const field = { def, badge, problems, ...fieldFor(def, body) };
   fields.push(field);
   if (def.kept) {
     body.hidden = true;
