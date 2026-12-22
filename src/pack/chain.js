@@ -1,7 +1,7 @@
 // What the panel shows of a release result: the five links, each with one state word and only what is wrong with it.
 // Presentation only. The verdict and the full reasons come from the release rule.
 import { STATE_LABEL } from '../rules/release.js';
-import { instant, isDate, isTimeZone, localDate } from '../rules/time.js';
+import { instant, isDate, isTimeZone, localDate, siteTimes } from '../rules/time.js';
 
 const LINKS = [
   { link: 'drawings', name: 'Drawings', fine: 'current', wrong: 'not current' },
@@ -99,6 +99,16 @@ export function chainOf(data) {
   const count = result.blocks.filter((b) => b.rule !== 'override').length;
   const title = { pass: 'Ready to release', overridden: 'Released by override' }[result.verdict] ?? `Release blocked: ${count} to fix`;
   return { title, tone: { pass: 'success', overridden: 'warning' }[result.verdict] ?? 'danger', general, rows: shown };
+}
+
+// Shown instead of the release result once the work is closed. The release rule itself still judges the work order as before.
+export function closedOf({ openGaps }, closedAt, timeZone) {
+  const gaps = openGaps === 0 ? null
+    : Number.isInteger(openGaps) ? `${openGaps} open gap${openGaps === 1 ? '' : 's'}` : 'open gaps could not be counted';
+  return {
+    title: 'Work closed', tone: gaps ? 'warning' : 'success', gaps,
+    at: Number.isNaN(instant(closedAt)) ? null : siteTimes(closedAt, timeZone),
+  };
 }
 
 const FROM = { 'Confluence (fallback)': 'Confluence', 'Catena register': 'the Catena register', 'Catena contractor records': 'the Catena contractor records' };
