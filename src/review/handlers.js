@@ -374,6 +374,9 @@ export function createReviewHandlers({ api, route, store, fos, pack, demoMode, o
       });
       if (error) return error;
       await closeGaps(who, closed);
+      // Another work order may have opened something on the asset since these were read.
+      who.store.forget('gap');
+      who.store.forget('update');
       await retireTag(who.store, recordId);
       return null;
     }),
